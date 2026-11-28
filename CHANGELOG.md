@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.25.1] — 2026-11-28 — The status line recognises free sessions on the widened free-agents proxy band
+
+- free-agents 0.67.0 widens its LiteLLM proxy band from 4141–4151 to 4141–4190. The statusline's
+  legacy endpoint fallback no longer matches the literal `414[1-9]|415[01]`: it reads the port
+  from a localhost / 127.0.0.1 `ANTHROPIC_BASE_URL` and classifies `free_api` when
+  `${LA_REMOTE_PROXY_PORT_MIN:-4141} ≤ port ≤ ${LA_REMOTE_PROXY_PORT_MAX:-4190}` (the free-agents
+  launcher exports both). The LOCAL arm (8000–8010) still wins first; gateway URLs never count.
+  No dependency on free-agents being installed — without the variables the fallback range applies.
+- Ships BEFORE free-agents 0.67.0 on purpose: the fallback also covers today's band, so a session
+  on 4152+ is never shown as ❓ unknown.
+- Tests: `tests/test_statusline_free_api_band.sh` (11 checks, red before; mutation hi 4190→4151
+  turns 3 cases red); `test_statusline_render.sh` 113 passed.
+
 ## [0.25.0] — 2026-11-27 — The status line shows the current key, shortened; reconstructed days survive untagged ledger lines
 
 - **The status line shows only the key this session pays with** by default. `COST_TRACKER_STATUSLINE_KEYS=all` lists every key used today; `cost-tracker keys` and `/cost-today` show them on demand. An unknown current key (local lane, unprobeable app) falls back to all, and an invalid setting renders a visible warning instead of a silent default.
