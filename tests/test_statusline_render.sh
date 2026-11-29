@@ -12,8 +12,9 @@ set -uo pipefail
 # Hermetic connection: a cloud-provider flag in the CALLER's env (a vestige like
 # CLAUDE_CODE_USE_VERTEX left by an abandoned trial) must not decide this suite's
 # connection kind — same scrub as tests/conftest.py (2026-11-27: 16 checks went red).
-unset CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_FOUNDRY \
-      ANTHROPIC_VERTEX_PROJECT_ID CLOUD_ML_REGION CLAUDE_CODE_SKIP_VERTEX_AUTH
+# Hermetic lane scrub (one list in helpers/hermetic_env.inc, cf. 2026-11-27's 16 red
+# checks from a vestigial provider flag).
+. "$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)/helpers/hermetic_env.inc"
 export LC_ALL=C
 
 HERE="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

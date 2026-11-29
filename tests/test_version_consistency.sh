@@ -31,6 +31,7 @@
 # go and look up which file is the stale one; printing the three side by side makes the fix obvious
 # and, just as importantly, makes clear WHICH file is authoritative — the manifest always is.
 set -uo pipefail
+. "$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)/helpers/hermetic_env.inc"
 
 HERE="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$HERE/.."

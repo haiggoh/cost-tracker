@@ -6,6 +6,7 @@
 # single bare run of install.sh restores capture — the recipe that took two sessions
 # by hand on 2026-09-23.
 set -uo pipefail
+. "$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)/helpers/hermetic_env.inc"
 export LC_ALL=C
 
 HERE="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

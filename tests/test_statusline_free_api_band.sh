@@ -6,9 +6,10 @@
 # bin/statusline-render.sh down its legacy endpoint-detection path (the stub resolver
 # answers "unknown", same pin as test_statusline_render.sh).
 set -uo pipefail
-unset CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_FOUNDRY \
-      ANTHROPIC_VERTEX_PROJECT_ID CLOUD_ML_REGION CLAUDE_CODE_SKIP_VERTEX_AUTH
-unset LA_REMOTE_PROXY_PORT_MIN LA_REMOTE_PROXY_PORT_MAX   # default-band cases need them unset
+# Hermetic lane scrub (one list in helpers/hermetic_env.inc): default-band cases need
+# LA_REMOTE_PROXY_PORT_* unset — the helper does that; the band-override cases below
+# set them per call.
+. "$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)/helpers/hermetic_env.inc"
 export LC_ALL=C
 
 HERE="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

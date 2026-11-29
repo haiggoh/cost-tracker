@@ -6,6 +6,7 @@
 # script, because "it rolls back on failure" is only worth claiming if a failure has
 # actually been produced and the rollback observed.
 set -uo pipefail
+. "$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)/helpers/hermetic_env.inc"
 export LC_ALL=C
 
 HERE="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

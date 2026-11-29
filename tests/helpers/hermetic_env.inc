@@ -1,0 +1,20 @@
+# tests/helpers/hermetic_env.inc — source this at the top of every shell suite:
+#   . "$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)/helpers/hermetic_env.inc"
+#
+# Scrubs every lane/session env var the code under test reads
+# (grep -rn -E 'ANTHROPIC_|CLAUDE_|LA_' bin scripts), so a suite passes identically
+# inside a free/local session and from a paid gateway shell. Two measured failures
+# motivated it: 2026-11-27 a vestigial CLAUDE_CODE_USE_VERTEX turned 16 checks red,
+# and 2026-11-29 test_budget_ledger.sh D4 went red in a free session because an
+# ambient ANTHROPIC_API_KEY fell through the explicitly-empty ANTHROPIC_AUTH_TOKEN.
+# A test that NEEDS a lane sets the var explicitly at its own call site.
+unset ANTHROPIC_BASE_URL \
+      ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN \
+      ANTHROPIC_BEDROCK_BASE_URL ANTHROPIC_VERTEX_BASE_URL ANTHROPIC_FOUNDRY_BASE_URL \
+      ANTHROPIC_VERTEX_PROJECT_ID CLOUD_ML_REGION \
+      CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY \
+      CLAUDE_CODE_SKIP_VERTEX_AUTH \
+      CLAUDE_CODE_SESSION_ID CLAUDE_SESSION_ID \
+      CLAUDE_PLUGINS_DIR CLAUDE_PLUGIN_ROOT \
+      LA_REMOTE_PROXY_PORT_MIN LA_REMOTE_PROXY_PORT_MAX \
+      LA_IDENTITY_BIN LA_RAM_BIN LA_TOKRATE_BIN LA_SESSION_ID

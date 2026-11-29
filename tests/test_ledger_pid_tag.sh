@@ -8,6 +8,7 @@
 # Everything runs against a temp HOME; nothing touches the live ledger/history.
 # Written for bash 3.2 — no associative arrays, no ${var^^}.
 set -u
+. "$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)/helpers/hermetic_env.inc"
 export LC_ALL=C
 export PYTHONDONTWRITEBYTECODE=1
 

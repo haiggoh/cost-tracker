@@ -13,6 +13,7 @@
 # CLAUDE_PLUGINS_DIR (default $HOME/.claude/plugins) is the test seam: every case
 # points it at a fixture tree, so the real ~/.claude/plugins is never consulted.
 set -uo pipefail
+. "$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)/helpers/hermetic_env.inc"
 export LC_ALL=C
 
 HERE="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
