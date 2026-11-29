@@ -140,6 +140,42 @@ CAP_USD, MARKUP, GAP, CONNECTION = _resolve()
 # gap as well (user decision 2026-10-11), so it fires before the gateway's own refusal does.
 _PROJ = MARKUP * (GAP or 1.0)
 EFFECTIVE_CAP_USD = (CAP_USD / _PROJ) if CAP_USD else None
+
+
+def _current_key_hint(conn):
+    """This session's paying key as a last-4 hint — the same probe key_identity runs per
+    statusline render (the env token on a gateway connection). Never more than 4 chars."""
+    if not isinstance(conn, dict) or conn.get("kind") != "gateway":
+        return None
+    try:
+        cc = _load_connection()
+        tok = os.environ.get("ANTHROPIC_AUTH_TOKEN") or os.environ.get("ANTHROPIC_API_KEY") or ""
+        hint = cc.hint_of(tok) if tok else ""
+        return hint if cc.HINT_RE.match(hint or "") else None
+    except Exception:
+        return None
+
+
+def _hint_display(hint):
+    try:
+        return _load_connection().hint_display(hint)
+    except Exception:
+        return "sk-..." + str(hint)
+
+
+CURRENT_KEY_HINT = _current_key_hint(CONNECTION)
+# The cap is per KEY only on a gateway whose cap is a learned key cap; anywhere else
+# (subscription window, monthly Console cap, no cap) the aggregate keeps its meaning.
+CAP_IS_PER_KEY = bool(CAP_USD) and CONNECTION.get("cap_kind") == "daily-key" and bool(CURRENT_KEY_HINT)
+# Per-key split of today's authoritative spend, filled by read_ledger_today() from the
+# merged records' key_split (k= attribution); empty when nothing carries a hint, in
+# which case the aggregate is used — never a silent $0.
+LAST_BY_KEY = {}
+LAST_UNATTRIBUTED = 0.0
+# The figure the cap is measured against: this session's key slice on a per-key cap,
+# else the whole aggregate. Set by compute().
+LAST_CAP_TOTAL = None
+
 WARN_PCT = float(os.environ.get("BUDGET_TALLY_WARN_PCT", "0.75"))
 STAMP_PATH = os.environ.get("BUDGET_TALLY_STAMP", os.path.expanduser("~/.claude/.budget-tally-warned"))
 # Authoritative per-session cost ledger written by the statusLine wrapper
@@ -653,7 +689,8 @@ def read_ledger_today():
     merged history+ledger records instead — a counter reset that the history log
     recovered is then reported in full, not as a floor. On any load failure the
     ledger-file read below is the fallback and _LEDGER_TODAY_SOURCE says so."""
-    global _LEDGER_TODAY_SOURCE
+    global _LEDGER_TODAY_SOURCE, LAST_BY_KEY, LAST_UNATTRIBUTED
+    LAST_BY_KEY, LAST_UNATTRIBUTED = {}, 0.0
     ct = _load_cost_tracker()
     if ct is not None:
         try:
@@ -662,6 +699,13 @@ def read_ledger_today():
             for (sid, day), rec in merged.items():
                 if day == TODAY and rec.valid:
                     out[sid] = rec.day_usd
+                    # 0.25.2: keep the paying key's attribution (k= token -> key_split)
+                    # so the per-key cap can be measured against this session's key.
+                    split = getattr(rec, "key_split", None) or {}
+                    for h, amt in split.items():
+                        LAST_BY_KEY[h] = LAST_BY_KEY.get(h, 0.0) + float(amt)
+                    LAST_UNATTRIBUTED += max(0.0, float(rec.day_usd)
+                                             - sum(float(v) for v in split.values()))
             _dedupe_rewind_pairs(out)
             _LEDGER_TODAY_SOURCE = "history+ledger"
             return out
@@ -1427,8 +1471,16 @@ def compute():
     if LAST_SHARED_SNAP is not None and LAST_SHARED_SNAP.get("primary_amount_usd") is not None:
         total = float(LAST_SHARED_SNAP["primary_amount_usd"])
     priced_any = recon_priced or bool(ledger)
-    pct = total / EFFECTIVE_CAP_USD if EFFECTIVE_CAP_USD else 0.0
-    remaining = (EFFECTIVE_CAP_USD - total) if EFFECTIVE_CAP_USD else None
+    # 0.25.2: on a gateway the cap is PER KEY, so measure it against this session's key
+    # slice (LAST_BY_KEY from the merged records' k= attribution), never against every
+    # key's sum — that produced false >100% alarms (2026-11-28). With a shared-scope
+    # snapshot or no hinted rows at all, the aggregate keeps the old meaning.
+    global LAST_CAP_TOTAL
+    LAST_CAP_TOTAL = total
+    if CAP_IS_PER_KEY and LAST_SHARED_SNAP is None and LAST_BY_KEY:
+        LAST_CAP_TOTAL = LAST_BY_KEY.get(CURRENT_KEY_HINT, 0.0)
+    pct = LAST_CAP_TOTAL / EFFECTIVE_CAP_USD if EFFECTIVE_CAP_USD else 0.0
+    remaining = (EFFECTIVE_CAP_USD - LAST_CAP_TOTAL) if EFFECTIVE_CAP_USD else None
 
     current_session_total = 0.0
     cur = current_session_path()
@@ -1546,6 +1598,13 @@ def format_line(total, pct, remaining, unknown_models, session_scope,
     note = ""
     if unknown_models:
         note = f" (unpriced model(s) excluded: {', '.join(sorted(unknown_models))})"
+    key_note = ""
+    if CAP_IS_PER_KEY and LAST_BY_KEY and LAST_SHARED_SNAP is None:
+        rows = [f"{_hint_display(h)} ${amt:.2f}"
+                for h, amt in sorted(LAST_BY_KEY.items(), key=lambda kv: -kv[1])]
+        if LAST_UNATTRIBUTED > 0:
+            rows.append(f"unattributed ${LAST_UNATTRIBUTED:.2f}")
+        key_note = " — keys today: " + ", ".join(rows)
     if current_session_total > 0:
         session_scope = f"{session_scope}, this session ≈ ${current_session_total:.2f}"
     # Report the basis honestly: authoritative ledger vs token reconstruction
@@ -1593,7 +1652,7 @@ def format_line(total, pct, remaining, unknown_models, session_scope,
     headline = (f"{prefix}today's spend ({session_scope}) ≈ ${projected:.2f} of ${CAP_USD:.0f} cap "
                 f"(~${CAP_USD - projected:.2f} left)")
     if MARKUP == 1.0 and not GAP:
-        return f"{headline} — {basis}{side_spend_note(LAST_BY_SOURCE)}{note}"
+        return f"{headline} — {basis}{side_spend_note(LAST_BY_SOURCE)}{note}{key_note}"
     provider = CONNECTION.get("provider") or "gateway"
     steps = [f"calculated ${total:.2f} at list price ({basis}{side_spend_note(LAST_BY_SOURCE)})"]
     if MARKUP != 1.0:
@@ -1605,7 +1664,7 @@ def format_line(total, pct, remaining, unknown_models, session_scope,
         n = CONNECTION.get("gap_n_days")
         cal = f", calibrated on {n} refusal day(s)" if n else ""
         steps.append(f"× measured gap {GAP:.3f} (cause unknown{cal}) = ${projected:.2f}")
-    return f"{headline} — " + " ".join(steps) + note
+    return f"{headline} — " + " ".join(steps) + note + key_note
 
 
 def spawn_proxy_price_refresh():
@@ -1639,7 +1698,8 @@ def main_session_start():
     # current session is absent. A session that has been running since an earlier day already has a
     # ledger entry the statusline wrapper keeps updating, so it IS in this total. Labelling it
     # "prior sessions" under-counted by ~$14 in a real long-running session (2026-08-10).
-    print(format_line(total, pct, remaining, unknown_models, "all sessions with an entry today",
+    print(format_line(LAST_CAP_TOTAL if LAST_CAP_TOTAL is not None else total,
+                      pct, remaining, unknown_models, "all sessions with an entry today",
                       current_session_total, ledger_total, recon_total,
                       warn=not is_free_session(), free=is_free_session()))
     spawn_price_sync(SEEN_MODELS)
@@ -1663,7 +1723,8 @@ def main_check():
     already = bands_fired_today()
     if all(b in already for b in reached):
         return  # already warned for the highest band reached today
-    line = format_line(total, pct, remaining, unknown_models, "all sessions",
+    line = format_line(LAST_CAP_TOTAL if LAST_CAP_TOTAL is not None else total,
+                       pct, remaining, unknown_models, "all sessions",
                        current_session_total, ledger_total, recon_total)
     print(json.dumps({"systemMessage": line}))
     record_bands_today(reached)
