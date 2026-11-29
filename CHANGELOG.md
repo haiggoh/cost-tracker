@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.25.2] — 2026-11-29 — The budget warning measures a per-key cap against the session's own key; shell suites are hermetic to the lane
+
+- **Budget tally, per key.** The SessionStart/Stop warning summed every key's spend today and
+  compared that total with the current key's cap, so a session on a fresh key could read
+  "101% used" (2026-11-28) or "239%" (2026-11-29) while its own key was nearly untouched. When the
+  gateway cap is per key, the percentage and the headroom are now measured against the session
+  key's own slice (`k=` last-4 in the ledger), and the line lists every key's row; unattributed
+  spend is shown but never charged to the current key. Without per-key rows, or for a
+  shared-scope snapshot, the aggregate keeps its old meaning.
+- **Tests no longer depend on the session's lane.** `test_ledger_pid_tag.sh` case D4 failed inside
+  a free session (localhost `ANTHROPIC_BASE_URL`) and passed from the gateway shell. Every shell
+  suite now sources `tests/helpers/hermetic_env.inc`, which scrubs the lane and session variables
+  the code under test reads; a test that needs a lane sets it explicitly.
+
 ## [0.25.1] — 2026-11-28 — The status line recognises free sessions on the widened free-agents proxy band
 
 - free-agents 0.67.0 widens its LiteLLM proxy band from 4141–4151 to 4141–4190. The statusline's
