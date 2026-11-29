@@ -545,6 +545,19 @@ renderk "$SIDK5" 2.0 "https://unknown.example.net" "sk-fake-00000000wxyz" > /dev
 set -- $(cat "$TMP/.claude/cost-ledger/$SIDK5")
 is "D5: unknown host is not a gateway (no hint)" "$#" "3"
 
+# --- D6 (0.26.0): a resumed process renders 0 after a HINTED cloud line. The trailing
+# k= token must not be read as field 4 (the local phantom): it fired the local->cloud
+# zero-carry and wrote "<day> <cum> <base> k=old <phbase> k=new" — two k= tokens, a
+# QUARANTINED ledger line (105 transitions 2026-11-25..29, carried_phantom=k=...).
+renderk "$SIDK" 0 "https://gw-key.example.test/v1" "sk-fake-00000000abcd" > /dev/null
+# shellcheck disable=SC2046  # word splitting IS the record parser (as in A1)
+set -- $(cat "$LK")
+is "D6: zero render after a hinted line keeps ONE k= token" \
+  "$(printf '%s\n' "$@" | grep -c '^k=')" "1"
+is "D6: and it is the live key's" "$(printf '%s\n' "$@" | grep '^k=')" "k=abcd"
+is "D6: no local->cloud zero-carry is logged for a cloud->cloud resume" \
+  "$(grep -c "$SIDK local->cloud-zero" "$TMP/.claude/cost-ledger-transitions.log" 2>/dev/null)" "0"
+
 
 echo
 printf 'passed %s, failed %s\n' "$PASS" "$FAIL"

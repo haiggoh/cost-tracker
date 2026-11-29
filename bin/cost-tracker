@@ -379,53 +379,24 @@ def caps_for_hints(cfg=None, hints_with_spend=None, routes=None):
     return out
 
 
-def detect_shared_budget(observations, per_key_day_usd, markup=1.0, day=None):
-    """Pooled-budget REGRESSION detection (spec 5b): if admins pool the keys again,
-    a key's refusal quotes a Current cost far above that key's own ledger spend
-    (own ledger is LIST price, the refusal is GATEWAY dollars — hence the markup),
-    or two keys' refusals quote the same cost that is inconsistent with at least
-    one of their own spends. Two keys hitting the same cap boundary honestly
-    (cost ≈ own x markup for both) must NOT flag. Returns hints only."""
+def refusals_on(cfg, day):
+    """{hint: {"cost_usd", "at"}} for keys whose newest recorded refusal is FROM `day`:
+    the gateway's own `Current cost` — authoritative where this machine's ledger is only
+    a floor (other clients on the same key are invisible here). 0.26.0 replaces the
+    pooled-budget heuristic, which read exactly that gap as a shared cap (2026-11-25)."""
     ki = _key_identity()
-    detail = []
-    suspected = False
-    per_hint = []
-    for o in observations or []:
-        if not isinstance(o, dict):
+    out = {}
+    for o in ((cfg or {}).get("keys") or {}).values():
+        if not isinstance(o, dict) or str(o.get("observed_at") or "")[:10] != day:
             continue
         hint = ki.hint_of(o.get("key_hint") or "")
-        if not hint:
-            continue
-        # only keys with spend TODAY are comparable — a refusal for a key that
-        # spent nothing today may be old and must not flag (date scope)
-        if hint not in (per_key_day_usd or {}):
-            continue
-        # ...and only a refusal FROM that day: a cap is daily, so yesterday's (or
-        # September's) Current cost says nothing about today's own spend (2026-11-26:
-        # a 2026-09-02 refusal flagged a pooled budget and dropped every denominator)
-        if day is not None and str(o.get("observed_at") or "")[:10] != day:
-            continue
         try:
-            cost = float(o.get("cost_at_kill_usd") or 0.0)
+            cost = float(o.get("cost_at_kill_usd"))
         except (TypeError, ValueError):
             continue
-        own = float(per_key_day_usd[hint])
-        per_hint.append((hint, cost, own))
-        if cost > own * markup * 1.5 + 1.0:
-            suspected = True
-            detail.append("key " + ki.hint_display(hint) + " refused at $"
-                          + f"{cost:.2f} but its own ledger spend today is ${own:.2f} (list)")
-    by_cost = {}
-    for hint, cost, own in per_hint:
-        by_cost.setdefault(cost, []).append((hint, own))
-    for cost, group in by_cost.items():
-        hints = sorted({h for h, _ in group})
-        if len(hints) > 1 and any(cost > own * markup * 1.5 + 1.0 for _, own in group):
-            suspected = True
-            detail.append("keys " + ", ".join(ki.hint_display(h) for h in hints)
-                          + f" quote the same Current cost ${cost:.2f} far above at least "
-                            "one key's own spend")
-    return {"suspected": suspected, "detail": detail}
+        if hint:
+            out[hint] = {"cost_usd": cost, "at": str(o["observed_at"])[11:16] + "Z"}
+    return out
 
 
 def learned_cap(auto_learn=False):
@@ -935,6 +906,7 @@ def read_history(apply_corrections=True, deltas_out=None):
     # 0.23.0 counter streams (per sid, carried across days in this one pass):
     streams = {}       # sid -> [ {last, ts, pid, dead, day} ]
     pid_stream = {}    # (sid, pid) -> stream
+    pid_rows = set()   # (sid, pid) with any row so far, zero rows included (0.26.0)
     seen_cum = {}      # (sid, day) -> cum values seen THAT day (exact-restore rule)
     sid_nonzero = set()
     day_sum = {}       # (sid, day) -> sum of stream deltas booked on that day
@@ -1003,6 +975,10 @@ def read_history(apply_corrections=True, deltas_out=None):
                 quarantined.append((lineno, rec.reason, line))
                 continue
             rec.pid = pid
+            # 0.26.0: is this the owning process's FIRST row (zero rows included)?
+            pid_first = pid is not None and (sid, pid) not in pid_rows
+            if pid is not None:
+                pid_rows.add((sid, pid))
             # field 6 (raw pre-gate cost) marks a local render: cost was zeroed
             # but the phantom kept accruing, so the axis is legible after the fact.
             if len(parts) >= 6:
@@ -1072,9 +1048,16 @@ def read_history(apply_corrections=True, deltas_out=None):
                                   "dead": False, "day": key[1]}
                             slist.append(st)
                         else:
-                            # fresh counter: a new stream starting at 0
-                            st = {"last": 0.0, "ts": row_dt, "pid": pid,
-                                  "dead": False, "day": key[1]}
+                            # fresh counter: a new stream starting at 0 — unless the
+                            # process's FIRST row sits below the carried-in baseline. A
+                            # fresh process renders 0 before its first billed turn (21/21
+                            # measured restarts, 2026-11-29), so a first row in (0, base)
+                            # is a RESTORED counter — a resume to a mid-stream value of an
+                            # earlier day — and the stream starts AT cum. f3f3e6f2 booked
+                            # a restored $38.06 (base $50.90) to its new key.
+                            restored = pid_first and 0.0 < rec.cum < (rec.baseline or 0.0)
+                            st = {"last": rec.cum if restored else 0.0, "ts": row_dt,
+                                  "pid": pid, "dead": False, "day": key[1]}
                             slist.append(st)
                 else:
                     cands = [s for s in slist
@@ -1340,6 +1323,11 @@ def _merged_records(fast=False):
         # stretch would erase the cloud figure history just recovered — keep history's.
         if (prior is not None and r.axis == "local" and r.cum == 0.0
                 and prior.axis == "cloud" and prior.cum > 0.0):
+            continue
+        # 0.26.0: a NON-local zero line (a resumed process rendering before its counter is
+        # restored or billed) carries no phantom and nothing history lacks — history holds
+        # that same zero row plus every earlier one — so it must not erase the day's spend.
+        if prior is not None and r.axis != "local" and r.cum == 0.0:
             continue
         if prior is not None and getattr(prior, "key_split", None) and (
                 r.key_hint or any(k for k in prior.key_split)):
@@ -1717,15 +1705,8 @@ def collect(period="today", since=None, fast=False, days=None, ndays=None,
         joyia = {}          # the statusline hot path must never break on a locked db
     key_labels = ki.resolve_labels(sorted(by_key), cap_cfg=cfg_keys, config_dir=CONFIG_DIR,
                                    joyia=joyia)
-    # Pooled-budget detection compares a DAILY refusal cost against today's spend —
-    # only meaningful for a single-day period, and only for keys that actually spent
-    # (a $0 hinted row may be a local render or an old refusal's key).
-    if single_day:
-        shared_budget = detect_shared_budget(
-            list((cfg_keys.get("keys") or {}).values()),
-            {h: v for h, v in by_key.items() if v > 0}, markup=markup, day=sorted(days)[0])
-    else:
-        shared_budget = {"suspected": False, "detail": []}
+    # a refusal's Current cost is a DAILY figure: only a single-day period can show it
+    key_refusals = refusals_on(cfg_keys, sorted(days)[0]) if single_day else {}
     reg = ki.load_registry(CONFIG_DIR)
     reg_changed = False
     for h in by_key:
@@ -1795,7 +1776,7 @@ def collect(period="today", since=None, fast=False, days=None, ndays=None,
         "unattributed_usd": round(unattributed, 4),
         "key_caps": key_caps,
         "key_labels": key_labels,
-        "shared_budget": shared_budget,
+        "key_refusals": key_refusals,
         "per_key_single_day": single_day,
         "local_sessions": sorted(local_sessions),
         "zero_sessions": sorted(zero_sessions),
@@ -2320,30 +2301,10 @@ def render_table(data, short_ids=True):
         lines.append(f"{'+ classifier':<{idw}}  {'est':<6}  "
                      f"{data['estimated_classifier_usd']:>14.2f}  "
                      f"{'(' + str(data['estimated_classifier_calls']) + ' auto-mode calls)':>18}")
-    by_key = data.get("by_key") or {}
-    if by_key:
-        caps = data.get("key_caps") or {}
-        klabels = data.get("key_labels") or {}
-        # caps are daily — never compare a multi-day period sum to one day's cap
-        single_day = bool(data.get("per_key_single_day", len(data["period_days_utc"]) == 1))
+    key_rows = render_key_rows(data)
+    if key_rows:
         lines.append("")
-        lines.append("  per key (gateway budget):")
-        for h, v in sorted(by_key.items(), key=lambda kv: (-kv[1], kv[0])):
-            ci = (caps.get(h) or {}) if single_day else {}
-            name = klabels.get(h) or h
-            if ci:
-                cap_s = f"/≈${ci['cap_usd']:.0f}" if ci.get("approx") else f"/${ci['cap_usd']:.0f}"
-                mark = " CAP REACHED" if not ci.get("approx") and v >= float(ci["cap_usd"]) else ""
-            else:
-                cap_s, mark = "", ""
-            lines.append(f"    {name:<18} ${v:>7.2f}{cap_s}{mark}")
-            inf = (data.get("by_key_inferred") or {}).get(h, 0.0)
-            if inf > 0:
-                lines.append(f"      of which inferred ${inf:.2f}")
-        if data.get("unattributed_usd"):
-            lines.append(f"    {'unattributed':<18} ${data['unattributed_usd']:>7.2f}")
-        if (data.get("shared_budget") or {}).get("suspected"):
-            lines.append("    ⚠ keys appear to share one budget — per-key headroom is not real")
+        lines.extend(key_rows)
     cap = data["cap_usd"]
     markup = data.get("markup") or MARKUP_IDENTITY
     if markup != MARKUP_IDENTITY:
@@ -2422,6 +2383,45 @@ def render_table(data, short_ids=True):
         lines.append(f"⚠ {len(data['quarantined'])} record(s) across {len(sids)} session(s) "
                      "QUARANTINED as structurally invalid — run `cost-tracker doctor`")
     return "\n".join(lines)
+
+
+def render_key_rows(data, indent="  "):
+    """Per-key rows shared by `report` and `keys` (0.26.0). Each figure is this machine's
+    ledger on the GATEWAY axis (list x markup — the axis the cap and the refusal are on),
+    and it is a FLOOR: spend by other clients on the same key (Codex, another machine)
+    never reaches this ledger (M4m 2026-11-25: $2.72 here, refused at $40.02). Where the
+    key was refused today, the gateway's own Current cost stands beside it and is the cap
+    verdict."""
+    by_key = data.get("by_key") or {}
+    if not by_key:
+        return []
+    caps = data.get("key_caps") or {}
+    klabels = data.get("key_labels") or {}
+    refused = data.get("key_refusals") or {}
+    markup = float(data.get("markup") or MARKUP_IDENTITY)
+    # caps are daily — never compare a multi-day period sum to one day's cap
+    single_day = bool(data.get("per_key_single_day", len(data["period_days_utc"]) == 1))
+    rows = [indent + "per key, gateway $ from this machine's ledger — a floor: "
+            "other clients on the same key are not seen here"]
+    for h, v in sorted(by_key.items(), key=lambda kv: (-kv[1], kv[0])):
+        shown = v * markup
+        ci = (caps.get(h) or {}) if single_day else {}
+        cap_s = (f"/≈${ci['cap_usd']:.0f}" if ci.get("approx") else f"/${ci['cap_usd']:.0f}"
+                 if ci else "")
+        ref = refused.get(h)
+        reached = ref is not None or (ci and not ci.get("approx")
+                                      and shown >= float(ci["cap_usd"]))
+        row = f"{indent}  {klabels.get(h) or h:<18} ${shown:>7.2f}{cap_s}"
+        row += " CAP REACHED" if reached else ""
+        if ref is not None:
+            row += f"   gateway: refused at ${ref['cost_usd']:.2f} ({ref['at']})"
+        rows.append(row)
+        inf = (data.get("by_key_inferred") or {}).get(h, 0.0) * markup
+        if inf > 0:
+            rows.append(f"{indent}    of which inferred ${inf:.2f}")
+    if data.get("unattributed_usd"):
+        rows.append(f"{indent}  {'unattributed':<18} ${data['unattributed_usd'] * markup:>7.2f}")
+    return rows
 
 
 STATUSLINE_KEYS_ENV = "COST_TRACKER_STATUSLINE_KEYS"
@@ -2506,25 +2506,26 @@ def render_statusline(data):
     what = "cloud " if saved is not None else ""
     # Per-key segment (spec decision 6): every key used today against its OWN cap,
     # biggest spend first. No hints at all -> the legacy single-figure path below
-    # (non-gateway users are unchanged). A suspected shared budget drops the
-    # denominators: per-key headroom is then not real (spec 5b).
+    # (non-gateway users are unchanged).
     by_key = data.get("by_key") or {}
     if by_key:
         markup = float(data.get("markup") or MARKUP_IDENTITY)
         caps = data.get("key_caps") or {}
         klabels = data.get("key_labels") or {}
-        suspected = bool((data.get("shared_budget") or {}).get("suspected"))
         # caps are DAILY; a multi-day period must not compare its sum to one day's cap
         single_day = bool(data.get("per_key_single_day", len(data["period_days_utc"]) == 1))
         parts = []
         # 0.25.0 (user, 2026-11-27): by default only the key THIS session pays with;
         # COST_TRACKER_STATUSLINE_KEYS=all lists every key used today (`cost-tracker keys`
-        # shows them on demand). Unknown current key -> all, so the segment never blanks.
+        # shows them on demand). Unknown current key -> every key, so the segment never
+        # blanks — but "key unknown" and NO cap verdict (user, 2026-11-29): a denominator
+        # or CAP REACHED is only ever said of the key known to be in use.
         mode = (os.environ.get(STATUSLINE_KEYS_ENV) or "current").strip().lower()
         if mode not in ("current", "all"):
             return (f"{label}: ⚠ {STATUSLINE_KEYS_ENV}={os.environ.get(STATUSLINE_KEYS_ENV)} "
                     "is not current|all")
         cur = _current_key_hint() if mode == "current" else None
+        unknown = mode == "current" and not cur
         if cur:
             shown_keys = {cur: by_key.get(cur, 0.0)}     # the current key even at $0.00
         else:
@@ -2538,7 +2539,7 @@ def render_statusline(data):
             shown = v * markup
             name = names.get(h) or ki.hint_display(h)
             ci = caps.get(h) if single_day else None
-            if suspected or not single_day:
+            if unknown or not single_day:
                 parts.append(f"{name} ${shown:.2f}")
             elif ci:
                 cap = float(ci["cap_usd"])
@@ -2552,9 +2553,7 @@ def render_statusline(data):
                 parts.append(piece)
             else:
                 parts.append(f"{name} ${shown:.2f}")
-        seg = f"{label}: " + " · ".join(parts)
-        if suspected:
-            seg += " · shared budget suspected"
+        seg = f"{label}: " + ("key unknown · " if unknown else "") + " · ".join(parts)
         # the unattributed remainder is part of the day's real spend — the budget
         # line must not silently drop it (it is never added to any key's figure)
         if data.get("unattributed_usd"):
@@ -3546,22 +3545,13 @@ def main(argv=None):
                "unattributed_usd": data.get("unattributed_usd"),
                "caps": data.get("key_caps") or {},
                "labels": data.get("key_labels") or {},
-               "shared_budget": data.get("shared_budget")
-                                or {"suspected": False, "detail": []}}
+               "markup": data.get("markup"),
+               "refusals_today": data.get("key_refusals") or {}}
         if args.json:
             print(json.dumps(out, indent=2, sort_keys=True))
             return 0
-        for h, v in sorted(out["by_key"].items(), key=lambda kv: (-kv[1], kv[0])):
-            ci = out["caps"].get(h) or {}
-            cap_s = (f"/≈${ci['cap_usd']:.0f}" if ci.get("approx")
-                     else f"/${ci['cap_usd']:.0f}" if ci else "")
-            print(f"  {out['labels'].get(h, h):<18} ${v:>7.2f}{cap_s}")
-        if out["unattributed_usd"]:
-            print(f"  {'unattributed':<18} ${out['unattributed_usd']:>7.2f}")
-        if out["shared_budget"]["suspected"]:
-            print("  ⚠ keys appear to share one budget — per-key headroom is not real")
-            for d in out["shared_budget"]["detail"]:
-                print("    " + d)
+        for row in render_key_rows(data, indent=""):
+            print(row)
         return 0
 
     if getattr(args, "payload", None) == "-":

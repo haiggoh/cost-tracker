@@ -141,11 +141,13 @@ against its own cap — numbers from different keys are never mixed.
   recorded per key in `keys.json`); a key on another route, or with no known route,
   inherits nothing. No cap value is built in. No refusal anywhere → spend with no
   denominator, never an invented one.
-- **Pooled-budget regression** (same-UTC-day refusals only): if a refusal quotes a cost far above the key's own
-  ledger spend, or two keys quote the same cost inconsistent with their own spends,
-  the report/statusline flag "keys appear to share one budget" and per-key headroom
-  stops being shown as real.
-- **The status line shows the current key by default** (`COST_TRACKER_STATUSLINE_KEYS=all` for every key used today; an unknown current key falls back to all). A prefix shared by all key labels is shortened to `key` there (`Joyia-Code4` / `Joyia-Code-M4m` → `key4` / `key-M4m`); a key at $0.00 is left out unless it is the current one.
+- **Per-key figures are a floor** (0.26.0): `report` and `keys` print each key's
+  spend from THIS machine's ledger on the gateway axis (list × markup), which cannot
+  see other clients on the same key (Codex, another machine). When a key was refused
+  today, the gateway's own `Current cost` is printed beside it and is the cap verdict.
+  A gap between the two is missing data, never a sign of a shared budget (the old
+  "keys appear to share one budget" flag is gone).
+- **The status line shows the current key by default** (`COST_TRACKER_STATUSLINE_KEYS=all` for every key used today; when the current key cannot be resolved it says `key unknown` and lists every key's figure with no cap and no `CAP REACHED`). A prefix shared by all key labels is shortened to `key` there (`Joyia-Code4` / `Joyia-Code-M4m` → `key4` / `key-M4m`); a key at $0.00 is left out unless it is the current one.
 - **Labels are display sugar**, resolved in order: joyia's native key store
   (`joyia keys list` / read-only `ai_keys` last-4), the refusal's `Key=` label, an
   optional `key-labels.json` in the config dir; no label → the bare hint.

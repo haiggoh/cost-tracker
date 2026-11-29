@@ -189,8 +189,9 @@ def test_backfill_does_not_cross_days(tmp_path):
     assert data["unattributed_usd"] == 0.0
 
 
-def test_statusline_marks_inferred(tmp_path):
+def test_statusline_marks_inferred(tmp_path, monkeypatch):
     ct, _ = load_ct(tmp_path, cap=40)
+    monkeypatch.setenv("COST_TRACKER_STATUSLINE_KEYS", "all")
     cfgdir = tmp_path / "config"
     cfgdir.mkdir(exist_ok=True)
     (cfgdir / "cap.json").write_text(
@@ -267,3 +268,52 @@ def test_ledger_merge_carries_inferred_split(tmp_path):
     data = ct.collect("today")
     assert data["by_key"] == {"aaaa": 10.0}
     assert data["by_key_inferred"] == {"aaaa": 8.0}
+
+
+def _cap_for(ct, hint):
+    obs = {"cap_usd": 40.0, "cost_at_kill_usd": 40.0, "scope": "key", "label": "Fake-" + hint,
+           "key_hint": "sk-..." + hint, "observed_at": "2026-09-01T09:00:00Z",
+           "source_file": "x.jsonl", "raw": "..."}
+    ct.write_config({"contract": 2, "found": True, "learned_at": "2026-09-01T09:00:00Z",
+                     "keys": {hint: obs}, "key": obs, "team": None})
+
+
+def test_resumed_process_restoring_an_older_counter_is_not_spend(tmp_path, monkeypatch):
+    """2026-11-29 f3f3e6f2: a resume under a NEW key restored the session counter to
+    $38.06 — a mid-stream value from the PREVIOUS day — while today's stream on the old
+    key stood at $77.06. Read as a fresh counter from 0, all $38.06 was booked to the new
+    key: the statusline said `key4 $50.11/$40 CAP REACHED` with ~$8 really spent on it.
+    A fresh process renders 0 first, so a process whose FIRST row is non-zero restored
+    its counter, and its stream starts there."""
+    ct, _ = load_ct(tmp_path)
+    hist(ct,
+         f"2026-09-02T20:00:00Z s1 {Y} 38.06 0 38.06 k=cccc p=1",
+         f"2026-09-02T23:00:00Z s1 {Y} 50 0 50 k=cccc p=1",
+         f"2026-09-03T00:02:00Z s1 {D} 50 50 50 k=aaaa p=2",
+         f"2026-09-03T11:00:00Z s1 {D} 77.06 50 77.06 k=aaaa p=2",
+         f"2026-09-03T18:41:00Z s1 {D} 38.06 50 38.06 k=bbbb p=3",
+         f"2026-09-03T18:50:00Z s1 {D} 45.55 50 45.55 k=bbbb p=3")
+    data = ct.collect("today")
+    assert data["by_key"] == pytest.approx({"aaaa": 27.06, "bbbb": 7.49})
+    # known-bad discriminant: the user's line booked the whole restored $45.55 to bbbb
+    _cap_for(ct, "bbbb")
+    monkeypatch.delenv("COST_TRACKER_STATUSLINE_KEYS", raising=False)
+    monkeypatch.setattr(ct, "_current_key_hint", lambda: "bbbb")
+    out = ct.render_statusline(ct.collect("today", fast=True))
+    assert "$7.49/$40" in out
+    assert "CAP REACHED" not in out and "45.55" not in out
+
+
+def test_zero_render_of_a_resumed_process_does_not_zero_the_day(tmp_path):
+    """A resumed process renders 0 before its counter is restored or billed; the live
+    ledger line then reads `<day> 0 0 k=<new>` while history holds the day's spend.
+    The newest render must not erase what history recorded (it used to be masked by
+    the duplicated-k= quarantine, 2026-11-25..29)."""
+    ct, ledger = load_ct(tmp_path)
+    hist(ct,
+         f"2026-09-03T10:00:00Z s1 {D} 10.59 0 10.59 k=aaaa p=1",
+         f"2026-09-03T18:57:06Z s1 {D} 0 0 0 k=bbbb p=2")
+    (ledger / "s1").write_text(f"{D} 0 0 k=bbbb\n")
+    data = ct.collect("today", fast=True)
+    assert data["cloud_usd"] == pytest.approx(10.59)
+    assert data["by_key"] == pytest.approx({"aaaa": 10.59})

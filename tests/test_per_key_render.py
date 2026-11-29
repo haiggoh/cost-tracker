@@ -79,7 +79,7 @@ def test_collect_splits_by_key_with_unattributed_remainder(tmp_path):
     assert "key_hint" not in data["sessions"]["s3"] or data["sessions"]["s3"].get("key_hint") is None
     assert data["key_caps"]["aaaa"] == {"cap_usd": 40.0, "approx": False}
     assert data["key_labels"]["aaaa"] == "Fake-A"
-    assert data["shared_budget"]["suspected"] is False
+    assert data["key_refusals"] == {"aaaa": {"cost_usd": 5.5, "at": "09:00Z"}}
 
 
 def test_collect_autoregisters_new_keys(tmp_path):
@@ -93,8 +93,9 @@ def test_collect_autoregisters_new_keys(tmp_path):
     assert reg["keys"]["aaaa"]["first_seen"]
 
 
-def test_statusline_per_key_segment(tmp_path):
+def test_statusline_per_key_segment(tmp_path, monkeypatch):
     ct, _ = _load(tmp_path)
+    monkeypatch.setenv("COST_TRACKER_STATUSLINE_KEYS", "all")
     _write_cap(ct, {"aaaa": A, "bbbb": B})
     _write_ledger(tmp_path, {
         "s1": "2026-09-03 7.5 2.5 k=aaaa",
@@ -103,13 +104,14 @@ def test_statusline_per_key_segment(tmp_path):
     })
     data = ct.collect("today", fast=True)
     # the unattributed remainder ($2.00 from s3) stays visible on the budget line;
-    # 0.25.0: the shared label prefix "Fake-" shortens to "key" (no current key -> all)
+    # 0.25.0: the shared label prefix "Fake-" shortens to "key" (KEYS=all)
     assert ct.render_statusline(data) == \
         "today: keyB $10.00/$25 · keyA $5.00/$40 · unattributed $2.00"
 
 
-def test_statusline_cap_reached_and_approx(tmp_path):
+def test_statusline_cap_reached_and_approx(tmp_path, monkeypatch):
     ct, _ = _load(tmp_path)
+    monkeypatch.setenv("COST_TRACKER_STATUSLINE_KEYS", "all")
     _write_cap(ct, {"aaaa": _key_obs("aaaa", "Fake-A", 4.0, 4.1, "2026-09-03T09:00:00Z"),
                     "bbbb": B})
     _write_ledger(tmp_path, {
@@ -128,16 +130,24 @@ def test_statusline_cap_reached_and_approx(tmp_path):
     assert "sk-...cccc $4.00/≈$4" in out
 
 
-def test_statusline_shared_budget_suspected_drops_denominators(tmp_path):
+def test_refusal_far_above_own_ledger_is_not_a_shared_budget_claim(tmp_path, monkeypatch,
+                                                                   capsys):
+    """cost-tracker-keys-undercounts (2026-11-25): the gateway refused M4m at $40.02 while
+    this machine's ledger saw $2.72 — Codex on the same key is invisible here. That gap is
+    MISSING DATA, never evidence of a pooled budget (per-key caps verified 2026-11-24):
+    no surface may claim one, and the denominator stays."""
     ct, _ = _load(tmp_path)
+    monkeypatch.setenv("COST_TRACKER_STATUSLINE_KEYS", "all")
     pooled = _key_obs("aaaa", "Fake-A", 40.0, 40.11, "2026-09-03T09:00:00Z")
     _write_cap(ct, {"aaaa": pooled})
     _write_ledger(tmp_path, {"s1": "2026-09-03 7.5 2.5 k=aaaa"})   # own spend 5.0 << 40.11
     data = ct.collect("today", fast=True)
-    assert data["shared_budget"]["suspected"] is True
+    assert "shared_budget" not in data
     out = ct.render_statusline(data)
-    assert "/" not in out.split("·")[0] or "≈" not in out
-    assert "$5.00" in out and "shared budget suspected" in out
+    assert "Fake-A $5.00/$40" in out and "shared" not in out
+    assert "share one budget" not in ct.render_table(ct.collect("today"))
+    assert ct.main(["keys"]) == 0
+    assert "share one budget" not in capsys.readouterr().out
 
 
 def test_statusline_legacy_output_unchanged_without_hints(tmp_path):
@@ -183,17 +193,6 @@ def test_budget_scopes_joyia_shared_migrates_visibly(tmp_path):
     assert (cfg / "budget-scopes.json").stat().st_mtime == mtime
 
 
-def test_zero_spend_hint_is_not_flagged_as_pooled(tmp_path):
-    """Dispatch finding: a $0 hinted row (local render / not-yet-spent cloud) must
-    not defeat the date-scope guard and false-alarm 'shared budget'."""
-    ct, _ = _load(tmp_path)
-    _write_cap(ct, {"bbbb": B})     # B refused at cost 12.0 (last week, say)
-    _write_ledger(tmp_path, {"s1": "2026-09-03 5 5 k=bbbb"})   # day_usd == 0
-    data = ct.collect("today", fast=True)
-    assert data["by_key"] == {"bbbb": 0.0}
-    assert data["shared_budget"]["suspected"] is False
-
-
 def test_multi_day_report_never_says_cap_reached(tmp_path):
     """Caps are daily: a --week sum above the cap must not print CAP REACHED."""
     ct, _ = _load(tmp_path)
@@ -208,7 +207,7 @@ def test_multi_day_report_never_says_cap_reached(tmp_path):
         "2026-09-02T23:00:00Z s2 2026-09-02 30 0 0 k=aaaa\n")
     data = ct.collect("week")
     assert data["per_key_single_day"] is False
-    assert data["shared_budget"]["suspected"] is False
+    assert data["key_refusals"] == {}           # a refusal is a DAILY figure
     out = ct.render_table(data)
     assert "CAP REACHED" not in out
     assert "Fake-A" in out and "60.00" in out
@@ -218,10 +217,11 @@ def test_multi_day_report_never_says_cap_reached(tmp_path):
     assert "30.00/$40" in ct.render_table(data1)
 
 
-def test_per_key_segment_wins_over_configured_scope(tmp_path):
+def test_per_key_segment_wins_over_configured_scope(tmp_path, monkeypatch):
     """Precedence pinned: hinted ledger rows -> per-key segment even when a
     (non-retired) shared scope is also configured."""
     ct, _ = _load(tmp_path)
+    monkeypatch.setenv("COST_TRACKER_STATUSLINE_KEYS", "all")
     _write_cap(ct, {"aaaa": A})
     _write_ledger(tmp_path, {"s1": "2026-09-03 7.5 2.5 k=aaaa"})
     cfg = pathlib.Path(ct.CONFIG_DIR)
@@ -245,7 +245,39 @@ def test_keys_subcommand_json(tmp_path, capsys):
     assert out["caps"]["aaaa"]["cap_usd"] == 40.0
     assert out["labels"]["aaaa"] == "Fake-A"
     assert out["registry"]["keys"]["aaaa"]["apps"] == ["claude-code"]
-    assert out["shared_budget"]["suspected"] is False
+    assert "shared_budget" not in out
+
+
+def test_keys_labels_the_ledger_floor_and_shows_todays_refusal(tmp_path, capsys):
+    """cost-tracker-keys-undercounts (2026-11-25): M4m read $2.72 from this machine's
+    ledger while the gateway refused it at $40.02. Every per-key figure must say it is a
+    floor, and where the key was refused TODAY the gateway's Current cost stands beside
+    it — and is the cap verdict. A refusal from another day shows nothing."""
+    ct, _ = _load(tmp_path)
+    _write_cap(ct, {"aaaa": _key_obs("aaaa", "Fake-A", 40.0, 40.02, "2026-09-03T09:15:00Z"),
+                    "bbbb": B})                     # B was refused YESTERDAY
+    _write_ledger(tmp_path, {"s1": "2026-09-03 2.72 0 k=aaaa", "s2": "2026-09-03 10 0 k=bbbb"})
+    assert ct.main(["keys"]) == 0
+    for out in (capsys.readouterr().out, ct.render_table(ct.collect("today"))):
+        assert "floor" in out and "other clients" in out
+        a = next(ln for ln in out.splitlines() if "Fake-A" in ln)
+        assert "$   2.72/$40 CAP REACHED" in a and "refused at $40.02 (09:15Z)" in a
+        b = next(ln for ln in out.splitlines() if "Fake-B" in ln)
+        assert "$  10.00/$25" in b and "refused" not in b and "CAP REACHED" not in b
+    assert ct.main(["keys", "--json"]) == 0
+    js = json.loads(capsys.readouterr().out)
+    assert js["refusals_today"] == {"aaaa": {"cost_usd": 40.02, "at": "09:15Z"}}
+
+
+def test_key_rows_are_on_the_gateway_axis(tmp_path):
+    """The cap and the refusal are gateway dollars, so the per-key figure beside them is
+    list x markup — the statusline's axis (report/keys printed list until 0.26.0)."""
+    ct, _ = _load(tmp_path)
+    rows = ct.render_key_rows({"by_key": {"aaaa": 10.0}, "markup": 1.1, "period_days_utc": ["d"],
+                               "key_caps": {"aaaa": {"cap_usd": 40.0, "approx": False}},
+                               "key_labels": {"aaaa": "Fake-A"}, "unattributed_usd": 2.0})
+    assert any("Fake-A" in r and "$  11.00/$40" in r for r in rows)
+    assert any("unattributed" in r and "2.20" in r for r in rows)
 
 
 def test_fast_path_splits_resumed_session_across_keys(tmp_path):
@@ -295,8 +327,9 @@ def test_unknown_route_inherits_nothing(tmp_path):
     assert "bbbb" not in caps
 
 
-def test_collect_reads_routes_from_the_registry(tmp_path):
+def test_collect_reads_routes_from_the_registry(tmp_path, monkeypatch):
     ct, _ = _load(tmp_path)
+    monkeypatch.setenv("COST_TRACKER_STATUSLINE_KEYS", "all")
     _write_cap(ct, {"aaaa": R_A})
     (pathlib.Path(ct.CONFIG_DIR) / "keys.json").write_text(json.dumps({"keys": {
         "aaaa": {"apps": ["claude-code"], "routes": ["gw-a.example"]},
@@ -351,7 +384,7 @@ def test_statusline_omits_a_zero_spend_key(tmp_path):
 # --- 0.25.0: the statusline shows the CURRENT key by default; similar labels shortened ----
 def _labelled(ct, tmp_path):
     _write_cap(ct, {
-        # yesterday's refusals: they teach the caps without tripping today's pooled check
+        # yesterday's refusals: they teach the caps without counting as today's refusal
         "aaaa": _key_obs("aaaa", "Joyia-Code4", 40.0, 40.1, "2026-09-02T09:00:00Z"),
         "bbbb": _key_obs("bbbb", "Joyia-Code-M4m", 40.0, 40.2, "2026-09-02T08:00:00Z"),
         "cccc": _key_obs("cccc", "Joyia-Code", 40.0, 40.3, "2026-09-02T07:00:00Z")})
@@ -379,13 +412,19 @@ def test_statusline_all_mode_lists_every_key_shortened(tmp_path, monkeypatch):
     assert "Joyia" not in out
 
 
-def test_statusline_unknown_current_key_falls_back_to_all(tmp_path, monkeypatch):
+def test_statusline_unknown_current_key_says_so_without_a_cap_verdict(tmp_path, monkeypatch):
+    """cost-tracker-keys-undercounts (user, 2026-11-29): never a cap verdict for a key
+    that is not known to be in use. Live key unresolvable -> 'key unknown', every key's
+    figure still shown (the segment never blanks), but no denominator, no CAP REACHED."""
     ct, _ = _load(tmp_path)
     _labelled(ct, tmp_path)
+    _write_ledger(tmp_path, {"s1": "2026-09-03 45 0 k=aaaa"})      # over aaaa's $40
     monkeypatch.delenv("COST_TRACKER_STATUSLINE_KEYS", raising=False)
     monkeypatch.setattr(ct, "_current_key_hint", lambda: None)
     out = ct.render_statusline(ct.collect("today", fast=True))
-    assert "key4 $12.00/$40" in out and "key $3.00/$40" in out
+    assert out.startswith("today: key unknown · ")
+    assert "key4 $45.00" in out and "key $3.00" in out
+    assert "/$40" not in out and "CAP REACHED" not in out
 
 
 def test_statusline_current_key_shown_even_at_zero(tmp_path, monkeypatch):

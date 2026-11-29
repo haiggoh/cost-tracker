@@ -1,6 +1,7 @@
 """Per-KEY caps (contract 2 cap.json): one cap per last-4 hint, learned only from
-refusal text, recordable by hand via `cap --record "<pasted refusal>"`, plus the
-pooled-budget regression flag (spec decisions 5, 5b).
+refusal text, recordable by hand via `cap --record "<pasted refusal>"` (spec decision
+5). The pooled-budget flag (5b) was removed in 0.26.0: it read missing ledger data
+(other clients on a key) as a shared cap.
 
 The legacy single `key` slot is kept as "newest key refusal overall" so every
 pre-existing cap test and every old reader keeps working unchanged.
@@ -131,29 +132,6 @@ def test_prose_in_transcripts_still_never_teaches_a_cap(tmp_path):
     out = ct.learn_cap()
     assert out["found"] is False
     assert out["keys"] == {}
-
-
-def test_detect_shared_budget_flags_pooled_and_identical_cost(tmp_path):
-    ct, _ = _load(tmp_path)
-    obs_a = {"key_hint": "sk-...aaaa", "cost_at_kill_usd": 40.11, "cap_usd": 40.0,
-             "observed_at": "2026-11-24T10:00:00Z"}
-    obs_b = {"key_hint": "sk-...bbbb", "cost_at_kill_usd": 40.11, "cap_usd": 40.0,
-             "observed_at": "2026-11-24T10:05:00Z"}
-    # pooled: key a's refusal quotes a cost far above its own ledger spend (list)
-    r = ct.detect_shared_budget([obs_a], {"aaaa": 3.10})
-    assert r["suspected"] is True
-    # pooled: two keys quoting the SAME cost far above BOTH own spends
-    r = ct.detect_shared_budget([obs_a, obs_b], {"aaaa": 3.0, "bbbb": 2.0})
-    assert r["suspected"] is True
-    # HONEST boundary case: both keys hit the same $40 cap, own spends near it
-    # (refusal cost = own list x markup) -> must NOT flag
-    r = ct.detect_shared_budget([obs_a, obs_b], {"aaaa": 39.0, "bbbb": 38.0}, markup=1.1)
-    assert r["suspected"] is False
-    # honest per-key refusals: each cost near its own spend -> quiet
-    r = ct.detect_shared_budget([obs_a, obs_b], {"aaaa": 40.11, "bbbb": 40.11})
-    assert r["suspected"] is False
-    r = ct.detect_shared_budget([], {})
-    assert r["suspected"] is False
 
 
 def test_full_unmasked_key_in_refusal_collapses_to_hint_and_is_redacted(tmp_path):

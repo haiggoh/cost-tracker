@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.26.0] — 2026-11-29 — Per-key truth: a restored counter is not new spend, per-key figures are labelled floors
+
+- **A resumed session's restored counter is no longer booked as new spend.** `claude --resume`
+  can restore the session's cost counter to a value from an EARLIER day (session `f3f3e6f2`,
+  2026-11-29: back to $38.06, a mid-stream value of 11-28, while today's stream on the old key
+  stood at $77.06). The counter-stream reader read that as a fresh counter starting at 0 and
+  booked all of it to the NEW key, so the statusline said `key4 $50.11/$40 CAP REACHED` with
+  about $8 really spent on it. A process whose FIRST history row sits between 0 and the
+  carried-in baseline is now read as restored and its stream starts there (21 of 21 measured
+  in-session restarts render 0 first or restore an earlier value). On this machine's history
+  only 2026-11-29 changes, by exactly $38.06 on that one key.
+- **Unknown live key: `key unknown`, no cap verdict.** When the statusline cannot resolve the
+  key this session pays with, it lists every key's figure under `key unknown` with no
+  denominator and no `CAP REACHED`; a cap verdict is only ever said of the key in use.
+  `COST_TRACKER_STATUSLINE_KEYS=all` still shows every key against its own cap.
+- **Per-key figures are labelled as a floor, with the gateway's own figure beside them.**
+  `report` and `keys` print each key's spend from THIS machine's ledger, which cannot see other
+  clients on the same key (Codex, another machine; M4m 2026-11-25: $2.72 here, refused at
+  $40.02). Where a key was refused today, its `Current cost` is printed beside it and is the
+  cap verdict. Both surfaces now share one renderer and are on the gateway axis
+  (list × markup), like the statusline; `keys --json` adds `markup` and `refusals_today`.
+- **The "keys appear to share one budget" inference is gone.** It read exactly that missing
+  data as a pooled cap, contradicting the per-key caps verified 2026-11-24, and dropped every
+  denominator. `shared_budget` is removed from `report --json` / `keys --json`
+  (`key_refusals` replaces it).
+- **A resume no longer writes a quarantined ledger line.** The capture wrapper split the
+  previous ledger line positionally, so its trailing `k=<hint>` posed as the local phantom
+  (field 4) and fired the local→cloud zero-carry on every cloud→cloud resume, writing
+  `<day> <cum> <base> k=old <phbase> k=new` — two `k=` tokens, quarantined (105 times
+  2026-11-25..29). The token is stripped before the split. With that line now valid, a
+  NON-local zero ledger line no longer overrides history's figure for the day either.
+- `k=HzPw` (Joyia-Code2) rows were reported as unattributed in 0.22.0; re-checked on the
+  2026-11-25 data, they resolve to Joyia-Code2 ($32.01) since an earlier release.
 ## [0.25.2] — 2026-11-29 — The budget warning measures a per-key cap against the session's own key; shell suites are hermetic to the lane
 
 - **Budget tally, per key.** The SessionStart/Stop warning summed every key's spend today and

@@ -105,9 +105,13 @@ if command -v jq >/dev/null 2>&1; then
     # midnight); prior record dated an earlier day -> that day's ENDING anchor (field 4).
     PHBASE=0
     if [ -f "$DEST" ]; then
-      # split "<date> <cum> [<baseline>] [<phantom> [<phantom_baseline>]]" into $1..$5
-      # shellcheck disable=SC2046
-      set -- $(cat "$DEST" 2>/dev/null)
+      # split "<date> <cum> [<baseline>] [<phantom> [<phantom_baseline>]]" into $1..$5.
+      # The trailing k=<hint> is NOT positional: read as $4 it posed as the local phantom
+      # and fired the zero-carry on every cloud->cloud resume, writing two k= tokens (a
+      # quarantined line; 105 times 2026-11-25..29). `%%` also heals such a line.
+      _prior=$(cat "$DEST" 2>/dev/null); _prior=${_prior%% k=*}
+      # shellcheck disable=SC2086
+      set -- $_prior
       PRIOR_PHANTOM="${4:-}"     # non-empty only if the PREVIOUS render was local (field 4)
       PRIOR_CUM="${2:-0}"
       if [ "$1" = "$TODAY_UTC" ]; then

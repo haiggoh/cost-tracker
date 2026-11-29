@@ -212,20 +212,14 @@ def _obs(hint, cost, ts, cap=40.0):
             "raw": "..."}
 
 
-def test_old_refusal_never_flags_shared_budget(tmp_path):
-    """2026-11-26: a 2026-09-02 refusal (40.02) was compared with today's $5.67 for the
-    same key and flagged a pooled budget, dropping every per-key denominator."""
+def test_refusals_on_is_scoped_to_the_day(tmp_path):
+    """A cap is daily: only a refusal FROM the day is that day's Current cost
+    (2026-11-26: a 2026-09-02 refusal was read against 2026-09-03's spend)."""
     ct, _ = _load(tmp_path)
-    old = _obs("aaaa", 40.02, "2026-09-02T02:17:19Z")
-    out = ct.detect_shared_budget([old], {"aaaa": 5.67}, day="2026-09-03")
-    assert out["suspected"] is False
-
-
-def test_same_day_inconsistent_refusal_still_flags(tmp_path):
-    ct, _ = _load(tmp_path)
-    same = _obs("aaaa", 40.02, "2026-09-03T02:17:19Z")
-    out = ct.detect_shared_budget([same], {"aaaa": 5.67}, day="2026-09-03")
-    assert out["suspected"] is True
+    cfg = {"keys": {"aaaa": _obs("aaaa", 40.02, "2026-09-02T02:17:19Z"),
+                    "bbbb": _obs("bbbb", 40.07, "2026-09-03T14:05:00Z")}}
+    assert ct.refusals_on(cfg, "2026-09-03") == {"bbbb": {"cost_usd": 40.07, "at": "14:05Z"}}
+    assert ct.refusals_on({}, "2026-09-03") == {}
 
 
 def test_collect_ignores_a_previous_days_refusal(tmp_path):
@@ -234,7 +228,9 @@ def test_collect_ignores_a_previous_days_refusal(tmp_path):
                      "keys": {"aaaa": _obs("aaaa", 40.01, "2026-09-02T21:24:00Z")},
                      "key": _obs("aaaa", 40.01, "2026-09-02T21:24:00Z"), "team": None})
     (ledger / "s1").write_text("2026-09-03 24 0 k=aaaa\n")
-    assert ct.collect("today", fast=True)["shared_budget"]["suspected"] is False
+    data = ct.collect("today", fast=True)
+    assert data["key_refusals"] == {}
+    assert data["key_caps"]["aaaa"]["cap_usd"] == 40.0
 
 
 def test_contract1_cap_json_relearns_per_key(tmp_path):
