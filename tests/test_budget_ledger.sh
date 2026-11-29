@@ -69,11 +69,13 @@ echo "A. cost-ledger-capture.sh — endpoint-change guard"
 # --- A1: a LOCAL render records $0 AND remembers the phantom in field 4.
 out="$(render 12.5 http://localhost:8000)"
 is "local render passes the renderer output through verbatim" "$out" "RENDERED_OK"
+# shellcheck disable=SC2046  # word splitting IS the record parser (as in A1)
 set -- $(cat "$LEDGER"); is "local render books \$0 (field 2)" "$2" "0"
 is "local render remembers the phantom (field 4)" "$4" "12.5"
 
 # --- A2: phantom keeps updating while local; still $0 booked.
 render 40.42186999999999 http://127.0.0.1:8001 > /dev/null
+# shellcheck disable=SC2046  # word splitting IS the record parser (as in A1)
 set -- $(cat "$LEDGER")
 is "still \$0 while local" "$2" "0"
 is "phantom tracks the latest local cumulative" "$4" "40.42186999999999"
@@ -81,6 +83,7 @@ is "phantom tracks the latest local cumulative" "$4" "40.42186999999999"
 # --- A3: THE REGRESSION. Resumed on cloud: the first cloud render hands over the whole lifetime
 # cumulative. Baseline must become the phantom, so today's spend is only the cloud delta.
 render 41.5 "" > /dev/null
+# shellcheck disable=SC2046  # word splitting IS the record parser (as in A1)
 set -- $(cat "$LEDGER")
 is "cloud render records the real cumulative" "$2" "41.5"
 is "baseline re-anchored to the phantom" "$3" "40.42186999999999"
@@ -96,6 +99,7 @@ render2() { printf '{"session_id":"%s","cost":{"total_cost_usd":%s}}' "$SID2" "$
   | HOME="$TMP" ANTHROPIC_BASE_URL="${2:-}" sh "$WRAPPER" > /dev/null; }
 render2 0 ""      # statusline render at session start, nothing spent yet
 render2 0.85 ""   # first billed turn
+# shellcheck disable=SC2046  # word splitting IS the record parser (as in A1)
 set -- $(cat "$L2")
 is "cloud-zero is NOT treated as a phantom (baseline stays 0)" "$3" "0"
 is "first real turn is still counted in full" "$2" "0.85"
@@ -104,6 +108,7 @@ is "first real turn is still counted in full" "$2" "0.85"
 SID3="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 printf '{"session_id":"%s","cost":{"total_cost_usd":3.3}}' "$SID3" \
   | HOME="$TMP" ANTHROPIC_BASE_URL="https://llmgw.example.com/localhost" sh "$WRAPPER" > /dev/null
+# shellcheck disable=SC2046  # word splitting IS the record parser (as in A1)
 set -- $(cat "$TMP/.claude/cost-ledger/$SID3")
 is "remote host containing 'localhost' still books real cost" "$2" "3.3"
 is "remote host writes no phantom field" "$#" "3"
@@ -123,16 +128,19 @@ render4() { printf '{"session_id":"%s","cost":{"total_cost_usd":%s}}' "$SID4" "$
   | HOME="$TMP" ANTHROPIC_BASE_URL="${2:-}" sh "$WRAPPER" > /dev/null; }
 render4 4.64 ""
 render4 5.10 http://localhost:8000
+# shellcheck disable=SC2046  # word splitting IS the record parser (as in A1)
 set -- $(cat "$L4")
 is "cloud->local keeps the cloud cumulative it reached (field 2)" "$2" "4.64"
 is "cloud->local still records the phantom (field 4)" "$4" "5.10"
 render4 14.37 http://localhost:8000
+# shellcheck disable=SC2046  # word splitting IS the record parser (as in A1)
 set -- $(cat "$L4")
 is "cloud cumulative stays frozen while local" "$2" "4.64"
 
 # --- A9: ...and back to CLOUD. Today's spend is the first cloud stretch PLUS what accrues after
 # the handoff — not just the second stretch, which re-anchoring on the bare phantom would give.
 render4 14.50 ""
+# shellcheck disable=SC2046  # word splitting IS the record parser (as in A1)
 set -- $(cat "$L4")
 delta="$(awk -v c="$2" -v b="$3" 'BEGIN{printf "%.2f", c-b}')"
 is "local->cloud keeps BOTH cloud stretches (4.64 + 0.13)" "$delta" "4.77"
@@ -148,13 +156,16 @@ render5() { printf '{"session_id":"%s","cost":{"total_cost_usd":%s}}' "$SID5" "$
 render5 3.0 http://127.0.0.1:4000
 render5 5.0 http://127.0.0.1:4000
 render5 0 https://llmgw.example.io
+# shellcheck disable=SC2046  # word splitting IS the record parser (as in A1)
 set -- $(cat "$L5")
 is "cloud zero after a free stretch keeps the phantom (field 4)" "${4:-}" "5.0"
 render5 5.2 https://llmgw.example.io
+# shellcheck disable=SC2046  # word splitting IS the record parser (as in A1)
 set -- $(cat "$L5")
 delta="$(awk -v c="$2" -v b="$3" 'BEGIN{printf "%.2f", c-b}')"
 is "free->cloud resume books only the cloud delta (0.20), not the free lifetime" "$delta" "0.20"
 render5 5.9 https://llmgw.example.io
+# shellcheck disable=SC2046  # word splitting IS the record parser (as in A1)
 set -- $(cat "$L5")
 delta="$(awk -v c="$2" -v b="$3" 'BEGIN{printf "%.2f", c-b}')"
 is "...and keeps accruing normally afterwards" "$delta" "0.90"
@@ -485,7 +496,8 @@ else
   ok "--help does not print a live tally"
 fi
 python3 "$TALLY" --nope >/dev/null 2>&1
-if [ "$?" -eq 2 ]; then ok "an unrecognised flag exits 2"; else bad "an unrecognised flag exits 2" "exit 2" "exit $?"; fi
+rc=$?   # captured: inside the else branch $? is the [ test's status, not the script's (SC2319)
+if [ "$rc" -eq 2 ]; then ok "an unrecognised flag exits 2"; else bad "an unrecognised flag exits 2" "exit 2" "exit $rc"; fi
 
 echo "D. per-key hint field (trailing k=<last4>) on session + history rows"
 # The wrapper probes bin/key_identity.py (copied next to it) whose gateway
