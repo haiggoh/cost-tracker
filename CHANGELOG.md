@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.26.2] — 2026-11-30
+
+### Fixed — hermetic test scrub covers credential-like env vars
+- `tests/helpers/hermetic_env.inc` now also unsets `COST_TRACKER_CODEX_TOKEN` and
+  `OPENAI_API_KEY`, which `bin/shared_costs.py:396` reads via the provider's settings
+  `env_key` — they fell outside the `ANTHROPIC_|CLAUDE_|LA_` pattern that derives the list,
+  so an ambient value leaked into child processes. `test_budget_ledger.sh` pins the scrub
+  with a child-process check (mutation-verified).
+
 ## [0.26.1] — 2026-11-30 — Shellcheck-clean shell code; the statusline renderer drops six dead jq spawns
 
 - **The statusline renderer runs under any POSIX `sh`.** `_url_in_free_api_band` used `local`,
