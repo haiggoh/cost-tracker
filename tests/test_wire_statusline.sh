@@ -114,6 +114,7 @@ is "apply reports VERIFIED" "$(grep -c 'VERIFIED' "$TMP/apply.out")" "1"
 # every assertion below into a test of nothing.
 python3 "$TMP/home/.claude/scripts/budget-tally.py" --check >/dev/null 2>&1
 is "the fixture reproduces the bug: python3 cannot run the shim" "$([ $? -ne 0 ] && echo broken || echo works)" "broken"
+# shellcheck disable=SC2088  # the expected settings TEXT holds a literal ~ (never expanded)
 is "the ~ spelling loses its python3 prefix, flags kept" \
    "$(hcmd Stop 0)" "~/.claude/scripts/budget-tally.py --check"
 is "the absolute spelling loses its python3 prefix" \
@@ -133,7 +134,7 @@ is "the repaired Stop hook command runs and exits 0" "$?" "0"
 
 # --- the verification render must not leave a fictional session behind -------
 is "no sentinel ledger file remains" \
-   "$(ls "$TMP/home/.claude/cost-ledger" | grep -c wire-check)" "0"
+   "$(find "$TMP/home/.claude/cost-ledger" -maxdepth 1 -name '*wire-check*' | wc -l | tr -d ' ')" "0"
 # grep -c prints its count AND exits 1 when the count is zero, so a `|| echo 0`
 # fallback appends a SECOND line and the comparison fails against a correct result.
 ROWS="$(grep -c wire-check "$TMP/home/.claude/cost-ledger-history.log" 2>/dev/null)"
@@ -177,6 +178,7 @@ HOME="$TMP/home" bash "$PLUGIN/install/wire-statusline.sh" --dry-run > "$TMP/hoo
 is "re-broken hooks alone are NOT reported as wired" "$(grep -c 'Nothing to do' "$TMP/hooks-only.out")" "0"
 is "re-broken hooks alone are named" "$(grep -c 'BROKEN HOOK' "$TMP/hooks-only.out")" "1"
 HOME="$TMP/home" bash "$PLUGIN/install/wire-statusline.sh" > "$TMP/hooks-fix.out" 2>&1
+# shellcheck disable=SC2088  # the expected settings TEXT holds a literal ~ (never expanded)
 is "a re-run repairs hooks when nothing else is wrong" "$(hcmd Stop 0)" "~/.claude/scripts/budget-tally.py --check"
 is "that repair still ends VERIFIED" "$(grep -c 'VERIFIED' "$TMP/hooks-fix.out")" "1"
 is "settings.json keeps mode 600 after a hooks-only repair" \

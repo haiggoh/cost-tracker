@@ -78,7 +78,6 @@ FULL='{"model":{"display_name":"Opus 5 (1M)"},"effort":{"level":"high"},
  "rate_limits":{"five_hour":{"used_percentage":31.7},"seven_day":{"used_percentage":8.2}}}'
 OUT="$(ANTHROPIC_BASE_URL=https://api.anthropic.com render "$FULL")"
 L1="$(printf '%s' "$OUT" | sed -n 1p)"
-L2="$(printf '%s' "$OUT" | sed -n 2p)"
 has "line 1 carries the model"        "$L1" "Opus 5 (1M)"
 has "line 1 carries the effort level" "$L1" "high"
 has "line 1 carries absolute ctx tokens and percent" "$L1" "ctx 48123 12%"
@@ -100,7 +99,6 @@ NOEFFORT='{"model":{"display_name":"Opus 5"},
  "cost":{"total_cost_usd":1}}'
 OUT="$(ANTHROPIC_BASE_URL=https://api.anthropic.com render "$NOEFFORT")"
 L1="$(printf '%s' "$OUT" | sed -n 1p)"
-L2="$(printf '%s' "$OUT" | sed -n 2p)"
 hasnt "a MISSING effort level does not shift the dir onto line 1" "$L1" "leaky-dir-name"
 has   "the dir is still on the DIR line where it belongs"         "$(dir_line "$OUT")" "leaky-dir-name"
 has   "ctx did not shift either"                                  "$L1" "ctx 100 1%"
