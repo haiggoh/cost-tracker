@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.26.1] — 2026-11-30 — Shellcheck-clean shell code; the statusline renderer drops six dead jq spawns
+
+- **The statusline renderer runs under any POSIX `sh`.** `_url_in_free_api_band` used `local`,
+  which ksh93's `sh` does not have; its body is now a subshell, so its variables stay scoped
+  without `local`. Same result as before on all eight probe URLs under sh, dash, bash and zsh,
+  and it now also works under ksh.
+- **Six never-read identity fields are no longer extracted.** On every free-lane render the
+  renderer spawned `jq` for the session emoji, provider, backend, role, thinking mode and
+  evidence, and nothing read any of them; those spawns and their fallback assignments are gone.
+- **A test's failure message reported the wrong exit code.** `test_budget_ledger.sh`'s
+  unrecognised-flag check printed the `[` test's status (always `exit 1`) instead of the
+  script's; it now captures the code first.
+- `shellcheck -S warning` reports 0 findings across every shell file in the repo (was 24):
+  deliberate word splits and literal `~` strings carry a directive saying why, one `ls | grep`
+  count became a `find`, and two never-read test variables are gone.
+
 ## [0.26.0] — 2026-11-29 — Per-key truth: a restored counter is not new spend, per-key figures are labelled floors
 
 - **A resumed session's restored counter is no longer booked as new spend.** `claude --resume`

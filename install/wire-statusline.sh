@@ -411,6 +411,7 @@ fi
 while IFS= read -r hc; do
     [ -n "$hc" ] || continue
     case "$hc" in \"*\"|\'*\') hc="${hc#?}"; hc="${hc%?}" ;; esac
+    # shellcheck disable=SC2088  # MATCHING a literal ~ in the hook text, not expanding it
     case "$hc" in
         "~/"*) hc="$HOME/${hc#"~/"}" ;;
         '$HOME/'*) hc="$HOME/${hc#'$HOME/'}" ;;

@@ -296,8 +296,8 @@ fi
 # [LA_REMOTE_PROXY_PORT_MIN, LA_REMOTE_PROXY_PORT_MAX] (exported into the session by the
 # free-agents launcher; fallback = the shipped default 4141-4190). bash 3.2: no ${var,,};
 # parse by parameter expansion. A set-but-non-numeric bound falls back to the default.
-_url_in_free_api_band() {
-    local url="$1" rest host port lo hi
+_url_in_free_api_band() (   # subshell body: POSIX scoping without `local` (ksh93 sh lacks it)
+    url="$1"
     case "$url" in
         http://*|https://*) rest="${url#*://}" ;;
         *) return 1 ;;
@@ -313,30 +313,22 @@ _url_in_free_api_band() {
     case "$lo" in ''|*[!0-9]*) lo=4141 ;; esac
     case "$hi" in ''|*[!0-9]*) hi=4190 ;; esac
     [ "$port" -ge "$lo" ] && [ "$port" -le "$hi" ]
-}
+)
 
 if [ "$USE_LEGACY_FALLBACK" = "1" ]; then
     # Legacy fallback: derive from ANTHROPIC_BASE_URL (matches old logic)
     SESSION_KIND="unknown"
-    SESSION_EMOJI="❓"
-    PROVIDER_DISPLAY="Unknown"
     case "${ANTHROPIC_BASE_URL:-}" in
         http://localhost:800[0-9]|http://localhost:8010|http://127.0.0.1:800[0-9]|http://127.0.0.1:8010)
             SESSION_KIND="local"
-            SESSION_EMOJI="🦾"
-            PROVIDER_DISPLAY="Local (unknown backend)"
             ;;
         *)
             if _url_in_free_api_band "${ANTHROPIC_BASE_URL:-}"; then
                 SESSION_KIND="free_api"
-                SESSION_EMOJI="🌐"
-                PROVIDER_DISPLAY="Free API (NVIDIA Nemotron)"
             else
                 case "${ANTHROPIC_BASE_URL:-}" in
                     https://api.anthropic.com*|*anthropic.com*|*llmgw*)
                         SESSION_KIND="cloud"
-                        SESSION_EMOJI="☁️"
-                        PROVIDER_DISPLAY="Anthropic (cloud)"
                         ;;
                 esac
             fi
@@ -352,28 +344,20 @@ if [ "$USE_LEGACY_FALLBACK" = "1" ]; then
         ACTUAL_MODEL_ID="$MODEL"
         ACTUAL_MODEL_DISPLAY="$MODEL"
     fi
-    BACKEND_DISPLAY="unknown"
-    ROLE_PROFILE="untagged"
     EFFORT="${EFFORT:-medium}"
-    THINKING_MODE="unknown"
-    EVIDENCE="legacy-fallback"
     UNKNOWN_FALLBACK=true
 else
-    # Use resolver output
-    SESSION_EMOJI=$(printf '%s' "$IDENTITY_JSON" | jq -r '.session_emoji // "❓"')
+    # Use resolver output. Only fields this renderer READS are extracted: each is a jq
+    # spawn per render (0.26.1 dropped six never-read ones: emoji, provider, backend,
+    # role, thinking mode, evidence).
     ACTUAL_MODEL_ID=$(printf '%s' "$IDENTITY_JSON" | jq -r '.actual_model_id // "unknown"')
     ACTUAL_MODEL_DISPLAY=$(printf '%s' "$IDENTITY_JSON" | jq -r '.actual_model_display // "unknown"')
-    PROVIDER_DISPLAY=$(printf '%s' "$IDENTITY_JSON" | jq -r '.provider_display // "Unknown"')
-    BACKEND_DISPLAY=$(printf '%s' "$IDENTITY_JSON" | jq -r '.backend_display // "unknown"')
-    ROLE_PROFILE=$(printf '%s' "$IDENTITY_JSON" | jq -r '.role_profile // "untagged"')
     # For cloud sessions, keep payload's effort level; for local/free_api, use resolver's
     if [ "$SESSION_KIND" = "cloud" ]; then
         EFFORT="${EFFORT:-medium}"
     else
         EFFORT=$(printf '%s' "$IDENTITY_JSON" | jq -r '.effort // "medium"')
     fi
-    THINKING_MODE=$(printf '%s' "$IDENTITY_JSON" | jq -r '.thinking_mode // "unknown"')
-    EVIDENCE=$(printf '%s' "$IDENTITY_JSON" | jq -r '.evidence // "fallback"')
     UNKNOWN_FALLBACK=$(printf '%s' "$IDENTITY_JSON" | jq -r '.unknown_fallback // false')
 fi
 
