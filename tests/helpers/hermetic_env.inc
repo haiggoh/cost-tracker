@@ -8,8 +8,11 @@
 # and 2026-11-29 test_budget_ledger.sh D4 went red in a free session because an
 # ambient ANTHROPIC_API_KEY fell through the explicitly-empty ANTHROPIC_AUTH_TOKEN.
 # A test that NEEDS a lane sets the var explicitly at its own call site.
+# 2026-11-30: credential-like vars read via settings env_key (bin/shared_costs.py:396)
+# fall outside that grep pattern — enumerate them explicitly.
 unset ANTHROPIC_BASE_URL \
       ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN \
+      COST_TRACKER_CODEX_TOKEN OPENAI_API_KEY \
       ANTHROPIC_BEDROCK_BASE_URL ANTHROPIC_VERTEX_BASE_URL ANTHROPIC_FOUNDRY_BASE_URL \
       ANTHROPIC_VERTEX_PROJECT_ID CLOUD_ML_REGION \
       CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY \

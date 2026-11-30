@@ -41,6 +41,14 @@ ok()   { PASS=$((PASS+1)); printf '  ok   %s\n' "$1"; }
 bad()  { FAIL=$((FAIL+1)); printf '  FAIL %s\n     expected: %s\n     actual:   %s\n' "$1" "$2" "$3"; }
 is()   { [ "$2" = "$3" ] && ok "$1" || bad "$1" "$3" "$2"; }
 
+# T2a: credential-like vars read via settings env_key (bin/shared_costs.py:396) sit outside
+# the ANTHROPIC_|CLAUDE_|LA_ pattern that derives the scrub list — a child process must see
+# them unset even when they are ambient.
+n=$(COST_TRACKER_CODEX_TOKEN=sk-ambient OPENAI_API_KEY=sk-ambient bash -c \
+    '. "$1/helpers/hermetic_env.inc"; env' _ "$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)" \
+    | grep -cE '^(COST_TRACKER_CODEX_TOKEN|OPENAI_API_KEY)=')
+is "ambient COST_TRACKER_CODEX_TOKEN/OPENAI_API_KEY are scrubbed for children" "0" "$n"
+
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
