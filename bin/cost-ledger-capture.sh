@@ -215,21 +215,35 @@ if command -v jq >/dev/null 2>&1; then
     # the line in its legacy shape; local renders never carry a hint.
     KEY_HINT=""
     HINT_TOK=""
-    if [ "$IS_LOCAL" = "0" ] && command -v python3 >/dev/null 2>&1; then
+    if [ "$IS_LOCAL" = "0" ]; then
       KISELF="$0"; HOPS=0
       while [ -L "$KISELF" ] && [ "$HOPS" -lt 10 ]; do
         LINK="$(readlink "$KISELF")"
         case "$LINK" in /*) KISELF="$LINK" ;; *) KISELF="$(dirname "$KISELF")/$LINK" ;; esac
         HOPS=$(( HOPS + 1 ))
       done
+      # ONE Python resolver (Task 9, 2026-12-07): key_identity.py needs >= 3.11; with none
+      # the hint probe stays best-effort (empty), never a hard failure of the capture.
+      CT_PY=""
+      if [ -f "$(dirname "$KISELF")/ct-python.sh" ]; then
+        # shellcheck disable=SC2034  # read by the sourced ct-python.sh
+        CT_PYTHON_SOURCED=1
+        . "$(dirname "$KISELF")/ct-python.sh"
+        CT_PY="$(ct_python_resolve)" || CT_PY=""
+        case "$CT_PY" in cost-tracker:*) CT_PY="" ;; esac
+      else
+        CT_PY="$(command -v python3 || true)"
+      fi
+      if [ -n "$CT_PY" ]; then
       # --register also records the key's login route (gateway host) in keys.json, so a
       # key without a refusal of its own inherits a cap only from a same-route sibling.
-      KEY_HINT="$(python3 "$(dirname "$KISELF")/key_identity.py" --probe-claude-cli --register 2>/dev/null | awk '{print $2}')"
+      KEY_HINT="$("$CT_PY" "$(dirname "$KISELF")/key_identity.py" --probe-claude-cli --register 2>/dev/null | awk '{print $2}')"
       # exactly 4 non-whitespace chars (anything hint_of can produce), nothing else
       case "$KEY_HINT" in
         ""|*[[:space:]]*) HINT_TOK="" ;;
         *) if [ "${#KEY_HINT}" -eq 4 ]; then HINT_TOK=" k=$KEY_HINT"; else HINT_TOK=""; fi ;;
       esac
+      fi
     fi
     # PID TAG (0.23.0): a trailing `p=<pid>` token on the HISTORY row only, naming the
     # owning `claude` process so read_history() can attribute counter streams exactly.

@@ -79,7 +79,11 @@ def reconstruct(day, deltas, refusals, caps=None):
     for r in rs:
         if r.cap:
             own_cap[r.hint] = r.cap
-            if r.hint not in closed and r.cost >= r.cap:
+            # rule 1 (Task 9, plan 2026-12-07): a refusal quoting cost >= cap closes the key
+            # ONLY when no later delta on that hint exists the same day. A premature refusal
+            # (the key kept serving) is an anchor only (rule 3).
+            later_same_key = any(d.ts > r.ts and d.hint == r.hint for d in ds)
+            if r.hint not in closed and r.cost >= r.cap and not later_same_key:
                 closed[r.hint] = r.ts                       # rule 1 (rule 2: below cap)
 
     def cap_of(k):

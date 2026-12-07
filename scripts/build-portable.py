@@ -58,6 +58,7 @@ COPY_FILES = [
     "scripts/cost_tracker_menu.py",
     "scripts/key_identity.py",
     "scripts/key_reconstruct.py",
+    "scripts/toml_compat.py",
     "scripts/proxy_prices.py",
     "scripts/shared_costs.py",
     "scripts/shared_snapshot.py",
@@ -67,7 +68,8 @@ COPY_FILES = [
 HOST_TO_PORTABLE = {f"scripts/{n}": f"bin/{n}" for n in
                      ("cost-tracker", "cost_connection.py", "budget-tally.py",
                       "proxy_prices.py", "cost_tracker_menu.py", "shared_costs.py",
-                      "shared_snapshot.py", "key_identity.py", "key_reconstruct.py")}
+                      "shared_snapshot.py", "key_identity.py", "key_reconstruct.py",
+                      "toml_compat.py")}
 # (old, new) literal pairs; "fence:" prefix = apply only inside ``` fenced blocks;
 # "re:" prefix (after optional "fence:") = regex with a replacement CALLABLE
 TRANSFORMS = {
@@ -203,6 +205,12 @@ def build_tree(root, dest):
             with open(src, "rb") as i, open(dst, "wb") as o:
                 shutil.copyfileobj(i, o)
         os.chmod(dst, 0o755 if rel.endswith((".sh", ".py")) or "/" not in rel and rel.startswith("scripts/") and "." not in rel else 0o644)
+    # The vendored tomli (bin/_vendor/, pinned in its PIN file) ships with the portable
+    # build too (Task 9, 2026-12-07): the Codex probe must work on Python 3.9 there as well.
+    vendor_src = os.path.join(root, "bin", "_vendor")
+    if os.path.isdir(vendor_src):
+        shutil.copytree(vendor_src, os.path.join(dest, "scripts", "_vendor"),
+                        dirs_exist_ok=True)
     return manifest
 
 

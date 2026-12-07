@@ -529,14 +529,32 @@ if [ "${COST_TRACKER_STATUSLINE:-1}" != "0" ]; then
         CT_HOPS=$((CT_HOPS + 1))
     done
     CT_BIN="$(dirname "$CT_SELF")/cost-tracker"
+    # ONE Python resolver for every python3 this script runs for cost-tracker code
+    # (Task 9, 2026-12-07): >= 3.11 required; none found -> visible notice, never empty.
+    CT_PY=""
+    CT_PY_NOTICE=""
+    if [ -f "$(dirname "$CT_SELF")/ct-python.sh" ]; then
+        # shellcheck disable=SC2034  # read by the sourced ct-python.sh
+        CT_PYTHON_SOURCED=1
+        . "$(dirname "$CT_SELF")/ct-python.sh"
+        CT_PY_OUT="$(ct_python_resolve)"
+        CT_PY_RC=$?
+        case "$CT_PY_OUT" in
+          cost-tracker:*) CT_PY_NOTICE="$CT_PY_OUT"; CT_PY="" ;;
+          "") if [ "$CT_PY_RC" -eq 0 ]; then CT_PY="$CT_PY_OUT"; else CT_PY_NOTICE="cost-tracker: needs Python 3.11+ (found none)"; CT_PY=""; fi ;;
+          *) CT_PY="$CT_PY_OUT" ;;
+        esac
+    else
+        CT_PY="$(command -v python3 || true)"
+    fi
     if [ -x "$CT_BIN" ]; then
         if [ "$SESSION_KIND" = "local" ] || [ "$SESSION_KIND" = "free_api" ]; then
             # FREE session (local MLX or free API): there is no cloud spend to report, so the
             # cap segment is suppressed entirely and replaced by what the free work WOULD have
             # cost. DAILY_SAVED combines every free session's phantom with dispatch savings.
-            JSON_OUT=$(python3 "$CT_BIN" statusline --fast --json 2>/dev/null) || JSON_OUT=
-            if [ -n "$JSON_OUT" ]; then
-                DAILY_SAVED=$(printf '%s' "$JSON_OUT" | python3 -c 'import sys,json
+            JSON_OUT=$("$CT_PY" "$CT_BIN" statusline --fast --json 2>/dev/null) || JSON_OUT=
+            if [ -n "$JSON_OUT" ] && [ -n "$CT_PY" ]; then
+                DAILY_SAVED=$(printf '%s' "$JSON_OUT" | "$CT_PY" -c 'import sys,json
 try:
     d = json.load(sys.stdin)
     t = (d.get("local_saved_usd") or 0) + (d.get("local_phantom_usd") or 0)
@@ -549,7 +567,20 @@ except Exception:
         else
             # The payload goes along so cost-tracker can tell a subscription (rate_limits windows)
             # or a Claude apps gateway (spend_limit) from a plain key — env alone cannot.
-            TODAY_SEG=$(printf '%s' "$INPUT" | python3 "$CT_BIN" statusline --fast --payload - 2>/dev/null | head -1) || TODAY_SEG=
+            # cost-tracker's own stderr skip reason is surfaced as the segment instead of
+            # being discarded (Task 9, 2026-12-07).
+            if [ -n "$CT_PY" ]; then
+                _ct_err="${TMPDIR:-/tmp}/ct-statusline-err.$$"
+                TODAY_SEG=$(printf '%s' "$INPUT" | "$CT_PY" "$CT_BIN" statusline --fast --payload - 2>"$_ct_err" | head -1) || TODAY_SEG=
+                if [ -z "$TODAY_SEG" ] && [ -s "$_ct_err" ]; then
+                    TODAY_SEG=$(head -1 "$_ct_err")
+                fi
+                rm -f "$_ct_err"
+            elif [ -n "$CT_PY_NOTICE" ]; then
+                TODAY_SEG="$CT_PY_NOTICE"
+            else
+                TODAY_SEG=$(printf '%s' "$INPUT" | python3 "$CT_BIN" statusline --fast --payload - 2>/dev/null | head -1) || TODAY_SEG=
+            fi
         fi
     fi
 fi

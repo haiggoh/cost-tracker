@@ -28,9 +28,8 @@ minor style problem; it is the failure mode this tool was built after.
 | `today` | gateway spend across ALL sessions with an entry on one UTC day | assumed to exclude the current session |
 | `local` | localhost inference — free compute, reported as savings | added to cloud spend |
 
-Two dollar figures on one line with only one label is the same bug wearing a hat.
-The status line already shows a session-lifetime `$cost`; the segment this plugin
-adds says `today: cloud …` out loud for exactly that reason.
+The status line's session-lifetime `$cost` and this segment's `today:` each say their
+axis out loud for exactly that reason.
 
 ## NEVER quote a raw spend number from the ledger or a JSON field
 
@@ -60,11 +59,9 @@ to say. Nothing else is.**
 
 ### Which axis a figure is on
 
-The recording stays at list price on purpose — it is the canonical measurement and
-the only figure Claude Code itself asserts. The markup is stored **separately** and
-applied on top, at every surface the user sees. Both figures in a user-facing pair
-are therefore on the **gateway axis**, matching the cap the gateway's own refusal
-message quotes:
+The recording stays at list price — the canonical measurement — and the markup is
+applied on top at every user-facing surface, so both figures in a pair sit on the
+**gateway axis** the refusal message quotes:
 
 | Surface | Shows | Axis |
 |---|---|---|
@@ -102,9 +99,11 @@ Quote the table rather than retyping numbers out of it.
 - **Prose that quotes the refusal is not evidence.** The learner keys on
   `isApiErrorMessage` (set only on a real rejected turn) — conversation *about* a
   budget kill must never teach the cap.
-- **`local saved: not measured` is not `$0.00`.** Zero saved claims local work
-  happened and was worth nothing; not-measured says nothing priced it. Reporting an
-  absent savings ledger as zero understates savings forever while looking right.
+- **A premature kill is not a key-wide block.** Several sessions on one key can keep
+  spending after one is killed early; that refusal renders as
+  `early refusal — key still in use by <n> session(s)`, never walled / `CAP REACHED`.
+- **`local saved: not measured` is not `$0.00`** — zero saved claims work happened;
+  not-measured says nothing priced it.
 - **A period longer than today comes from the history log**, grouped by
   `(session_id, utc_date)` with the last row winning. Rows are cumulative
   snapshots: summing them multiplies a session by how many times it rendered.
@@ -112,20 +111,18 @@ Quote the table rather than retyping numbers out of it.
   carry `p=<pid>`).
 - **Local sessions show $0 cloud by design** (a local render zeroes the cost field;
   a 3-field zero is honestly `zero`, not asserted local). Either way it is $0.
-- **A figure marked `*` is a FLOOR, not an estimate**: the reset was seen and NO
-  history rows hold the pre-reset spend (a ledger-only session), so the day is
-  anchored at the reset — say "at least $X". Since 0.23.0, when history has the
-  rows, counter streams recover that spend and no `*` is shown.
+- **A figure marked `*` is a FLOOR, not an estimate** — reset seen, no pre-reset
+  history rows: say "at least $X". Since 0.23.0, streams recover it and no `*` shows.
 - **`≈ inferred` = untagged rows attributed to the key their own counter stream
   later showed** — never shown as observed (`by_key_inferred` in `keys --json`).
-- **Reconstructed past days are `≈ inferred` too.** `python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' keys --reconstruct
-  --since D` re-attributes from refusals as a DRY RUN; show the user its before → after
-  table and violations, and only `--write` on their OK. A cap is inherited only within
-  one login route — never quote one key's cap for a key on another gateway.
+- **Reconstructed past days are `≈ inferred` too.** `keys --reconstruct --since D` is a
+  DRY RUN: show the before → after table and violations, `--write` only on the user's OK.
+  A cap inherits only within one login route — never quote one key's cap for another
+  gateway's key.
 
 ## ⚠️ On a reselling gateway, an ACCURATE total still under-predicts the cap
 
-(The resolved ~20% gateway undercount and its calibration history: [docs/history-and-incidents.md](../../docs/history-and-incidents.md). Rule that stays: **`today` is a FLOOR against the cap** — say so when the number decides headroom.)
+(Calibration history: [docs/history-and-incidents.md](../../docs/history-and-incidents.md). Rule that stays: **`today` is a FLOOR against the cap** — say so when the number decides headroom.)
 
 - **First, since 0.15.0: run `python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' prices`.** A gateway that publishes its own
   price table (LiteLLM `/model/info`) is priced from THAT table, learned automatically in the
@@ -136,18 +133,16 @@ Quote the table rather than retyping numbers out of it.
 - Run `python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' connection` to see which fee and gap apply on this machine. If a factor
   is recorded, `statusline` and `budget-tally` already report against the **effective** cap
   and you can quote the percentage as-is.
-- If `calibrate` shows a steady ratio and no gap is recorded yet, run
-  `python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' calibrate --learn-gap` (the pre-0.12 alias `--learn-markup` still works). It refuses
-  unless ≥5 calibrated days agree
-  closely enough to be one rate — a refusal is a result, not a failure.
+- If `calibrate` shows a steady ratio with no gap recorded, run
+  `python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' calibrate --learn-gap` (alias `--learn-markup`); it refuses unless ≥5
+  calibrated days agree — a refusal is a result, not a failure.
 - **On a normal Anthropic account none of this applies**, the factor is `1.0`, and no gap
   can ever be learned (it takes a gateway refusal message, which never occurs). Do not go
   hunting for a missing 20% there.
-- **Still never close a gap by scaling or clamping OUR figure.** The markup is a separate,
-  provenance-carrying axis that moves the denominator; that is the opposite of a fudge
-  factor, and the external check stays intact. Ruled out, so don't re-investigate:
-  day-boundary misattribution, missing sessions, a long-context premium (there is none),
-  tokenizer inflation, a second consumer of the key.
+- **Still never close a gap by scaling or clamping OUR figure** — the markup is a
+  separate provenance-carrying axis, not a fudge factor. Ruled out, don't re-investigate:
+  day-boundary misattribution, missing sessions, long-context premium, tokenizer
+  inflation, a second key consumer.
 
 ## When a figure looks wrong
 
@@ -157,11 +152,10 @@ Quote the table rather than retyping numbers out of it.
 4. `~/.claude/cost-ledger-history.log` — one row per statusline render, so an
    anomaly stays diagnosable after the per-session file has been overwritten.
 
-Do not "fix" a figure by clamping it. A cumulative BELOW its carried-in baseline is
-a resumed counter, and clamping the negative delta to 0 is what reported $16.07 of
-real spend as $0.00 on 2026-08-26 — a plausible-looking figure hiding a whole
-session. Anchor at the reset; since 0.23.0 history streams recover the pre-reset
-spend, and only a ledger-only reset is a floor.
+Never "fix" a figure by clamping it. A cumulative below its carried-in baseline is a
+resumed counter; clamping the negative delta to 0 reported $16.07 of real spend as
+$0.00 (2026-08-26). Anchor at the reset; since 0.23.0 history streams recover pre-reset
+spend — only a ledger-only reset is a floor.
 
 ## Wiring on a machine
 

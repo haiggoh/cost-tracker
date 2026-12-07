@@ -413,6 +413,19 @@ Claude Code's own `total_cost_usd` is **correct** at list price. Reconstructing 
 from its usage records reproduces it (median 1.0207 across 14 sessions). cost-tracker reads
 that figure and never recomputes or rewrites it.
 
+## Premature refusals (early budget kills, 0.27.0)
+
+When several sessions share one key, the gateway can kill ONE of them early while the
+others keep spending; the refusal's quoted `Current cost` can overstate real spend under
+concurrency. cost-tracker classifies a refusal as **premature** when later the same UTC
+day any session shows further spend on the same key hint. A premature refusal renders as
+`early refusal — key still in use by <n> session(s)` — never as walled / `CAP REACHED` —
+and is excluded from `gateway_totals` / `calibrate` (a day with only premature refusals has
+no $40 reference), and `keys --reconstruct` no longer closes the key on it. When ≥ 2
+sessions bill the same key within the margin of the cap, the statusline warns that one
+may be stopped early and moving one to another key would avoid that. Inferred/outside
+spend never inflates the gateway-axis figure the cap is compared against.
+
 ## Environment
 
 | Variable | Default |
@@ -435,5 +448,11 @@ that figure and never recomputes or rewrites it.
 | `COST_TRACKER_JOYIA_HOME` | `~/.joyia` — joyia key store read (last-4 only) for labels |
 | `COST_TRACKER_KEY_CORRECTIONS` | `<config dir>/key-corrections.json` — the hindsight per-key overlay; set but missing → every command except `statusline` exits 2 |
 | `COST_TRACKER_DESKTOP_CONFIG_LIBRARY` | `~/Library/Application Support/Claude-3p/configLibrary` — Desktop 3P probe |
+| `COST_TRACKER_PYTHON` | unset — explicit Python for cost-tracker code (must be executable and >= 3.11, else the statusline segment aborts with a visible notice naming the variable); otherwise the first of Homebrew `python3`, `python3.15`…`python3.11`, `python3` on PATH that reports >= 3.11 |
+| `COST_TRACKER_EARLY_KILL_MARGIN_USD` | `3.0` — margin for the "several sessions near the cap" early-kill warning, until ≥ 3 real margins are recorded in `premature_margins`; invalid → abort loudly |
+
+Third-party code: `bin/_vendor/tomli/` is tomli 2.5.0 (MIT — see its `LICENSE` and `PIN`,
+sha256-verified against PyPI before unpacking), used only when the running Python < 3.11
+lacks stdlib `tomllib`.
 
 MIT.

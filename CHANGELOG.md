@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.27.0] — 2026-12-08 — Premature refusals told apart from the real wall; the statusline survives Python 3.9
+
+### Premature refusals (early budget kills under one shared key)
+- A refusal followed later the same UTC day by further spend on the same key hint is
+  **premature**: key rows and the statusline render `early refusal — key still in use by
+  <n> session(s)`, never walled / `CAP REACHED` (`is_premature`, `refusals_on` gains
+  `premature`/`serving`). The "LOWER bound" comment is corrected: under concurrency a
+  refusal's `Current cost` can OVERSTATE spend.
+- `gateway_totals(..., deltas=...)` excludes premature refusals, so `calibrate` /
+  `--learn-gap` never take a premature-only day as a $40 reference; `cap --learn` is
+  unaffected (the cap figure is correct). `key_reconstruct` rule 1 closes a key only when
+  no later same-hint delta exists that day (otherwise the refusal is an anchor only).
+- Early-kill warning: ≥ 2 sessions on one hint in the last 10 min and the key's day total
+  within the margin of the cap appends "Several sessions are using this key close to its
+  limit…" to the statusline. Margin = largest observed `cap − key day total` once ≥ 3 are
+  recorded in `keys.json` `premature_margins`, else `COST_TRACKER_EARLY_KILL_MARGIN_USD`
+  (default 3.0; invalid aborts loudly).
+- Inferred/outside (e.g. Codex combined) spend no longer inflates the gateway-axis figure
+  the cap is compared against — the 2026-12-07 report of `$46.18/$40 CAP REACHED` on a key
+  the gateway capped at $40.9990 is fixed at the source.
+- Five resume-attribution regressions from spec §5.3 are pinned
+  (tests/test_premature_refusals.py; mutation-verified: reverting the restored-stream
+  start turns one RED).
+
+### Statusline survives Python 3.9 (user-reported: the cost line silently vanished)
+- One resolver (`bin/ct-python.sh`, sourced by `statusline-render.sh` and
+  `cost-ledger-capture.sh`): `$COST_TRACKER_PYTHON` if set (not executable or < 3.11 →
+  visible notice naming the variable), else the first of Homebrew `python3`,
+  `python3.15`…`python3.11`, `python3` on PATH reporting >= 3.11; none → the TODAY segment
+  reads `cost-tracker: needs Python 3.11+ (found <version>)` instead of nothing.
+- cost-tracker's own stderr skip reason is surfaced as the segment instead of `2>/dev/null`.
+- Root cause: the only 3.11-only API was the top-level `import tomllib` in the two Codex
+  readers. `bin/toml_compat.py` now resolves tomllib → vendored pinned tomli
+  (`bin/_vendor/tomli/`, 2.5.0, MIT LICENSE + PIN sha256-verified against PyPI) → one
+  `TomlUnavailable` (readers return None, reason recorded once per process). The readers
+  import it lazily, the portable build ships `scripts/_vendor/`, and the suite runs under
+  Python 3.9 with the Codex probe working.
+
 ## [0.26.2] — 2026-11-30
 
 ### Fixed — hermetic test scrub covers credential-like env vars

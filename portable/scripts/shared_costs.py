@@ -13,8 +13,8 @@ import os
 import pathlib
 import re
 import sqlite3
+import sys
 import time
-import tomllib
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
@@ -50,9 +50,15 @@ def _root():
         if override is not None:
             raise ValueError('COST_TRACKER_CODEX_HOME is not an existing directory')
         return root, {}, ['Codex home unavailable']
+    # Lazy toml_compat import inside the reader (Task 9, 2026-12-07): vendored tomli
+    # keeps the Codex probe working on Python 3.9; no parser -> {} (unprobeable path).
+    here = os.path.dirname(os.path.realpath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
     try:
-        config = tomllib.loads((root / 'config.toml').read_text())
-    except (OSError, ValueError):
+        from toml_compat import load_file
+        config = load_file(root / 'config.toml') or {}
+    except ImportError:
         config = {}
     return root, config, []
 

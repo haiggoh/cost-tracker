@@ -22,7 +22,6 @@ import os
 import pathlib
 import sqlite3
 import sys
-import tomllib
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
@@ -153,6 +152,19 @@ def probe_claude_cli(env):
     return {"app": "claude-code", "host": host, "hint": hint}
 
 
+def _codex_config(root):
+    """config.toml via toml_compat, imported lazily inside the reader (Task 9,
+    2026-12-07): works on Python 3.9 through the vendored tomli. Unreadable or no
+    parser available -> None (the pre-existing unprobeable path)."""
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    try:
+        from toml_compat import load_file
+    except ImportError:
+        return None
+    return load_file(root / "config.toml")
+
+
 def probe_codex(codex_home=None, env=None):
     """~/.codex/config.toml [model_providers.<active>] base_url + env_key; the
     token comes from that env var, else ~/.codex/auth.json. Override:
@@ -165,9 +177,8 @@ def probe_codex(codex_home=None, env=None):
     root = pathlib.Path(override).expanduser() if override else pathlib.Path.home() / ".codex"
     if not root.is_dir():
         return None
-    try:
-        config = tomllib.loads((root / "config.toml").read_text())
-    except (OSError, ValueError):
+    config = _codex_config(root)
+    if config is None:
         return None
     provider = config.get("model_provider")
     providers = config.get("model_providers") or {}

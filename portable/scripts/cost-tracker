@@ -379,11 +379,101 @@ def caps_for_hints(cfg=None, hints_with_spend=None, routes=None):
     return out
 
 
-def refusals_on(cfg, day):
-    """{hint: {"cost_usd", "at"}} for keys whose newest recorded refusal is FROM `day`:
-    the gateway's own `Current cost` — authoritative where this machine's ledger is only
-    a floor (other clients on the same key are invisible here). 0.26.0 replaces the
-    pooled-budget heuristic, which read exactly that gap as a shared cap (2026-11-25)."""
+def is_premature(refusal, deltas):
+    """True iff some delta with hint == refusal key hint, same UTC day, ts > refusal ts, usd > 0.
+
+    `deltas` = the existing `deltas_out` stream of `collect`/`read_history`.
+    A refusal is premature when, later the same UTC day, a cumulative on the same
+    key hint rose (any session). The last refusal of a day not followed by such
+    spend is the real wall.
+    """
+    if not isinstance(refusal, dict):
+        return False
+    # the refusal may carry the display form (sk-...aaaa) or the bare hint (aaaa)
+    raw_hint = refusal.get("key_hint") or refusal.get("hint") or ""
+    ref_hint = _key_identity().hint_of(raw_hint) or raw_hint
+    if not ref_hint:
+        return False
+    ref_ts = refusal.get("observed_at") or refusal.get("ts")
+    if not ref_ts:
+        return False
+    ref_day = ref_ts[:10]
+
+    for d in deltas:
+        if not isinstance(d, dict):
+            continue
+        if d.get("hint") != ref_hint:
+            continue
+        d_ts = d.get("ts", "")
+        if not d_ts or d_ts[:10] != ref_day:
+            continue
+        if d_ts <= ref_ts:
+            continue
+        usd = d.get("usd")
+        if not isinstance(usd, (int, float)) or usd <= 0:
+            continue
+        return True
+    return False
+
+
+def _compute_premature_and_serving(cfg, day, deltas):
+    """Compute premature flag and serving session count for each refusal on `day`."""
+    ki = _key_identity()
+    result = {}
+    for o in ((cfg or {}).get("keys") or {}).values():
+        if not isinstance(o, dict) or str(o.get("observed_at") or "")[:10] != day:
+            continue
+        hint = ki.hint_of(o.get("key_hint") or "")
+        if not hint:
+            continue
+        try:
+            cost = float(o.get("cost_at_kill_usd"))
+        except (TypeError, ValueError):
+            continue
+
+        # Check if premature
+        premature = is_premature(o, deltas)
+
+        # Count distinct sessions with deltas on this hint after the refusal
+        serving_sids = set()
+        ref_ts = o.get("observed_at") or o.get("ts")
+        for d in deltas:
+            if not isinstance(d, dict):
+                continue
+            if d.get("hint") != hint:
+                continue
+            d_ts = d.get("ts", "")
+            if not d_ts or d_ts[:10] != day:
+                continue
+            if d_ts <= ref_ts:
+                continue
+            if d.get("usd", 0) <= 0:
+                continue
+            sid = d.get("sid")
+            if sid:
+                serving_sids.add(sid)
+
+        result[hint] = {
+            "cost_usd": cost,
+            "at": str(o["observed_at"])[11:16] + "Z",
+            "premature": premature,
+            "serving": len(serving_sids),
+        }
+    return result
+
+
+def refusals_on(cfg, day, deltas=None):
+    """{hint: {"cost_usd", "at", "premature": bool, "serving": int}} for keys whose
+    newest recorded refusal is FROM `day`: the gateway's own `Current cost` —
+    authoritative where this machine's ledger is only a floor (other clients on the
+    same key are invisible here). 0.26.0 replaces the pooled-budget heuristic, which
+    read exactly that gap as a shared cap (2026-11-25).
+
+    If `deltas` is provided (the deltas_out stream from read_history), the
+    `premature` and `serving` fields are computed."""
+    if deltas is not None:
+        return _compute_premature_and_serving(cfg, day, deltas)
+
     ki = _key_identity()
     out = {}
     for o in ((cfg or {}).get("keys") or {}).values():
@@ -1272,6 +1362,77 @@ def period_days(period, since=None, ndays=None):
     return days
 
 
+def _recent_sessions_by_hint(deltas, days):
+    """{hint: n distinct sids} with a delta on that hint inside the last 10 min of the
+    period's latest record (early-kill warning input, Task 9)."""
+    per = defaultdict(set)
+    max_ts = ""
+    for d in deltas:
+        ts = d.get("ts") or ""
+        if ts and ts[:10] in days and ts > max_ts:
+            max_ts = ts
+    max_min = _minutes_into_utc_day(max_ts)
+    for d in deltas:
+        ts = d.get("ts") or ""
+        h = d.get("hint")
+        sid = d.get("sid")
+        if not (h and sid and ts) or ts[:10] not in days:
+            continue
+        m = _minutes_into_utc_day(ts)
+        if max_min is not None and m is not None and abs(max_min - m) > 10:
+            continue
+        per[h].add(sid)
+    return {h: len(s) for h, s in per.items()}
+
+
+def _early_kill_margin(cfg):
+    """Margin for the early-kill warning: largest observed (cap - key day total at a
+    premature refusal) once >= 3 are recorded in keys.json `premature_margins`; before that
+    COST_TRACKER_EARLY_KILL_MARGIN_USD (default 3.0). Invalid value aborts loudly."""
+    margins = (cfg or {}).get("premature_margins")
+    if isinstance(margins, list) and len(margins) >= 3:
+        vals = [m for m in margins if isinstance(m, (int, float)) and not isinstance(m, bool)]
+        if vals:
+            return max(vals)
+    raw = os.environ.get("COST_TRACKER_EARLY_KILL_MARGIN_USD")
+    if raw is None or raw == "":
+        return 3.0
+    try:
+        v = float(raw)
+    except ValueError:
+        raise ValueError(
+            f"COST_TRACKER_EARLY_KILL_MARGIN_USD={raw!r} is not a number") from None
+    if v < 0:
+        raise ValueError(f"COST_TRACKER_EARLY_KILL_MARGIN_USD={raw!r} is negative")
+    return v
+
+
+def _record_premature_margins(cfg, key_refusals, key_caps, by_key):
+    """Record (cap - key day total) at each premature refusal into keys.json
+    `premature_margins` (Task 9). Fail open: a recording failure never breaks a render."""
+    try:
+        if not isinstance(cfg, dict):
+            return
+        margins = cfg.setdefault("premature_margins", [])
+        if not isinstance(margins, list):
+            return
+        changed = False
+        for h, ref in (key_refusals or {}).items():
+            if not ref.get("premature"):
+                continue
+            ci = (key_caps or {}).get(h)
+            if not ci or ci.get("approx"):
+                continue
+            m = round(float(ci["cap_usd"]) - float(by_key.get(h, 0.0)), 4)
+            if m >= 0 and m not in margins:
+                margins.append(m)
+                changed = True
+        if changed:
+            write_config(cfg)
+    except Exception:
+        pass
+
+
 def _merged_records(fast=False):
     """(session_id, day) -> Record for everything on record, plus the quarantine list.
 
@@ -1286,7 +1447,8 @@ def _merged_records(fast=False):
     # $24.02 from history), which also fed the pooled-budget check a near-empty old key.
     # Cost measured that day: 20,357 rows / 1.9 MB, sub-second CPU. `fast` still skips
     # the slow side-spend work in collect().
-    hist_groups, hist_bad = read_history()
+    deltas = []
+    hist_groups, hist_bad = read_history(deltas_out=deltas)
 
     quarantined = [
         {"source": "ledger", "session_id": r.session_id, "reason": r.reason, "raw": r.raw}
@@ -1350,7 +1512,7 @@ def _merged_records(fast=False):
             # whenever a live ledger file wins the merge (0.23.1)
             r.key_split_inferred = prior.key_split_inferred
         merged[key] = r
-    return merged, quarantined
+    return merged, quarantined, deltas
 
 
 # --- spend the ledger cannot see ------------------------------------------------------------
@@ -1590,7 +1752,7 @@ def collect(period="today", since=None, fast=False, days=None, ndays=None,
         else:
             label = (PERIODS.get(period, (period, ""))[0] if not since
                      else f"since {since}")
-    merged, quarantined = _merged_records(fast=fast)
+    merged, quarantined, deltas = _merged_records(fast=fast)
 
     per_session_day = {k: v for k, v in merged.items() if k[1] in days}
 
@@ -1706,7 +1868,10 @@ def collect(period="today", since=None, fast=False, days=None, ndays=None,
     key_labels = ki.resolve_labels(sorted(by_key), cap_cfg=cfg_keys, config_dir=CONFIG_DIR,
                                    joyia=joyia)
     # a refusal's Current cost is a DAILY figure: only a single-day period can show it
-    key_refusals = refusals_on(cfg_keys, sorted(days)[0]) if single_day else {}
+    key_refusals = refusals_on(cfg_keys, sorted(days)[0], deltas) if single_day else {}
+    key_recent_sessions = _recent_sessions_by_hint(deltas, days)
+    premature_margin_usd = _early_kill_margin(cfg_keys)
+    _record_premature_margins(cfg_keys, key_refusals, key_caps, by_key)
     reg = ki.load_registry(CONFIG_DIR)
     reg_changed = False
     for h in by_key:
@@ -1777,6 +1942,8 @@ def collect(period="today", since=None, fast=False, days=None, ndays=None,
         "key_caps": key_caps,
         "key_labels": key_labels,
         "key_refusals": key_refusals,
+        "key_recent_sessions": key_recent_sessions,
+        "premature_margin_usd": premature_margin_usd,
         "per_key_single_day": single_day,
         "local_sessions": sorted(local_sessions),
         "zero_sessions": sorted(zero_sessions),
@@ -1826,9 +1993,10 @@ def collect(period="today", since=None, fast=False, days=None, ndays=None,
 # That makes every refusal a free, external measurement of a day we can check ourselves
 # against, and there are 119 of them across 37 UTC days on the machine this was built on.
 #
-# Direction matters: a refusal is a LOWER BOUND (it names the cumulative at that instant,
-# and the day can overshoot — $43.17 is on record). So ours-below-gateway is a defect;
-# ours-above is not.
+# Direction matters: under concurrency a refusal's `Current cost` can OVERSTATE spend
+# (it behaves like a prediction, not a snapshot). Only a refusal with NO later same-key
+# spend the same day is a lower bound. Premature refusals are excluded from calibration.
+# So ours-below-gateway is a defect; ours-above is not.
 
 STALE_REPEAT_WINDOW_MIN = 30     # reset propagation lag, measured at ~5-10 min
 CENT = 0.005                     # "the same figure" for two floats printed to the cent
@@ -1842,8 +2010,12 @@ def _minutes_into_utc_day(ts):
         return None
 
 
-def gateway_totals(observations, stale_window_min=STALE_REPEAT_WINDOW_MIN):
+def gateway_totals(observations, stale_window_min=STALE_REPEAT_WINDOW_MIN, deltas=None):
     """Per UTC day: the highest cumulative the GATEWAY itself stated, and how it got it.
+
+    With `deltas` (the deltas_out stream), premature refusals — followed by later same-key
+    spend the same UTC day — are excluded: they are not a per-day reference (Task 9, plan
+    2026-12-07). A day whose refusals are all premature gets no entry (no $40 reference).
 
     Two things that would otherwise manufacture false findings:
 
@@ -1865,6 +2037,8 @@ def gateway_totals(observations, stale_window_min=STALE_REPEAT_WINDOW_MIN):
     by_day = defaultdict(list)
     for obs in observations:
         if obs.get("scope") != "key":
+            continue
+        if deltas is not None and is_premature(obs, deltas):
             continue
         ts = obs.get("observed_at") or ""
         if not _valid_date(ts[:10]):
@@ -1951,7 +2125,7 @@ def daily_totals(days):
     a calibration harness that computes the total a second way would only ever prove the
     two implementations agree.
     """
-    merged, _quarantined = _merged_records()
+    merged, _quarantined, _ = _merged_records()
     out = {d: {"ours_usd": 0.0, "sessions_counted": 0, "reset_anchored_sessions": 0,
                "reset_recovered_sessions": 0,
                "estimated_usd": 0.0, "uncovered_usd": 0.0, "classifier_usd": 0.0,
@@ -2012,9 +2186,20 @@ def classifier_estimate_check(rows):
 
 
 def calibrate(max_files=500, since_days=365, tolerance=0.01):
-    """Compare our daily total against the gateway's stated cumulative, day by day."""
+    """Compare our daily total against the gateway's stated cumulative, day by day.
+
+    Premature refusals (those followed by same-key spend later the same day) are
+    excluded from the gateway totals. A day with only premature refusals has no
+    gateway_totals entry (no $40 reference).
+    """
     found = find_refusals(max_files=max_files, since_days=since_days)
-    gw = gateway_totals(found["observations"])
+
+    # Premature refusals are excluded inside gateway_totals itself (deltas threaded in),
+    # so every caller of the per-day reference sees them filtered.
+    deltas = []
+    read_history(deltas_out=deltas)
+
+    gw = gateway_totals(found["observations"], deltas=deltas)
     ours = daily_totals(sorted(gw))
     cov_first, cov_last = history_coverage()
     rows = []
@@ -2409,12 +2594,19 @@ def render_key_rows(data, indent="  "):
         cap_s = (f"/≈${ci['cap_usd']:.0f}" if ci.get("approx") else f"/${ci['cap_usd']:.0f}"
                  if ci else "")
         ref = refused.get(h)
-        reached = ref is not None or (ci and not ci.get("approx")
-                                      and shown >= float(ci["cap_usd"]))
+        # Premature refusals are not CAP REACHED; they show as early refusal with serving count
+        ref_premature = bool(ref and ref.get("premature"))
+        reached = (not ref_premature and (ref is not None or (ci and not ci.get("approx")
+                                      and shown >= float(ci["cap_usd"]))))
         row = f"{indent}  {klabels.get(h) or h:<18} ${shown:>7.2f}{cap_s}"
-        row += " CAP REACHED" if reached else ""
+        if reached:
+            row += " CAP REACHED"
         if ref is not None:
-            row += f"   gateway: refused at ${ref['cost_usd']:.2f} ({ref['at']})"
+            if ref_premature:
+                serving = ref.get("serving", 0)
+                row += f"   early refusal — key still in use by {serving} session(s)"
+            else:
+                row += f"   gateway: refused at ${ref['cost_usd']:.2f} ({ref['at']})"
         rows.append(row)
         inf = (data.get("by_key_inferred") or {}).get(h, 0.0) * markup
         if inf > 0:
@@ -2548,12 +2740,31 @@ def render_statusline(data):
                 inf = (data.get("by_key_inferred") or {}).get(h, 0.0) * markup
                 if inf > 0:
                     piece += f" (≈${inf:.2f} inferred)"
-                if shown >= cap:
+                ref = (data.get("key_refusals") or {}).get(h)
+                if ref and ref.get("premature"):
+                    piece += (f" early refusal — key still in use by "
+                              f"{int(ref.get('serving') or 0)} session(s)")
+                elif ref is not None or shown >= cap:
                     piece += " CAP REACHED"
                 parts.append(piece)
             else:
                 parts.append(f"{name} ${shown:.2f}")
-        seg = f"{label}: " + ("key unknown · " if unknown else "") + " · ".join(parts)
+        # Early-kill warning (Task 9, plan 2026-12-07): >= 2 sessions on the same hint in
+        # the last 10 min AND the key's day total within the margin of the cap. The cap
+        # comparison uses the gateway-axis floor only — inferred spend never reaches it.
+        warn = ""
+        rec = data.get("key_recent_sessions") or {}
+        margin = data.get("premature_margin_usd")
+        if single_day and margin is not None:
+            for h, v in shown_keys.items():
+                ci2 = caps.get(h)
+                if (ci2 and not ci2.get("approx") and (rec.get(h) or 0) >= 2
+                        and v * markup >= float(ci2["cap_usd"]) - margin):
+                    warn = (" Several sessions are using this key close to its limit, so one "
+                            "may be stopped early. Moving one of them to another key would "
+                            "avoid that.")
+                    break
+        seg = f"{label}: " + ("key unknown · " if unknown else "") + " · ".join(parts) + warn
         # the unattributed remainder is part of the day's real spend — the budget
         # line must not silently drop it (it is never added to any key's figure)
         if data.get("unattributed_usd"):
@@ -3635,9 +3846,13 @@ def main(argv=None):
             # (probed from its own config, paired by base URL — never by key shape).
             ck = combined.get("codex_key_hint")
             if ck:
-                data.setdefault("by_key", {})
-                data["by_key"][ck] = round(
-                    data["by_key"].get(ck, 0.0) + (combined.get("codex_usd") or 0.0), 4)
+                # Codex spend is OUTSIDE this machine's gateway ledger: it must never
+                # inflate the gateway-axis figure the cap comparison uses (user report
+                # 2026-12-07: statusline showed $46.18/$40 CAP REACHED = 39.10 floor +
+                # 7.08 inferred; the gateway died at $40.9990).
+                data.setdefault("by_key_inferred", {})
+                data["by_key_inferred"][ck] = round(
+                    data["by_key_inferred"].get(ck, 0.0) + (combined.get("codex_usd") or 0.0), 4)
             # The producer writes the ONE snapshot generation consumers read (A4).
             _write_shared_snapshot(scope, data, combined)
         except Exception as e:
