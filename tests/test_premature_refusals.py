@@ -14,6 +14,8 @@ import pathlib
 
 import pytest
 
+from conftest import load_ct
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
@@ -91,16 +93,60 @@ def test_last_refusal_of_day_is_the_wall():
     assert ct.is_premature(ref, deltas) is False
 
 
+def _key_row_data(refusal):
+    return {"by_key": {"aaaa": 39.10}, "markup": 1.0, "period_days_utc": [D],
+            "per_key_single_day": True,
+            "key_caps": {"aaaa": {"cap_usd": 40.0, "approx": False}},
+            "key_labels": {}, "key_refusals": {"aaaa": refusal},
+            "by_key_inferred": {"aaaa": 7.08}, "unattributed_usd": 0.0}
+
+
 def test_premature_not_rendered_as_cap_reached():
-    """Key rows render premature refusal as 'early refusal — key still in use by N session(s)'."""
-    # This test will be fleshed out after implementation
-    pass
+    """Key rows render a premature refusal as 'early refusal — key still in use by N
+    session(s)', never as CAP REACHED — even with inferred spend on top (the
+    user-reported $46.18/$40 shape: floor 39.10 + 7.08 inferred must not reach the cap)."""
+    ct = _load_ct()
+    prem = {"cost_usd": 40.0, "at": "10:00Z", "premature": True, "serving": 2}
+    text = "\n".join(ct.render_key_rows(_key_row_data(prem)))
+    assert "early refusal — key still in use by 2 session(s)" in text
+    assert "CAP REACHED" not in text
+    assert "46.18" not in text
+    # the real wall (no later same-key spend) still renders CAP REACHED
+    wall = {"cost_usd": 40.0, "at": "23:59Z", "premature": False, "serving": 0}
+    text = "\n".join(ct.render_key_rows(_key_row_data(wall)))
+    assert "CAP REACHED" in text
 
 
 def test_gateway_totals_skip_premature_only_day():
-    """A day with only premature refusals has no gateway_totals entry (no $40 reference)."""
-    # This test will be fleshed out after implementation
-    pass
+    """A day whose only refusals are premature has no gateway_totals entry (no $40 reference)."""
+    ct = _load_ct()
+    obs = [{"scope": "key", "key_hint": "sk-...aaaa", "observed_at": f"{D}T10:00:00Z",
+            "cost_at_kill_usd": 40.0, "cap_usd": 40.0, "label": "T", "source_file": "x",
+            "raw": "..."}]
+    later = [{"ts": f"{D}T10:05:00Z", "sid": "s2", "pid": None, "stream": 0,
+              "usd": 2.0, "hint": "aaaa"}]
+    # with deltas threaded in, the premature refusal is excluded -> no entry for the day
+    assert D not in ct.gateway_totals(obs, deltas=later)
+    # without deltas the legacy behaviour is unchanged (compat path)
+    assert D in ct.gateway_totals(obs)
+
+
+def test_statusline_premature_refusal_and_inferred_overshoot(tmp_path, monkeypatch):
+    """The user-reported 2026-12-07 shape: key at floor $39.10 + $7.08 inferred on a $40
+    cap with a premature refusal must render 'early refusal', never $46.18 / CAP REACHED."""
+    ct, _ = load_ct(tmp_path, today=D)
+    obs = {"cap_usd": 40.0, "cost_at_kill_usd": 40.0, "scope": "key", "label": "T-aaaa",
+           "key_hint": "sk-...aaaa", "observed_at": f"{D}T10:00:00Z",
+           "source_file": "x.jsonl", "raw": "..."}
+    ct.write_config({"contract": 2, "found": True, "learned_at": f"{D}T09:00:00Z",
+                     "keys": {"aaaa": obs}, "key": obs, "team": None})
+    _hist(ct,
+          f"{D}T09:00:00Z s1 {D} 37.0 0 37.0 k=aaaa p=1",
+          f"{D}T10:05:00Z s2 {D} 2.0 0 2.0 k=aaaa p=2")    # later same-key spend -> premature
+    out = _statusline(ct, monkeypatch, "aaaa")
+    assert "early refusal" in out
+    assert "CAP REACHED" not in out
+    assert "46.18" not in out
 
 
 def test_reconstruct_rule1_does_not_close_on_premature():
@@ -120,55 +166,145 @@ def test_reconstruct_rule1_does_not_close_on_premature():
     assert res.unattributed == pytest.approx(0.0)
 
 
-def test_cap_learn_unaffected_by_premature():
-    """cap --learn still learns the correct cap from a premature refusal."""
-    # This test will be fleshed out after implementation
-    pass
+def _kill_transcript(tmp_path, text, ts):
+    import json
+    proj = tmp_path / "projects" / "-Users-someone"
+    proj.mkdir(parents=True, exist_ok=True)
+    rec = {"type": "assistant", "timestamp": ts,
+           "message": {"model": "claude-opus-5", "content": [{"type": "text", "text": text}]},
+           "isApiErrorMessage": True, "apiErrorIsTransient": False, "error": "rate_limit"}
+    (proj / "session-a.jsonl").write_text(json.dumps(rec) + "\n")
 
 
-def test_early_kill_warning_two_sessions_near_cap():
-    """Statusline warns when >=2 sessions on same hint in last 10min AND key day total >= cap - margin."""
-    # This test will be fleshed out after implementation
-    pass
+KILL = ("API Error: Request rejected (429) · Budget has been exceeded! "
+        "Key=Joyia-Code-M4m (sk-...YxHg) Current cost: {cost}, Max budget: 40.0")
 
 
-def test_early_kill_warning_silent_single_session():
-    """No warning when only one session on the key."""
-    # This test will be fleshed out after implementation
-    pass
+def test_cap_learn_unaffected_by_premature(tmp_path):
+    """cap --learn reads Max budget — a premature refusal (later same-key spend exists)
+    still teaches the right cap."""
+    ct, _ = load_ct(tmp_path, today=D)
+    _kill_transcript(tmp_path, KILL.format(cost="40.0"), f"{D}T10:00:00Z")
+    pathlib.Path(ct.HISTORY_PATH).write_text(f"{D}T10:05:00Z s2 {D} 2 0 2 k=YxHg p=1\n")
+    learned = ct.learn_cap()
+    assert learned["keys"]["YxHg"]["cap_usd"] == 40.0
+
+
+def _cap40(ct, hint):
+    obs = {"cap_usd": 40.0, "cost_at_kill_usd": 40.0, "scope": "key", "label": "T-" + hint,
+           "key_hint": "sk-..." + hint, "observed_at": f"{D}T09:00:00Z",
+           "source_file": "x.jsonl", "raw": "..."}
+    ct.write_config({"contract": 2, "found": True, "learned_at": f"{D}T09:00:00Z",
+                     "keys": {hint: obs}, "key": obs, "team": None})
+
+
+def _hist(ct, *rows):
+    pathlib.Path(ct.HISTORY_PATH).write_text("".join(r + "\n" for r in rows))
+
+
+def _statusline(ct, monkeypatch, hint):
+    monkeypatch.delenv("COST_TRACKER_STATUSLINE_KEYS", raising=False)
+    monkeypatch.setattr(ct, "_current_key_hint", lambda: hint)
+    return ct.render_statusline(ct.collect("today", fast=True))
+
+
+def test_early_kill_warning_two_sessions_near_cap(tmp_path, monkeypatch):
+    """>=2 sessions on the same hint in the last 10 min AND day total >= cap - margin
+    (default 3.0) -> the warning is appended to the statusline."""
+    ct, _ = load_ct(tmp_path, today=D)
+    _cap40(ct, "aaaa")
+    _hist(ct,
+          f"{D}T10:00:00Z s1 {D} 20 0 20 k=aaaa p=1",
+          f"{D}T10:05:00Z s2 {D} 18 0 18 k=aaaa p=2")
+    out = _statusline(ct, monkeypatch, "aaaa")
+    assert "Several sessions are using this key close to its limit" in out
+
+
+def test_early_kill_warning_silent_single_session(tmp_path, monkeypatch):
+    """One session on the key near the cap alone does not warn."""
+    ct, _ = load_ct(tmp_path, today=D)
+    _cap40(ct, "aaaa")
+    _hist(ct, f"{D}T10:00:00Z s1 {D} 38 0 38 k=aaaa p=1")
+    out = _statusline(ct, monkeypatch, "aaaa")
+    assert "close to its limit" not in out
+
+
+def test_early_kill_margin_invalid_aborts_loudly(tmp_path, monkeypatch):
+    ct, _ = load_ct(tmp_path, today=D)
+    _cap40(ct, "aaaa")
+    _hist(ct, f"{D}T10:00:00Z s1 {D} 38 0 38 k=aaaa p=1",
+          f"{D}T10:05:00Z s2 {D} 1 0 1 k=aaaa p=2")
+    monkeypatch.setenv("COST_TRACKER_EARLY_KILL_MARGIN_USD", "abc")
+    with pytest.raises(ValueError, match="COST_TRACKER_EARLY_KILL_MARGIN_USD"):
+        ct.collect("today", fast=True)
 
 
 def test_ledger_line_format_pinned():
-    """The ledger line format is pinned: <date> <cum> [<baseline>] [<local_phantom_cum> [<phantom_baseline>]] k=<hint>"""
-    # This will test the parsing in cost-tracker and free-agents
-    pass
+    """Pin the shared ledger line shape: '<date> <cum> <baseline> k=<hint4>' -> (cum, hint)."""
+    ct = _load_ct()
+    rec = ct.parse_ledger_line("s1", "2026-12-07 5.0794504 0 k=HzPw")
+    assert rec.valid
+    assert rec.cum == pytest.approx(5.0794504)
+    assert rec.key_hint == "HzPw"
 
 
-# Five resume regression cases from spec §5.3
-def test_resume_zero_then_restore():
-    """claude --resume <id> + key switch with the resumed process's first render at $0, at the restored total."""
-    # PRE rows: s1 0 then 30 on aaaa p=1; expected {"aaaa":30,"bbbb":3} and 3.4
-    pass
+# Five resume regression cases from spec §5.3 (PRE rows: s1 spends 30 on aaaa p=1;
+# the resumed process on bbbb must not re-book the restored $30 — only new spend lands
+# on bbbb. Expected {"aaaa":30,"bbbb":3} for the CLI-resume cases, bbbb 3.4 in-app.)
+def _resume_case(tmp_path, rows):
+    ct, _ = load_ct(tmp_path, today=D)
+    _hist(ct, *rows)
+    return ct.collect("today")["by_key"]
 
 
-def test_resume_restore_first():
-    """Resumed process's first render at the restored total."""
-    pass
+def test_resume_zero_then_restore(tmp_path):
+    """claude --resume <id> + key switch; resumed process renders $0 first, then the
+    restored total, then new spend: only the new spend is bbbb."""
+    by_key = _resume_case(tmp_path, [
+        f"{D}T09:00:00Z s1 {D} 30 0 30 k=aaaa p=1",
+        f"{D}T10:00:00Z s1 {D} 0 30 0 k=bbbb p=2",
+        f"{D}T10:30:00Z s1 {D} 30 30 30 k=bbbb p=2",
+        f"{D}T11:00:00Z s1 {D} 33 30 33 k=bbbb p=2",
+    ])
+    assert by_key == pytest.approx({"aaaa": 30.0, "bbbb": 3.0})
 
 
-def test_resume_first_row_has_new_spend():
-    """Resumed process's first render already above the restored total."""
-    pass
+def test_resume_restore_first(tmp_path):
+    """Resumed process's FIRST row is the restored total."""
+    by_key = _resume_case(tmp_path, [
+        f"{D}T09:00:00Z s1 {D} 30 0 30 k=aaaa p=1",
+        f"{D}T10:00:00Z s1 {D} 25 30 25 k=bbbb p=2",   # FIRST row of p=2: restored mid-stream
+        f"{D}T11:00:00Z s1 {D} 28 30 28 k=bbbb p=2",
+    ])
+    assert by_key == pytest.approx({"aaaa": 30.0, "bbbb": 3.0})
 
 
-def test_inapp_resume_restore_first():
-    """Fresh session on new key that /resumes earlier session of other key in-app, restored first."""
-    pass
+def test_resume_first_row_has_new_spend(tmp_path):
+    """Resumed process's first row is already above the restored total."""
+    by_key = _resume_case(tmp_path, [
+        f"{D}T09:00:00Z s1 {D} 30 0 30 k=aaaa p=1",
+        f"{D}T10:00:00Z s1 {D} 33 30 33 k=bbbb p=2",
+    ])
+    assert by_key == pytest.approx({"aaaa": 30.0, "bbbb": 3.0})
 
 
-def test_inapp_resume_first_row_has_new_spend():
-    """Fresh session on new key that /resumes earlier session of other key in-app, with new spend in first row."""
-    pass
+def test_inapp_resume_restore_first(tmp_path):
+    """Fresh session s2 on bbbb /resumes s1 in-app; restored total first."""
+    by_key = _resume_case(tmp_path, [
+        f"{D}T09:00:00Z s1 {D} 30 0 30 k=aaaa p=1",
+        f"{D}T10:00:00Z s1 {D} 30 30 30 k=bbbb p=1",
+        f"{D}T11:00:00Z s1 {D} 33.4 30 33.4 k=bbbb p=1",
+    ])
+    assert by_key == pytest.approx({"aaaa": 30.0, "bbbb": 3.4})
+
+
+def test_inapp_resume_first_row_has_new_spend(tmp_path):
+    """Fresh session s2 on bbbb /resumes s1 in-app; first row already has new spend."""
+    by_key = _resume_case(tmp_path, [
+        f"{D}T09:00:00Z s1 {D} 30 0 30 k=aaaa p=1",
+        f"{D}T10:00:00Z s1 {D} 33.4 30 33.4 k=bbbb p=1",
+    ])
+    assert by_key == pytest.approx({"aaaa": 30.0, "bbbb": 3.4})
 
 
 if __name__ == "__main__":
