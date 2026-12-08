@@ -48,3 +48,15 @@ def test_since_before_history_prints_note(tmp_path, capsys):
     ct = _setup(tmp_path, ARCHIVED, LIVE)
     assert ct.main(["keys", "--reconstruct", "--since", "2026-08-01"]) == 0
     assert "history starts 2026-09-02" in capsys.readouterr().out
+
+
+def test_unreadable_archive_warns_but_live_still_reads(tmp_path, capsys):
+    """A torn/unreadable archive must not silently hide rows the trim removed
+    from the live log: warn on stderr, keep reading the rest (QC finding 2026-12-08)."""
+    ct = _setup(tmp_path, ARCHIVED, LIVE)
+    hist = pathlib.Path(ct.HISTORY_PATH)
+    hist.with_name(hist.stem + "-2026-09.log.gz").write_bytes(b"not a gzip member")
+    out = ct.reconstruct_days("2026-09-02", D)
+    err = capsys.readouterr().err
+    assert "unreadable" in err and "2026-09.log.gz" in err
+    assert D in out                                   # live rows still reconstructed

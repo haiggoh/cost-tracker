@@ -66,6 +66,29 @@ out="$(render)"
 is "render still passes through" "$out" "RENDERED_OK"
 is "live log untouched (seed + new row)" "$(wc -l < "$HIST" | tr -d ' ')" "25002"
 
+echo "T4. concurrent renders never lose a seed row (hist_lock serializes append+trim)"
+fresh 25001
+i=1; while [ "$i" -le 6 ]; do render > "$TMP/r$i.out" & i=$((i+1)); done; wait
+is "all 6 renders passed through" "$(cat "$TMP"/r?.out | tr -d '\n')" "RENDERED_OKRENDERED_OKRENDERED_OKRENDERED_OKRENDERED_OKRENDERED_OK"
+{ gzip -dc "$TMP/.claude/"cost-ledger-history-*.log.gz 2>/dev/null; cat "$HIST"; } \
+  | grep '^seed ' | awk '{print $2}' | sort -n -u > "$TMP/got.nums"
+seq 1 25001 > "$TMP/want.nums"
+if cmp -s "$TMP/got.nums" "$TMP/want.nums"; then
+  ok "no seed row lost under concurrency (duplicates allowed: equal cum = delta 0)"
+else
+  bad "no seed row lost under concurrency" "1..25001" \
+      "n=$(wc -l < "$TMP/got.nums" | tr -d ' ') first=$(head -1 "$TMP/got.nums") last=$(tail -1 "$TMP/got.nums")"
+fi
+
+echo "T5. a stale lockdir (holder killed) does not block append or trim"
+fresh 25001
+mkdir -p "$HIST.lockd"
+touch -t 202001010000 "$HIST.lockd"     # mtime > 2 min old => stale
+out="$(render)"
+is "render still passes through" "$out" "RENDERED_OK"
+is "trim still ran" "$(wc -l < "$HIST" | tr -d ' ')" "20000"
+is "lock released afterwards" "$([ -e "$HIST.lockd" ] && echo held || echo free)" "free"
+
 echo
 printf 'passed %s, failed %s\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

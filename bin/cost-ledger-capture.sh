@@ -308,18 +308,30 @@ if command -v jq >/dev/null 2>&1; then
     # is an ISO timestamp that never equals a bare date -- an accident, not a guarantee. Keeping it
     # out of the scanned directory makes that structural instead of lucky.
     HIST="$HOME/.claude/cost-ledger-history.log"
+    # mkdir is an atomic mutex (no flock on macOS): the history append below and the
+    # trim both hold it, so a render can never append mid-trim — without it, a row
+    # appended between the trim's wc and its head/tail falls in the gap and is lost
+    # (0.28.0). A lockdir older than 2 min is stale (holder killed) and is removed.
+    hist_lock() {
+      if [ "${1:-}" = release ]; then rmdir "$HIST.lockd" 2>/dev/null; return 0; fi
+      [ -n "$(find "$HIST.lockd" -maxdepth 0 -mmin +2 2>/dev/null)" ] && rmdir "$HIST.lockd" 2>/dev/null
+      _i=0; while ! mkdir "$HIST.lockd" 2>/dev/null; do
+        _i=$((_i + 1)); [ "$_i" -gt 100 ] && return 1; sleep 0.05
+      done
+      return 0
+    }
     # Field 6 (RAW_COST, added 2026-08-29) is what Claude Code reported before the local gate —
     # so the history shows the phantom accruing while local instead of a flat run of zeros, and
     # a handoff is legible after the fact rather than looking like a sudden spike.
-    [ -n "$NOW_TS" ] && [ -n "$TODAY_UTC" ] && \
-      printf '%s %s %s %s %s %s%s%s\n' "$NOW_TS" "$SID" "$TODAY_UTC" "$COST" "$BASE" "$RAW_COST" "$HINT_TOK" "$PID_TOK" \
-      >> "$HIST" 2>/dev/null || true
+    [ -n "$NOW_TS" ] && [ -n "$TODAY_UTC" ] && hist_lock && \
+      { printf '%s %s %s %s %s %s%s%s\n' "$NOW_TS" "$SID" "$TODAY_UTC" "$COST" "$BASE" "$RAW_COST" "$HINT_TOK" "$PID_TOK" \
+          >> "$HIST" 2>/dev/null; hist_lock release; } || true
     # Keep it bounded: trim to the most recent 20000 lines when it grows past 25000 (measured
     # 2026-12-08: ~5000 rows/day, so the live log holds ~4 days — every statusline reads it all).
     # 0.28.0: the dropped head is ARCHIVED first (gzip members appended to a UTC-monthly file
     # next to the log; keys --reconstruct reads them), and the live log shrinks ONLY if that
     # append succeeded. The archive is capped at its newest 12 files (~40 KB/day ⇒ ~14 MB).
-    if [ -f "$HIST" ]; then
+    if [ -f "$HIST" ] && hist_lock; then
       HL=$(wc -l < "$HIST" 2>/dev/null | tr -d ' ')
       case "$HL" in
         ''|*[!0-9]*) : ;;
@@ -337,6 +349,7 @@ if command -v jq >/dev/null 2>&1; then
                while [ "$n" -gt 0 ]; do rm -f "$1"; shift; n=$((n - 1)); done ) 2>/dev/null || true
            fi ;;
       esac
+      hist_lock release
     fi
 
     # session_id is a UUID -> safe filename. Atomic-ish overwrite.

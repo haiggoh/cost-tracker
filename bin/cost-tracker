@@ -1017,8 +1017,11 @@ def _archive_lines(archive_since):
         try:
             with gzip.open(p, "rt", errors="ignore") as g:
                 yield from g
-        except (OSError, EOFError):
-            continue                         # a torn archive must not hide the rest
+        except (OSError, EOFError) as e:
+            # a torn archive must not hide the rest — but say so: its rows were
+            # trimmed out of the live log and are gone from the reconstruction
+            print(f"warning: history archive unreadable, skipped: {p} ({e})", file=sys.stderr)
+            continue
 
 
 def _chain_lines(*sources):
