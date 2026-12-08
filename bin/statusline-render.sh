@@ -85,6 +85,9 @@ Environment:
   COST_TRACKER_STATUSLINE=0   omit the budget line entirely
   COST_TRACKER_LEDGER_DIR     per-session ledger dir (default ~/.claude/cost-ledger); the
                               free-lane phantom is read from this session's entry there
+  COST_TRACKER_STATUSLINE_KEYS  current|all — per-key segment scope (default: current)
+  COST_TRACKER_PYTHON         the Python interpreter for cost-tracker code (>= 3.9);
+                              invalid -> a visible notice naming this variable
   COST_FREE_AGENTS_BIN        absolute path to the free-agents bin dir; overrides the
                               built-in search (developer override; default: unset)
 USAGE
@@ -541,7 +544,7 @@ if [ "${COST_TRACKER_STATUSLINE:-1}" != "0" ]; then
         CT_PY_RC=$?
         case "$CT_PY_OUT" in
           cost-tracker:*) CT_PY_NOTICE="$CT_PY_OUT"; CT_PY="" ;;
-          "") if [ "$CT_PY_RC" -eq 0 ]; then CT_PY="$CT_PY_OUT"; else CT_PY_NOTICE="cost-tracker: needs Python 3.11+ (found none)"; CT_PY=""; fi ;;
+          "") if [ "$CT_PY_RC" -eq 0 ]; then CT_PY="$CT_PY_OUT"; else CT_PY_NOTICE="cost-tracker: needs Python 3.9+ (found none)"; CT_PY=""; fi ;;
           *) CT_PY="$CT_PY_OUT" ;;
         esac
     else
@@ -552,9 +555,11 @@ if [ "${COST_TRACKER_STATUSLINE:-1}" != "0" ]; then
             # FREE session (local MLX or free API): there is no cloud spend to report, so the
             # cap segment is suppressed entirely and replaced by what the free work WOULD have
             # cost. DAILY_SAVED combines every free session's phantom with dispatch savings.
-            JSON_OUT=$("$CT_PY" "$CT_BIN" statusline --fast --json 2>/dev/null) || JSON_OUT=
-            if [ -n "$JSON_OUT" ] && [ -n "$CT_PY" ]; then
-                DAILY_SAVED=$(printf '%s' "$JSON_OUT" | "$CT_PY" -c 'import sys,json
+            JSON_OUT=
+            if [ -n "$CT_PY" ]; then
+                JSON_OUT=$("$CT_PY" "$CT_BIN" statusline --fast --json 2>/dev/null) || JSON_OUT=
+                if [ -n "$JSON_OUT" ]; then
+                    DAILY_SAVED=$(printf '%s' "$JSON_OUT" | "$CT_PY" -c 'import sys,json
 try:
     d = json.load(sys.stdin)
     t = (d.get("local_saved_usd") or 0) + (d.get("local_phantom_usd") or 0)
@@ -562,24 +567,36 @@ try:
         print("{:.2f}".format(t))
 except Exception:
     pass' 2>/dev/null) || DAILY_SAVED=
+                fi
+                TODAY_SEG=
+            elif [ -n "$CT_PY_NOTICE" ]; then
+                # no usable Python: the budget line says WHY instead of vanishing silently
+                TODAY_SEG="$CT_PY_NOTICE"
             fi
-            TODAY_SEG=
         else
             # The payload goes along so cost-tracker can tell a subscription (rate_limits windows)
             # or a Claude apps gateway (spend_limit) from a plain key — env alone cannot.
             # cost-tracker's own stderr skip reason is surfaced as the segment instead of
             # being discarded (Task 9, 2026-12-07).
             if [ -n "$CT_PY" ]; then
-                _ct_err="${TMPDIR:-/tmp}/ct-statusline-err.$$"
-                TODAY_SEG=$(printf '%s' "$INPUT" | "$CT_PY" "$CT_BIN" statusline --fast --payload - 2>"$_ct_err" | head -1) || TODAY_SEG=
-                if [ -z "$TODAY_SEG" ] && [ -s "$_ct_err" ]; then
-                    TODAY_SEG=$(head -1 "$_ct_err")
+                # mktemp (not a guessable $$ path): the stderr file must not be a symlink
+                _ct_err=$(mktemp "${TMPDIR:-/tmp}/ct-statusline-err.XXXXXX" 2>/dev/null) || _ct_err=""
+                if [ -n "$_ct_err" ]; then
+                    TODAY_SEG=$(printf '%s' "$INPUT" | "$CT_PY" "$CT_BIN" statusline --fast --payload - 2>"$_ct_err" | head -1) || TODAY_SEG=
+                    if [ -z "$TODAY_SEG" ] && [ -s "$_ct_err" ]; then
+                        TODAY_SEG=$(head -1 "$_ct_err")
+                    fi
+                    rm -f "$_ct_err"
+                elif [ -n "$CT_PY_NOTICE" ]; then
+                    TODAY_SEG="$CT_PY_NOTICE"   # mktemp failed: still never a blank segment
+                else
+                    TODAY_SEG="cost-tracker: needs Python 3.9+ (found none)"
                 fi
-                rm -f "$_ct_err"
             elif [ -n "$CT_PY_NOTICE" ]; then
                 TODAY_SEG="$CT_PY_NOTICE"
             else
-                TODAY_SEG=$(printf '%s' "$INPUT" | python3 "$CT_BIN" statusline --fast --payload - 2>/dev/null | head -1) || TODAY_SEG=
+                # no ct-python.sh sibling AND no python3 on PATH: say so, never blank
+                TODAY_SEG="cost-tracker: needs Python 3.9+ (found none)"
             fi
         fi
     fi
@@ -615,6 +632,8 @@ if [ "$SESSION_KIND" = "local" ] || [ "$SESSION_KIND" = "free_api" ]; then
     # WEIGHT carries the emphasis here exactly as on the cloud line: the DAY is the figure that
     # matters, so it is bold while this session's contribution is dimmed beside it.
     TODAY_LINE="${DIM}${GREEN}${FREE_LABEL} ${BOLD}saved \$${SESSION_PHANTOM}${RESET}${SEP}${GREEN}today: ${BOLD}\$${DAILY_SAVED} saved${RESET}${GREEN} with free agents${RESET}"
+    # a resolver failure is visible here too — the savings line never silently swallows it
+    [ -n "$TODAY_SEG" ] && TODAY_LINE="$TODAY_LINE$SEP$GREEN$TODAY_SEG$RESET"
 else
     # CLOUD session. Both dollar figures live together on their own line: SESSION first, TODAY
     # second. EMPHASIS IS WEIGHT, NOT POSITION — today is the figure measured against the cap, so

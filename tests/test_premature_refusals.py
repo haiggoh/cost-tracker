@@ -411,5 +411,72 @@ def test_codex_spend_lands_in_inferred_never_in_by_key():
     assert "CAP REACHED" not in text and "46.18" not in text and "7.08" in text
 
 
+def test_is_premature_mixed_ts_formats():
+    """Transcript refusals carry milliseconds, ledger deltas are second-precision 'Z':
+    raw string compare misorders them ('.' < 'Z'); _norm_ts must compare instants."""
+    ct = _load_ct()
+    ref = _refusal(ct, D, "10:00", "aaaa", 40.0, 40.0)
+    ref["observed_at"] = f"{D}T10:00:00.500Z"   # refusal mid-second
+    # a delta in the SAME whole second but before the refusal (.000 < .500) -> not later
+    same_sec = [{"ts": f"{D}T10:00:00Z", "sid": "s2", "pid": None, "stream": 0,
+                 "usd": 2.0, "hint": "aaaa"}]
+    assert ct.is_premature(ref, same_sec) is False
+    # one second later -> premature
+    later = [{"ts": f"{D}T10:00:01Z", "sid": "s2", "pid": None, "stream": 0,
+              "usd": 2.0, "hint": "aaaa"}]
+    assert ct.is_premature(ref, later) is True
+    # '+00:00' offset form must compare as the same instant, not as a smaller string
+    offset = [{"ts": f"{D}T10:00:01+00:00", "sid": "s2", "pid": None, "stream": 0,
+               "usd": 2.0, "hint": "aaaa"}]
+    assert ct.is_premature(ref, offset) is True
+
+
+def test_delta_usd_guards():
+    ct = _load_ct()
+    ref = _refusal(ct, D, "10:00", "aaaa", 40.0, 40.0)
+    null_usd = [{"ts": f"{D}T10:05:00Z", "sid": "s2", "pid": None, "stream": 0,
+                 "usd": None, "hint": "aaaa"}]
+    assert ct.is_premature(ref, null_usd) is False      # no TypeError, no spend
+    bool_usd = [{"ts": f"{D}T10:05:00Z", "sid": "s2", "pid": None, "stream": 0,
+                 "usd": True, "hint": "aaaa"}]
+    assert ct.is_premature(ref, bool_usd) is False      # bool is not $1 of spend
+
+
+def test_margin_recorded_on_gateway_axis():
+    """The early-kill warning compares on the markup-scaled axis, so the recorded margin
+    must be cap - by_key*markup, not cap - by_key (fee-charging gateways)."""
+    ct = _load_ct()
+    cfg = {"keys": {}}
+    refusals = {"aaaa": {"cost_usd": 40.0, "at": "10:00Z", "premature": True, "serving": 1}}
+    caps = {"aaaa": {"cap_usd": 40.0, "approx": False}}
+    ct._record_premature_margins(cfg, refusals, caps, {"aaaa": 30.0}, markup=1.1)
+    assert cfg["premature_margins"] == [round(40.0 - 30.0 * 1.1, 4)]   # 7.0, not 10.0
+
+
+def test_recent_sessions_window_spans_midnight():
+    """Recency is a real 600-second window on parsed datetimes, not minutes-into-each-
+    row's-own-UTC-day: 23:58 and 00:03 next day are 5 minutes apart."""
+    ct = _load_ct()
+    deltas = [
+        {"ts": f"{D}T23:58:00Z", "sid": "s1", "pid": None, "stream": 0, "usd": 1.0, "hint": "aaaa"},
+        {"ts": "2026-09-04T00:03:00Z", "sid": "s2", "pid": None, "stream": 0, "usd": 1.0, "hint": "aaaa"},
+    ]
+    rec = ct._recent_sessions_by_hint(deltas, {D, "2026-09-04"})
+    assert rec["aaaa"] == 2
+
+
+def test_codex_only_hint_still_renders_a_row():
+    """A hint with ONLY inferred spend gets a $0.00 gateway row ('of which inferred'),
+    never a cap comparison — and never vanishes from the text surfaces."""
+    ct = _load_ct()
+    data = {"by_key": {"aaaa": 5.0}, "by_key_inferred": {"bbbb": 7.08}, "markup": 1.0,
+            "period_days_utc": [D], "per_key_single_day": True,
+            "key_caps": {"aaaa": {"cap_usd": 40.0, "approx": False}}, "key_labels": {},
+            "key_refusals": {}}
+    text = "\n".join(ct.render_key_rows(data))
+    assert "bbbb" in text and "0.00" in text and "of which inferred $7.08" in text
+    assert "CAP REACHED" not in text
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

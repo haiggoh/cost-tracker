@@ -448,7 +448,7 @@ spend never inflates the gateway-axis figure the cap is compared against.
 | `COST_TRACKER_JOYIA_HOME` | `~/.joyia` — joyia key store read (last-4 only) for labels |
 | `COST_TRACKER_KEY_CORRECTIONS` | `<config dir>/key-corrections.json` — the hindsight per-key overlay; set but missing → every command except `statusline` exits 2 |
 | `COST_TRACKER_DESKTOP_CONFIG_LIBRARY` | `~/Library/Application Support/Claude-3p/configLibrary` — Desktop 3P probe |
-| `COST_TRACKER_PYTHON` | unset — explicit Python for cost-tracker code (must be executable and >= 3.11, else the statusline segment aborts with a visible notice naming the variable); otherwise the first of Homebrew `python3`, `python3.15`…`python3.11`, `python3` on PATH that reports >= 3.11 |
+| `COST_TRACKER_PYTHON` | unset — explicit Python for cost-tracker code (must be executable and >= 3.9, else the statusline segment aborts with a visible notice naming the variable); otherwise the first of Homebrew `python3`, `python3.15`…`python3.9`, `python3` on PATH that reports >= 3.9 |
 | `COST_TRACKER_EARLY_KILL_MARGIN_USD` | `3.0` — margin for the "several sessions near the cap" early-kill warning, until ≥ 3 real margins are recorded in `premature_margins`; invalid → abort loudly |
 
 Third-party code: `bin/_vendor/tomli/` is tomli 2.5.0 (MIT — see its `LICENSE` and `PIN`,

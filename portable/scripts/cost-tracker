@@ -382,6 +382,31 @@ def caps_for_hints(cfg=None, hints_with_spend=None, routes=None):
     return out
 
 
+def _norm_ts(ts):
+    """Canonical comparable form for ISO timestamps that may MIX formats: ledger delta
+    ts are second-precision with a trailing 'Z', refusal observed_at comes from
+    transcript JSON and may carry milliseconds ('...T10:00:00.500Z') or '+00:00'.
+    Raw string compare misorders those ('.' < 'Z'), so both sides are normalised to a
+    UTC datetime ISO string. Unparseable/non-str values pass through unchanged."""
+    if not isinstance(ts, str) or not ts:
+        return ts
+    dt = _parse_ts(ts)
+    if dt is not None:
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc).isoformat()
+    return ts
+
+
+def _delta_usd(d):
+    """The delta's usd as a positive number, or None. bool is excluded (True would
+    otherwise count as $1) and None/missing/non-numeric skip rather than crash."""
+    usd = d.get("usd")
+    if isinstance(usd, bool) or not isinstance(usd, (int, float)) or usd <= 0:
+        return None
+    return usd
+
+
 def is_premature(refusal, deltas):
     """True iff some delta with hint == refusal key hint, same UTC day, ts > refusal ts, usd > 0.
 
@@ -400,20 +425,20 @@ def is_premature(refusal, deltas):
     ref_ts = refusal.get("observed_at") or refusal.get("ts")
     if not ref_ts:
         return False
-    ref_day = ref_ts[:10]
+    ref_n = _norm_ts(ref_ts)
+    ref_day = ref_n[:10]
 
     for d in deltas:
         if not isinstance(d, dict):
             continue
         if d.get("hint") != ref_hint:
             continue
-        d_ts = d.get("ts", "")
-        if not d_ts or d_ts[:10] != ref_day:
+        d_n = _norm_ts(d.get("ts"))
+        if not d_n or d_n[:10] != ref_day:
             continue
-        if d_ts <= ref_ts:
+        if d_n <= ref_n:
             continue
-        usd = d.get("usd")
-        if not isinstance(usd, (int, float)) or usd <= 0:
+        if _delta_usd(d) is None:
             continue
         return True
     return False
@@ -439,18 +464,18 @@ def _compute_premature_and_serving(cfg, day, deltas):
 
         # Count distinct sessions with deltas on this hint after the refusal
         serving_sids = set()
-        ref_ts = o.get("observed_at") or o.get("ts")
+        ref_n = _norm_ts(o.get("observed_at") or o.get("ts"))
         for d in deltas:
             if not isinstance(d, dict):
                 continue
             if d.get("hint") != hint:
                 continue
-            d_ts = d.get("ts", "")
-            if not d_ts or d_ts[:10] != day:
+            d_n = _norm_ts(d.get("ts"))
+            if not d_n or d_n[:10] != day:
                 continue
-            if d_ts <= ref_ts:
+            if d_n <= ref_n:
                 continue
-            if d.get("usd", 0) <= 0:
+            if _delta_usd(d) is None:
                 continue
             sid = d.get("sid")
             if sid:
@@ -1366,23 +1391,29 @@ def period_days(period, since=None, ndays=None):
 
 
 def _recent_sessions_by_hint(deltas, days):
-    """{hint: n distinct sids} with a delta on that hint inside the last 10 min of the
-    period's latest record (early-kill warning input, Task 9)."""
+    """{hint: n distinct sids} with a delta on that hint inside the last 10 real minutes
+    of the period's latest record (early-kill warning input, Task 9). The window is
+    computed on parsed datetimes, not minutes-into-each-row's-own-UTC-day, so a pair
+    straddling UTC midnight (23:58 vs 00:03) still counts as 5 minutes apart."""
     per = defaultdict(set)
-    max_ts = ""
+    latest = None
+    parsed = []
     for d in deltas:
         ts = d.get("ts") or ""
-        if ts and ts[:10] in days and ts > max_ts:
-            max_ts = ts
-    max_min = _minutes_into_utc_day(max_ts)
-    for d in deltas:
-        ts = d.get("ts") or ""
+        if not (ts and ts[:10] in days):
+            continue
+        dt = _parse_ts(ts)
+        if dt is None:
+            continue
+        parsed.append((dt, d))
+        if latest is None or dt > latest:
+            latest = dt
+    for dt, d in parsed:
         h = d.get("hint")
         sid = d.get("sid")
-        if not (h and sid and ts) or ts[:10] not in days:
+        if not (h and sid):
             continue
-        m = _minutes_into_utc_day(ts)
-        if max_min is not None and m is not None and abs(max_min - m) > 10:
+        if latest is not None and abs((latest - dt).total_seconds()) > 600:
             continue
         per[h].add(sid)
     return {h: len(s) for h, s in per.items()}
@@ -1410,9 +1441,14 @@ def _early_kill_margin(cfg):
     return v
 
 
-def _record_premature_margins(cfg, key_refusals, key_caps, by_key):
+def _record_premature_margins(cfg, key_refusals, key_caps, by_key, markup=1.0):
     """Record (cap - key day total) at each premature refusal into keys.json
-    `premature_margins` (Task 9). Fail open: a recording failure never breaks a render."""
+    `premature_margins` (Task 9). The margin is measured on the GATEWAY axis (cap -
+    by_key x markup) because that is the axis the early-kill warning compares on;
+    recording the list-price gap instead made the warning fire on any fee-charging
+    gateway. The read-modify-write runs under an exclusive lock so two concurrent
+    statusline renders (or a `cap --learn`) cannot lose each other's writes.
+    Fail open: a recording failure never breaks a render."""
     try:
         if not isinstance(cfg, dict):
             return
@@ -1426,14 +1462,44 @@ def _record_premature_margins(cfg, key_refusals, key_caps, by_key):
             ci = (key_caps or {}).get(h)
             if not ci or ci.get("approx"):
                 continue
-            m = round(float(ci["cap_usd"]) - float(by_key.get(h, 0.0)), 4)
+            m = round(float(ci["cap_usd"]) - float(by_key.get(h, 0.0)) * float(markup), 4)
             if m >= 0 and m not in margins:
                 margins.append(m)
                 changed = True
         if changed:
-            write_config(cfg)
+            _locked_write_config(cfg)
     except Exception:
         pass
+
+
+def _locked_write_config(cfg):
+    """write_config under an exclusive lockfile: re-read inside the lock and merge, so a
+    concurrent writer (another render, key_identity --register, cap --learn) is never
+    clobbered. Returns True on write."""
+    import fcntl
+    lock_path = CONFIG_PATH + ".lock"
+    try:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        with open(lock_path, "w") as lf:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+            try:
+                fresh = read_config()
+                if isinstance(fresh, dict):
+                    # merge: keep everything the other writer holds, apply our margins
+                    merged = dict(fresh)
+                    if isinstance(cfg.get("premature_margins"), list):
+                        have = [m for m in (fresh.get("premature_margins") or [])
+                                if isinstance(m, (int, float))]
+                        for m in cfg["premature_margins"]:
+                            if isinstance(m, (int, float)) and m not in have:
+                                have.append(m)
+                    merged["premature_margins"] = sorted(have)
+                    return write_config(merged)
+                return write_config(cfg)
+            finally:
+                fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+    except Exception:
+        return write_config(cfg)
 
 
 def _merge_codex_into_keys(data, combined):
@@ -1448,6 +1514,10 @@ def _merge_codex_into_keys(data, combined):
         data.setdefault("by_key_inferred", {})
         data["by_key_inferred"][ck] = round(
             data["by_key_inferred"].get(ck, 0.0) + (combined.get("codex_usd") or 0.0), 4)
+        # a hint with ONLY inferred spend still gets a $0.00 gateway row so the spend
+        # stays visible ("of which inferred $X") without ever entering the cap comparison
+        data.setdefault("by_key", {})
+        data["by_key"].setdefault(ck, 0.0)
 
 
 def _merged_records(fast=False):
@@ -1888,7 +1958,7 @@ def collect(period="today", since=None, fast=False, days=None, ndays=None,
     key_refusals = refusals_on(cfg_keys, sorted(days)[0], deltas) if single_day else {}
     key_recent_sessions = _recent_sessions_by_hint(deltas, days)
     premature_margin_usd = _early_kill_margin(cfg_keys)
-    _record_premature_margins(cfg_keys, key_refusals, key_caps, by_key)
+    _record_premature_margins(cfg_keys, key_refusals, key_caps, by_key, markup=markup)
     reg = ki.load_registry(CONFIG_DIR)
     reg_changed = False
     for h in by_key:
@@ -2594,7 +2664,12 @@ def render_key_rows(data, indent="  "):
     never reaches this ledger (M4m 2026-11-25: $2.72 here, refused at $40.02). Where the
     key was refused today, the gateway's own Current cost stands beside it and is the cap
     verdict."""
-    by_key = data.get("by_key") or {}
+    by_key = dict(data.get("by_key") or {})
+    inferred_only = (data.get("by_key_inferred") or {})
+    # a hint with ONLY inferred spend (Codex-only day, no gateway row for that key)
+    # still gets a $0.00 gateway row — visible, never cap-compared
+    for h in inferred_only:
+        by_key.setdefault(h, 0.0)
     if not by_key:
         return []
     caps = data.get("key_caps") or {}
@@ -2740,6 +2815,8 @@ def render_statusline(data):
         else:
             # a key with $0.00 today is noise on the status line (user, 2026-11-27) —
             # unless every key is at zero, when the segment would otherwise render empty
+            # (a hint with only inferred spend appears via its $0.00 row in $0-suppressed
+            # mode, and always in the report/keys rows)
             shown_keys = {h: v for h, v in by_key.items() if round(v * markup, 2) > 0} or by_key
         ki = _key_identity()
         names = short_key_labels({h: klabels.get(h) or ki.hint_display(h)

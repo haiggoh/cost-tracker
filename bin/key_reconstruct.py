@@ -26,7 +26,7 @@ import json
 import sys
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 
 OVERSHOOT_FRAC = 0.05
 PREMATURE_FRAC = 0.10        # informational: a kill in [(1-x) cap, cap) is "premature"
@@ -61,7 +61,15 @@ class Result:
 
 
 def _dt(ts):
-    return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    """Parse (Z, +00:00, or fractional) -> aware UTC datetime. Ledger delta ts are
+    second-precision 'Z'; refusal ts from transcript JSON may carry milliseconds —
+    raw string compares misorder those, so every comparison goes through here."""
+    if isinstance(ts, str) and ts.endswith("Z"):
+        ts = ts[:-1] + "+00:00"
+    dt = datetime.fromisoformat(ts)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 def _sid_of(d):
@@ -82,7 +90,7 @@ def reconstruct(day, deltas, refusals, caps=None):
             # rule 1 (Task 9, plan 2026-12-07): a refusal quoting cost >= cap closes the key
             # ONLY when no later delta on that hint exists the same day. A premature refusal
             # (the key kept serving) is an anchor only (rule 3).
-            later_same_key = any(d.ts > r.ts and d.hint == r.hint for d in ds)
+            later_same_key = any(_dt(d.ts) > _dt(r.ts) and d.hint == r.hint for d in ds)
             if r.hint not in closed and r.cost >= r.cap and not later_same_key:
                 closed[r.hint] = r.ts                       # rule 1 (rule 2: below cap)
 
@@ -92,9 +100,9 @@ def reconstruct(day, deltas, refusals, caps=None):
     # rules 3 + 4: refusal anchor, else the observed tag
     assign: list = [None] * len(ds)    # per delta: (key, basis, evidence) or None
     for i, d in enumerate(ds):
-        nxt = next((r for r in rs if r.sid == d.sid and r.ts >= d.ts), None)
+        nxt = next((r for r in rs if r.sid == d.sid and _dt(r.ts) >= _dt(d.ts)), None)
         if nxt is not None:
-            before = [x for x in ds if x.sid == d.sid and x.ts <= nxt.ts]
+            before = [x for x in ds if x.sid == d.sid and _dt(x.ts) <= _dt(nxt.ts)]
             if before and _sid_of(max(before, key=lambda x: x.ts)) == _sid_of(d):
                 assign[i] = (nxt.hint, "refusal",
                              f"refusal {nxt.ts} cost {nxt.cost:.2f} of {nxt.cap:g}")
@@ -111,7 +119,7 @@ def reconstruct(day, deltas, refusals, caps=None):
             pending.append((i, "concurrent"))
             continue
         k = a[0]
-        if k in closed and d.ts > closed[k]:
+        if k in closed and _dt(d.ts) > _dt(closed[k]):
             budget = OVERSHOOT_FRAC * (cap_of(k) or 0.0)
             if used[k] + d.usd <= budget + 1e-9:
                 used[k] += d.usd

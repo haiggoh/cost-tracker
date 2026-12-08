@@ -65,6 +65,9 @@ def loads(text):
     except TomlUnavailable as e:
         if _REASON is None:
             _REASON = str(e)
+            # surface once per process on stderr, where the statusline renderer's
+            # skip-reason capture picks it up (instead of a silent None)
+            print(f"cost-tracker: toml unavailable ({_REASON})", file=sys.stderr)
         raise
 
 
@@ -73,7 +76,9 @@ def load_file(path):
     available (TomlUnavailable reason recorded once per process)."""
     try:
         text = pathlib.Path(path).read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, ValueError):
+        # OSError: missing/unreadable; ValueError/UnicodeDecodeError: non-UTF-8 bytes —
+        # both degrade to "unreadable" exactly as the pre-toml_compat readers did
         return None
     try:
         return loads(text)

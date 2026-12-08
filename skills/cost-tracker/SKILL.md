@@ -102,6 +102,8 @@ Quote the table rather than retyping numbers out of it.
 - **A premature kill is not a key-wide block.** Several sessions on one key can keep
   spending after one is killed early; that refusal renders as
   `early refusal — key still in use by <n> session(s)`, never walled / `CAP REACHED`.
+  With ≥ 2 sessions on one key near the cap the statusline adds "Several sessions are
+  using this key close to its limit…" — move one to another key.
 - **`local saved: not measured` is not `$0.00`** — zero saved claims work happened;
   not-measured says nothing priced it.
 - **A period longer than today comes from the history log**, grouped by

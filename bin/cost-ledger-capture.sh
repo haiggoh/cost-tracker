@@ -51,6 +51,35 @@ if [ -n "${COST_TRACKER_PS:-}" ] && [ ! -x "$COST_TRACKER_PS" ]; then
   exit 2
 fi
 
+# Argument handling BEFORE the stdin read: this wrapper's normal input is the
+# statusLine JSON on stdin, so a bare `--help` probe would otherwise block or render.
+case "${1:-}" in
+  -h|--help)
+    cat <<'USAGE'
+cost-ledger-capture.sh — persist the statusLine's cost into the ledger, then pass stdin through.
+
+usage: cost-ledger-capture.sh [-h|--help]     (no arguments in normal use; stdin = statusLine JSON)
+
+Writes ~/.claude/cost-ledger/<session_id> and the history row, then runs the sibling
+statusline-render.sh with stdin unchanged. Fail-safe: the passthrough always runs.
+
+Environment (behaviour-changing):
+  COST_TRACKER_PYTHON    Python interpreter for the key probe (>= 3.9; invalid -> visible
+                         notice naming the variable). Default: resolved by bin/ct-python.sh.
+  COST_TRACKER_LEDGER_DIR, COST_TRACKER_HISTORY, COST_TRACKER_CONFIG_DIR, COST_TRACKER_TODAY
+                         ledger/history/config overrides (tests). Defaults under ~/.claude/.
+  COST_TRACKER_PS        test-only override for the ps binary (must be executable).
+  ANTHROPIC_BASE_URL     decides local ($0) vs gateway spend — the endpoint, not a flag.
+USAGE
+    exit 0
+    ;;
+  -?*)
+    printf 'cost-ledger-capture.sh: unrecognised option: %s\n' "$1" >&2
+    printf "Try 'cost-ledger-capture.sh --help'.\n" >&2
+    exit 2
+    ;;
+esac
+
 INPUT="$(cat)"
 
 # --- capture (best-effort; never fails the passthrough) ---

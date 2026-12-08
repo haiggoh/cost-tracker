@@ -578,6 +578,21 @@ is "D6: and it is the live key's" "$(printf '%s\n' "$@" | grep '^k=')" "k=abcd"
 is "D6: no local->cloud zero-carry is logged for a cloud->cloud resume" \
   "$(grep -c "$SIDK local->cloud-zero" "$TMP/.claude/cost-ledger-transitions.log" 2>/dev/null)" "0"
 
+echo "E. sourced resolver must not see the caller's positional args (regression, 2026-12-08)"
+# The wrapper does `set -- <fields>` while reading a prior ledger row; with ct-python.sh
+# sourced next to it, the resolver's old top-level arg case saw $1 and `exit 2`ed the
+# parent — killing every cloud render after a session's first. Ship the sibling too.
+cp "$SCRIPTS_DIR/ct-python.sh" "$TMP/bin/"
+chmod +x "$TMP/bin/ct-python.sh"
+OUT1="$(render 10.0 "https://llmgw.example.test")"; RC1=$?
+H1="$(wc -l < "$TMP/.claude/cost-ledger-history.log" 2>/dev/null || echo 0)"
+OUT2="$(render 12.5 "https://llmgw.example.test")"; RC2=$?
+H2="$(wc -l < "$TMP/.claude/cost-ledger-history.log" 2>/dev/null || echo 0)"
+if [ "$RC1" -eq 0 ] && [ -n "$OUT1" ]; then ok "first cloud render passes through (rc 0, output)"; else bad "first render" "rc 0 + output" "rc $RC1 out ${OUT1:-<empty>}"; fi
+if [ "$RC2" -eq 0 ] && [ -n "$OUT2" ]; then ok "SECOND cloud render (prior row exists, set -- ran) still passes through"; else bad "second render" "rc 0 + output" "rc $RC2 out ${OUT2:-<empty>}"; fi
+is "second render rewrote the session ledger line with the new cum" \
+  "$(tail -1 "$LEDGER" 2>/dev/null | awk '{print $2}')" "12.5"
+is "second render appended exactly one history row" "$((H2 - H1))" "1"
 
 echo
 printf 'passed %s, failed %s\n' "$PASS" "$FAIL"
