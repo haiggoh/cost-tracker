@@ -1003,7 +1003,30 @@ def read_ledger():
     return out
 
 
-def read_history(apply_corrections=True, deltas_out=None):
+def _archive_lines(archive_since):
+    """Rows of the capture trim's gzipped monthly archives (0.28.0), oldest file first, for
+    months >= archive_since's month (a row of month M sits in archive M or later, never
+    earlier). None = no archives — the statusline path."""
+    if not archive_since:
+        return
+    import gzip                              # lazy: the statusline path never needs it
+    stem = HISTORY_PATH[:-4] if HISTORY_PATH.endswith(".log") else HISTORY_PATH
+    for p in sorted(glob.glob(glob.escape(stem) + "-[0-9][0-9][0-9][0-9]-[0-9][0-9].log.gz")):
+        if p[-14:-7] < archive_since[:7]:
+            continue
+        try:
+            with gzip.open(p, "rt", errors="ignore") as g:
+                yield from g
+        except (OSError, EOFError):
+            continue                         # a torn archive must not hide the rest
+
+
+def _chain_lines(*sources):
+    for s in sources:
+        yield from s
+
+
+def read_history(apply_corrections=True, deltas_out=None, archive_since=None):
     """Group history rows by (session_id, utc_date), LAST row per group wins.
 
     Rows are cumulative snapshots, so summing rows would multiply-count a
@@ -1061,7 +1084,7 @@ def read_history(apply_corrections=True, deltas_out=None):
     except OSError:
         return groups, quarantined
     with f:
-        for lineno, line in enumerate(f, 1):
+        for lineno, line in enumerate(_chain_lines(_archive_lines(archive_since), f), 1):
             line = line.strip()
             if not line:
                 continue
@@ -3387,7 +3410,7 @@ def reconstruct_days(since, until):
     kr = _key_reconstruct()
     ki = _key_identity()
     raw = []
-    groups, _bad = read_history(apply_corrections=False, deltas_out=raw)
+    groups, _bad = read_history(apply_corrections=False, deltas_out=raw, archive_since=since)
     before = defaultdict(lambda: defaultdict(float))
     for (_sid, day), rec in groups.items():
         if since <= day <= until:
@@ -3442,6 +3465,10 @@ def cmd_reconstruct(since, until, write=False, as_json=False):
         print("keys --reconstruct (" + ("writing key-corrections.json" if write else
               "DRY RUN — nothing written; add --write to store") + ")")
         print("figures are list price from the history log; reconstructed = ≈ inferred")
+        first = min(days) if days else None
+        if first is None or since < first:
+            print(f"note: history starts {first or '(no rows in range)'}; "
+                  "earlier days cannot be reconstructed")
         for day, v in days.items():
             res = v["result"]
             print(f"\n{day}")
