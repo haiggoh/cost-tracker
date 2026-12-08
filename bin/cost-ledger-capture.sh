@@ -314,15 +314,27 @@ if command -v jq >/dev/null 2>&1; then
     [ -n "$NOW_TS" ] && [ -n "$TODAY_UTC" ] && \
       printf '%s %s %s %s %s %s%s%s\n' "$NOW_TS" "$SID" "$TODAY_UTC" "$COST" "$BASE" "$RAW_COST" "$HINT_TOK" "$PID_TOK" \
       >> "$HIST" 2>/dev/null || true
-    # Keep it bounded: trim to the most recent 20000 lines (~weeks of renders) when it grows past
-    # 25000, so an append-only file cannot grow without limit.
+    # Keep it bounded: trim to the most recent 20000 lines when it grows past 25000 (measured
+    # 2026-12-08: ~5000 rows/day, so the live log holds ~4 days — every statusline reads it all).
+    # 0.28.0: the dropped head is ARCHIVED first (gzip members appended to a UTC-monthly file
+    # next to the log; keys --reconstruct reads them), and the live log shrinks ONLY if that
+    # append succeeded. The archive is capped at its newest 12 files (~40 KB/day ⇒ ~14 MB).
     if [ -f "$HIST" ]; then
       HL=$(wc -l < "$HIST" 2>/dev/null | tr -d ' ')
       case "$HL" in
         ''|*[!0-9]*) : ;;
         *) if [ "$HL" -gt 25000 ]; then
-             tail -n 20000 "$HIST" > "$HIST.tmp" 2>/dev/null \
+             HARC="${HIST%.log}-$(date -u +%Y-%m).log.gz"
+             head -n "$((HL - 20000))" "$HIST" > "$HIST.head" 2>/dev/null \
+               && gzip -c "$HIST.head" >> "$HARC" 2>/dev/null \
+               && tail -n 20000 "$HIST" > "$HIST.tmp" 2>/dev/null \
                && mv "$HIST.tmp" "$HIST" 2>/dev/null || true
+             rm -f "$HIST.head" "$HIST.tmp" 2>/dev/null
+             # subshell: `set --` must not clobber this script's positional params
+             ( set -- "${HIST%.log}"-[0-9][0-9][0-9][0-9]-[0-9][0-9].log.gz
+               [ -e "$1" ] || exit 0
+               n=$(($# - 12))
+               while [ "$n" -gt 0 ]; do rm -f "$1"; shift; n=$((n - 1)); done ) 2>/dev/null || true
            fi ;;
       esac
     fi
