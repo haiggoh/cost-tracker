@@ -63,10 +63,13 @@ PID_RE = re.compile(r"^[0-9]+$")
 
 
 def _parse_ts(ts):
-    """ISO-8601 (Z) timestamp of a history row -> datetime, or None if unparseable."""
+    """ISO-8601 (Z) timestamp of a history row -> datetime, or None if unparseable.
+    Python 3.9's fromisoformat cannot read a trailing Z (3.11-only), so it is
+    normalised to +00:00 first — the same instant on both interpreters."""
     try:
-        return datetime.fromisoformat(ts)
-    except ValueError:
+        return datetime.fromisoformat(
+            ts[:-1] + "+00:00" if isinstance(ts, str) and ts.endswith("Z") else ts)
+    except (ValueError, TypeError):
         return None
 
 LEDGER_DIR = os.environ.get(

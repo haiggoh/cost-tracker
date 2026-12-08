@@ -210,7 +210,8 @@ def build_tree(root, dest):
     vendor_src = os.path.join(root, "bin", "_vendor")
     if os.path.isdir(vendor_src):
         shutil.copytree(vendor_src, os.path.join(dest, "scripts", "_vendor"),
-                        dirs_exist_ok=True)
+                        dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"))
     return manifest
 
 

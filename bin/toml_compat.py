@@ -39,10 +39,16 @@ def _vendored_loads(text):
         raise TomlUnavailable(f"cannot load vendored tomli from {vend}")
     mod = importlib.util.module_from_spec(spec)
     sys.modules["_vendored_tomli"] = mod
+    # never leave __pycache__ inside the vendored tree (it would leak into the
+    # portable build via copytree and break the files-map pin)
+    old_dwb = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
     try:
         spec.loader.exec_module(mod)
     except Exception as e:
         raise TomlUnavailable(f"vendored tomli broken: {e}") from e
+    finally:
+        sys.dont_write_bytecode = old_dwb
     return mod.loads(text)
 
 
