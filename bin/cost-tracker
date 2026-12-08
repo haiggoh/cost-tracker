@@ -195,6 +195,15 @@ def write_config(data):
         return False
 
 
+def _transcript_sid(path):
+    """The session a transcript bills: its own stem, or for a subagent transcript the
+    parent session directory above `subagents/`."""
+    parts = os.path.normpath(path).split(os.sep)
+    if "subagents" in parts:
+        return parts[parts.index("subagents") - 1]
+    return os.path.basename(path).removesuffix(".jsonl")
+
+
 def find_refusals(max_files=500, since_days=365):
     """EVERY genuine refusal in the transcripts, oldest first.
 
@@ -209,7 +218,10 @@ def find_refusals(max_files=500, since_days=365):
     """
     cutoff = (datetime.now(timezone.utc) - timedelta(days=since_days)).isoformat()
     paths = []
-    for pat in ("*/*.jsonl", "*.jsonl"):
+    # subagent transcripts (<proj>/<sid>/subagents/[workflows/<wf>/]agent-*.jsonl) carry
+    # real refusals of their PARENT session — 4 were invisible before 0.27.3
+    for pat in ("*/*.jsonl", "*.jsonl", "*/*/subagents/*.jsonl",
+                "*/*/subagents/workflows/*/*.jsonl"):
         paths.extend(glob.glob(os.path.join(TRANSCRIPTS_DIR, pat)))
     try:
         paths.sort(key=lambda p: os.path.getmtime(p), reverse=True)
@@ -265,6 +277,7 @@ def find_refusals(max_files=500, since_days=365):
                     "key_hint": disp,
                     "observed_at": ts,
                     "source_file": os.path.basename(path),
+                    "sid": _transcript_sid(path),
                     "raw": raw[:300],
                 }
                 # The age limit the docstring promises: an observation older than the
@@ -1155,6 +1168,10 @@ def read_history(apply_corrections=True, deltas_out=None):
                             if s["ts"] is not None and (recent is None
                                                         or s["ts"] > recent["ts"]):
                                 recent = s
+                        if recent is None:
+                            # only the carry-in seed (ts None): a first SURVIVING row mid-
+                            # lifetime (history trimmed) continues it, never restarts at 0
+                            recent = next((s for s in slist if s.get("dead")), None)
                         if (recent is not None and rec.cum >= recent["last"]
                                 and (recent.get("day") == key[1] or carry_in)):
                             # restored lifetime counter: continue the most recently
@@ -3389,8 +3406,8 @@ def reconstruct_days(since, until):
         ts = str(o.get("observed_at") or "")
         if not hint or len(ts) < 19:
             continue
-        refusals.append(kr.Refusal(ts=ts[:19] + "Z", sid=str(o.get("source_file") or "")
-                                   .removesuffix(".jsonl"), hint=hint,
+        refusals.append(kr.Refusal(ts=ts[:19] + "Z", sid=str(o.get("sid") or o.get(
+                                   "source_file") or "").removesuffix(".jsonl"), hint=hint,
                                    cost=float(o["cost_at_kill_usd"]), cap=float(o["cap_usd"])))
     routes = {h: set(e.get("routes") or ())
               for h, e in (ki.load_registry(CONFIG_DIR).get("keys") or {}).items()

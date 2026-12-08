@@ -260,10 +260,6 @@
   imperative rules and tables stay. Every removed paragraph is in the docs file and in
   the commit diff. Suite 303/303 + portable freshness + version consistency.
 
-## [0.20.13] — 2026-11-16
-
-- (release notes go here)
-
 ## [0.20.12] — 2026-11-15
 
 ### Added — Phase 5 Wave C: committed portable package (COORDINATION C1/C2)
