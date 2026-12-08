@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.27.2] — 2026-12-08 — Render-gap refusal anchors a key-switch gap to the old key
+
+- **Fix:** `keys --reconstruct` booked spend from a render gap that spans a key switch to the
+  NEW key. A history delta covers `(prev_ts, ts]`; a same-session gateway refusal strictly
+  inside that window proves the old key was still billing, so the delta is now anchored to
+  the refusal's key (basis `refusal-gap`), exempt from the closed-key cap because the spend
+  preceded the kill. With no refusal in the gap nothing changes (spec §5.3 resume cases).
+  Measured on 2026-12-08: Joyia-Code3 $20.13 → $39.40 list (×1.10 = $43.34 vs the gateway's
+  $43.36), Joyia-Code $50.71 → $31.43, and the false over-cap violation is gone.
+- History deltas (`deltas_out`) now carry `prev_ts`, the stream's previous row.
+
 ## [0.27.1] — 2026-12-08 — Fix-forward from the 0.27.0 review angles: sourced-resolver arg leak, Python 3.9 floor, margin axis, ts normalisation
 
 - **Critical:** sourcing `bin/ct-python.sh` ran its argument parser with the CALLER's
