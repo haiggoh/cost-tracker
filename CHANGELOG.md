@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.28.0] — 2026-12-08 — History trim archives instead of deleting; reconstruct reads archives; append/trim race locked
+
+- **Feature:** the history-log trim no longer deletes its dropped head. It appends the head
+  to a gzipped UTC-monthly archive (`cost-ledger-history-YYYY-MM.log.gz` next to the log,
+  capped at the newest 12 files ≈ 14 MB at ~40 KB/day) BEFORE shrinking the live log — and
+  the live log shrinks only if that append succeeded, so a failed archive write never loses
+  rows. Rows older than ~4 days are recoverable again instead of gone.
+- **Feature:** `keys --reconstruct --since` reads the archives it needs (oldest file first,
+  then the live log as ONE stream, so a session spanning the archive/live boundary is not
+  double-booked) and prints `note: history starts <day>` when `--since` predates all kept
+  history. The statusline path never opens an archive; renders stay sub-second.
+- **Fix:** a row appended between the trim's line count and its head/tail fell in the gap and
+  was lost — a window the pre-archive trim never had (milestone-QC finding). The history
+  append and the trim now share a lockdir mutex (`mkdir` is atomic; flock is not installed on
+  macOS; a lockdir older than 2 min is stale and removed). T4: 6 concurrent renders conserve
+  every seed row, 13/13 checks over 8 consecutive runs.
+- **Fix:** an unreadable/torn archive is skipped with a stderr warning instead of silently —
+  its rows were trimmed out of the live log and would otherwise vanish from reconstruction.
+- Tests: `tests/test_history_archive.sh` 13/13, `tests/test_history_archive.py` 5/5; 10
+  proposed mutations each applied and proven RED before restore.
+
 ## [0.27.3] — 2026-12-08 — Carry-in stream continued after a history trim; subagent refusals found
 
 - **Fix:** the history log trims itself to its newest 20000 lines (~4 days at today's
