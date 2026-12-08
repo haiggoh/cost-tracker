@@ -2744,7 +2744,7 @@ def render_statusline(data):
                 if ref and ref.get("premature"):
                     piece += (f" early refusal — key still in use by "
                               f"{int(ref.get('serving') or 0)} session(s)")
-                elif ref is not None or shown >= cap:
+                elif shown >= cap:
                     piece += " CAP REACHED"
                 parts.append(piece)
             else:
@@ -3775,7 +3775,7 @@ def main(argv=None):
 
     if getattr(args, "refresh_estimate", False):
         try:
-            merged, _q = _merged_records(fast=True)
+            merged, _q, _deltas = _merged_records(fast=True)
             estimate_unseen([TODAY], {sid for (sid, d) in merged if d == TODAY})
         finally:
             try:

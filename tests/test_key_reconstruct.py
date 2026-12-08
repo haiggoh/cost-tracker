@@ -54,19 +54,35 @@ def test_refusal_anchors_untagged_window(cap):
     assert res.unattributed == 0
 
 
-def test_kill_closes_key_and_post_kill_tag_goes_concurrent(cap):
+def test_kill_with_later_same_key_spend_is_premature_not_closed(cap):
+    """Task 9 (plan 2026-12-07): rule 1 closes a key ONLY when no later delta on that
+    hint exists the same UTC day. Here s2's 13:00 aaaa delta exists, so the 12:00
+    refusal is premature: aaaa is not closed and the delta stays on aaaa."""
     kr = _kr()
     deltas = [
         dl(kr, "11:00", "s1", 0.9 * cap, "aaaa"),
         dl(kr, "12:55", "s3", 0.02 * cap, "bbbb"),
-        dl(kr, "13:00", "s2", 0.125 * cap, "aaaa"),     # aaaa is closed since 12:00
+        dl(kr, "13:00", "s2", 0.125 * cap, "aaaa"),
         dl(kr, "13:10", "s3", 0.02 * cap, "bbbb"),
     ]
     res = kr.reconstruct(D, deltas, [rf(kr, "12:00", "s1", "aaaa", cap, cap)], caps={})
     s2 = [e for e in res.entries if e["sid"] == "s2"]
-    assert len(s2) == 1 and s2[0]["key"] == "bbbb"
-    assert s2[0]["basis"] == "tag-after-kill->concurrent"
+    assert len(s2) == 1 and s2[0]["key"] == "aaaa"
+    assert s2[0]["basis"] == "tag"
+    assert res.by_key["aaaa"] == pytest.approx(0.9 * cap + 0.125 * cap)
+
+
+def test_real_wall_without_later_same_key_spend_still_closes(cap):
+    """No later aaaa delta after the 12:00 kill -> the refusal IS the real wall and
+    aaaa is closed; a post-kill delta on another key is unaffected."""
+    kr = _kr()
+    deltas = [
+        dl(kr, "11:00", "s1", 0.9 * cap, "aaaa"),
+        dl(kr, "13:00", "s2", 0.125 * cap, "bbbb"),
+    ]
+    res = kr.reconstruct(D, deltas, [rf(kr, "12:00", "s1", "aaaa", cap, cap)], caps={})
     assert res.by_key["aaaa"] == pytest.approx(0.9 * cap)
+    assert res.by_key["bbbb"] == pytest.approx(0.125 * cap)
 
 
 def test_overshoot_within_budget_is_kept(cap):

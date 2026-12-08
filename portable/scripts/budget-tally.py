@@ -694,7 +694,7 @@ def read_ledger_today():
     ct = _load_cost_tracker()
     if ct is not None:
         try:
-            merged, _quarantined = ct._merged_records(fast=False)
+            merged, _quarantined, _deltas = ct._merged_records(fast=False)
             out = {}
             for (sid, day), rec in merged.items():
                 if day == TODAY and rec.valid:

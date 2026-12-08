@@ -79,7 +79,8 @@ def test_collect_splits_by_key_with_unattributed_remainder(tmp_path):
     assert "key_hint" not in data["sessions"]["s3"] or data["sessions"]["s3"].get("key_hint") is None
     assert data["key_caps"]["aaaa"] == {"cap_usd": 40.0, "approx": False}
     assert data["key_labels"]["aaaa"] == "Fake-A"
-    assert data["key_refusals"] == {"aaaa": {"cost_usd": 5.5, "at": "09:00Z"}}
+    assert data["key_refusals"] == {"aaaa": {"cost_usd": 5.5, "at": "09:00Z",
+                                             "premature": False, "serving": 0}}
 
 
 def test_collect_autoregisters_new_keys(tmp_path):
@@ -266,7 +267,8 @@ def test_keys_labels_the_ledger_floor_and_shows_todays_refusal(tmp_path, capsys)
         assert "$  10.00/$25" in b and "refused" not in b and "CAP REACHED" not in b
     assert ct.main(["keys", "--json"]) == 0
     js = json.loads(capsys.readouterr().out)
-    assert js["refusals_today"] == {"aaaa": {"cost_usd": 40.02, "at": "09:15Z"}}
+    assert js["refusals_today"] == {"aaaa": {"cost_usd": 40.02, "at": "09:15Z",
+                                             "premature": False, "serving": 0}}
 
 
 def test_key_rows_are_on_the_gateway_axis(tmp_path):
