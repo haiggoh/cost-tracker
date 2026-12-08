@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.27.3] — 2026-12-08 — Carry-in stream continued after a history trim; subagent refusals found
+
+- **Fix:** the history log trims itself to its newest 20000 lines (~4 days at today's
+  render rate), so a long-running session's first SURVIVING row can sit mid-lifetime. Its
+  carry-in seed (the baseline) was skipped by pid-tagged rows, which restarted the stream at
+  0 and booked the session's whole lifetime to the log's first day — 2026-12-05 showed
+  Joyia-Code4 $238.41 and Joyia-Code $110.54 (both over the $40 cap) before the fix,
+  $35.27 / $36.45 after. Legacy untagged rows already did this right.
+- **Fix:** gateway refusals inside subagent transcripts
+  (`<proj>/<sid>/subagents/[workflows/<wf>/]agent-*.jsonl`) were never read; each is a
+  refusal of the PARENT session and now anchors it in `keys --reconstruct` (4 were missed).
+- Docs: removed a duplicate `## [0.20.13]` heading that held only the bump placeholder.
+
 ## [0.27.2] — 2026-12-08 — Render-gap refusal anchors a key-switch gap to the old key
 
 - **Fix:** `keys --reconstruct` booked spend from a render gap that spans a key switch to the
