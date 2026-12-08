@@ -144,7 +144,7 @@ def test_statusline_premature_refusal_and_inferred_overshoot(tmp_path, monkeypat
           f"{D}T09:00:00Z s1 {D} 37.0 0 37.0 k=aaaa p=1",
           f"{D}T10:05:00Z s2 {D} 2.0 0 2.0 k=aaaa p=2")    # later same-key spend -> premature
     out = _statusline(ct, monkeypatch, "aaaa")
-    assert "early refusal" in out
+    assert "early refusal — key still in use by 1 session(s)" in out
     assert "CAP REACHED" not in out
     assert "46.18" not in out
 
@@ -305,6 +305,110 @@ def test_inapp_resume_first_row_has_new_spend(tmp_path):
         f"{D}T10:00:00Z s1 {D} 33.4 30 33.4 k=bbbb p=1",
     ])
     assert by_key == pytest.approx({"aaaa": 30.0, "bbbb": 3.4})
+
+
+# --- M4 strengtheners (out-of-family QC review, GLM 5.3 Flash, 2026-12-08) ---
+
+def test_is_premature_negative_cases():
+    """The three guards are load-bearing: other hint, next UTC day, usd == 0."""
+    ct = _load_ct()
+    ref = _refusal(ct, D, "10:00", "aaaa", 40.0, 40.0)
+    assert ct.is_premature(ref, _deltas_from(ct, D, [("10:05", "s2", 2.0, "bbbb")])) is False
+    assert ct.is_premature(ref, [{"ts": "2026-09-04T10:05:00Z", "sid": "s2", "pid": None,
+                                  "stream": 0, "usd": 2.0, "hint": "aaaa"}]) is False
+    assert ct.is_premature(ref, _deltas_from(ct, D, [("10:05", "s2", 0.0, "aaaa")])) is False
+
+
+def test_refusals_on_serving_counts_distinct_sids():
+    ct = _load_ct()
+    obs = {"cap_usd": 40.0, "cost_at_kill_usd": 40.0, "scope": "key", "label": "T",
+           "key_hint": "sk-...aaaa", "observed_at": f"{D}T10:00:00Z",
+           "source_file": "x", "raw": "..."}
+    cfg = {"keys": {"aaaa": obs}}
+    same_sid = _deltas_from(ct, D, [("10:05", "s2", 1.0, "aaaa"), ("10:06", "s2", 1.0, "aaaa")])
+    two_sids = _deltas_from(ct, D, [("10:05", "s2", 1.0, "aaaa"), ("10:06", "s3", 1.0, "aaaa")])
+    assert ct.refusals_on(cfg, D, same_sid)["aaaa"]["serving"] == 1
+    assert ct.refusals_on(cfg, D, two_sids)["aaaa"]["serving"] == 2
+
+
+def test_gateway_totals_keeps_real_walls_on_other_days():
+    ct = _load_ct()
+    obs = [
+        {"scope": "key", "key_hint": "sk-...aaaa", "observed_at": f"{D}T10:00:00Z",
+         "cost_at_kill_usd": 40.0, "cap_usd": 40.0, "label": "T", "source_file": "x", "raw": "p"},
+        {"scope": "key", "key_hint": "sk-...bbbb", "observed_at": "2026-09-04T09:00:00Z",
+         "cost_at_kill_usd": 25.0, "cap_usd": 40.0, "label": "T", "source_file": "x", "raw": "r"},
+    ]
+    gw = ct.gateway_totals(obs, deltas=_deltas_from(ct, D, [("10:05", "s2", 2.0, "aaaa")]))
+    assert D not in gw                 # premature-only day: no $40 reference
+    assert "2026-09-04" in gw          # a real wall on another day survives the filter
+
+
+def test_cap_learn_reads_max_budget_not_current_cost(tmp_path):
+    """The OVERSTATE case: Current cost 41.5 > Max budget 40.0 must still teach 40.0."""
+    ct, _ = load_ct(tmp_path, today=D)
+    _kill_transcript(tmp_path, KILL.format(cost="41.5"), f"{D}T10:00:00Z")
+    assert ct.learn_cap()["keys"]["YxHg"]["cap_usd"] == 40.0
+
+
+def test_ledger_line_format_pinned_negatives():
+    ct = _load_ct()
+    assert not ct.parse_ledger_line("s1", "not a ledger line").valid
+    assert not ct.parse_ledger_line("s1", "2026-12-07 abc 0 k=HzPw").valid
+    # column swap: the hint must come from the k= token, not from a bare position
+    swapped = ct.parse_ledger_line("s1", "2026-12-07 HzPw 0")
+    assert swapped.key_hint is None
+
+
+def test_early_kill_warning_boundary_and_full_text(tmp_path, monkeypatch):
+    ct, _ = load_ct(tmp_path, today=D)
+    _cap40(ct, "aaaa")
+    # 11 min before the latest record -> only one recent session -> silent
+    _hist(ct, f"{D}T09:54:00Z s1 {D} 19 0 19 k=aaaa p=1",
+             f"{D}T10:05:00Z s2 {D} 19 0 19 k=aaaa p=2")
+    assert "close to its limit" not in _statusline(ct, monkeypatch, "aaaa")
+    # 9 min -> warns, and the FULL plan sentence is rendered
+    _hist(ct, f"{D}T09:56:00Z s1 {D} 19 0 19 k=aaaa p=1",
+             f"{D}T10:05:00Z s2 {D} 19 0 19 k=aaaa p=2")
+    out = _statusline(ct, monkeypatch, "aaaa")
+    assert ("Several sessions are using this key close to its limit, so one may be stopped "
+            "early. Moving one of them to another key would avoid that.") in out
+
+
+def test_premature_margins_ladder_and_recording(tmp_path, monkeypatch):
+    ct, _ = load_ct(tmp_path, today=D)
+    obs = {"cap_usd": 40.0, "cost_at_kill_usd": 40.0, "scope": "key", "label": "T-aaaa",
+           "key_hint": "sk-...aaaa", "observed_at": f"{D}T10:00:00Z",
+           "source_file": "x", "raw": "..."}
+    base = {"contract": 2, "found": True, "learned_at": f"{D}T09:00:00Z",
+            "keys": {"aaaa": obs}, "key": obs, "team": None}
+    monkeypatch.setenv("COST_TRACKER_EARLY_KILL_MARGIN_USD", "8")
+    ct.write_config({**base, "premature_margins": [1.0, 1.5, 2.0]})
+    assert ct._early_kill_margin(ct.read_config()) == 2.0    # >=3 recorded -> max observed
+    ct.write_config({**base, "premature_margins": [1.0]})
+    assert ct._early_kill_margin(ct.read_config()) == 8.0    # <3 -> env value
+    # a premature refusal during collect records cap - key day total into keys.json
+    ct.write_config(base)
+    _hist(ct, f"{D}T09:00:00Z s1 {D} 37 0 37 k=aaaa p=1",
+             f"{D}T10:05:00Z s2 {D} 2 0 2 k=aaaa p=2")
+    ct.collect("today", fast=True)
+    margins = [round(m, 4) for m in (ct.read_config() or {}).get("premature_margins", [])]
+    assert round(40.0 - 39.0, 4) in margins
+
+
+def test_codex_spend_lands_in_inferred_never_in_by_key():
+    """The producer half of the 2026-12-07 $46.18/$40 report: Codex spend must join
+    by_key_inferred, leaving the gateway-axis floor (and the cap comparison) untouched."""
+    ct = _load_ct()
+    data = {"by_key": {"aaaa": 39.10}, "by_key_inferred": {}}
+    ct._merge_codex_into_keys(data, {"codex_key_hint": "aaaa", "codex_usd": 7.08})
+    assert data["by_key"]["aaaa"] == pytest.approx(39.10)
+    assert data["by_key_inferred"]["aaaa"] == pytest.approx(7.08)
+    data.update({"markup": 1.0, "period_days_utc": [D], "per_key_single_day": True,
+                 "key_caps": {"aaaa": {"cap_usd": 40.0, "approx": False}}, "key_labels": {},
+                 "key_refusals": {}})
+    text = "\n".join(ct.render_key_rows(data))
+    assert "CAP REACHED" not in text and "46.18" not in text and "7.08" in text
 
 
 if __name__ == "__main__":

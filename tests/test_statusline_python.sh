@@ -35,6 +35,9 @@ case "${1:-}" in
 esac
 EOF
 chmod +x "$TMP/bin39/python3"
+# Shadow the versioned names too, so case A stays hermetic even on a host whose
+# /usr/bin carries a real python3.11+ (the resolver must skip those stubs).
+for v in 3.11 3.12 3.13 3.14 3.15; do cp "$TMP/bin39/python3" "$TMP/bin39/python3.$v"; done
 ln -s "$(command -v jq)" "$TMP/bin39/jq"
 
 PAYLOAD='{"session_id":"11111111-2222-3333-4444-555555555555","cost":{"total_cost_usd":0}}'
@@ -60,6 +63,13 @@ has  "the notice says < 3.11" "$OUT" "Python < 3.11"
 OUT="$(printf '%s' "$PAYLOAD" | HOME="$TMP" PATH="$TMP/bin39:/usr/bin:/bin" \
        COST_TRACKER_PYTHON="$TMP/no-such-python" sh "$RENDER" 2>/dev/null)"
 has  "a non-executable override is named" "$OUT" "not executable"
+
+echo "E. cost-tracker's own stderr skip reason surfaces as the segment (not 2>/dev/null)"
+# COST_TRACKER_TODAY=bogus makes the CLI print "cost-tracker: skipped (...)" on stderr,
+# exit 0 with empty stdout — exactly the shape the old 2>/dev/null discarded.
+OUT="$(printf '%s' "$PAYLOAD" | HOME="$TMP" PATH="$TMP/bin39:$PATH" \
+       COST_TRACKER_TODAY=bogus sh "$RENDER" 2>/dev/null)"
+has  "skip reason becomes the today segment" "$OUT" "cost-tracker: skipped ("
 
 echo "D. resolver direct: --help exits 0, unknown flag exits non-zero"
 if sh "$SCRIPTS_DIR/ct-python.sh" --help >/dev/null 2>&1; then ok "ct-python.sh --help exits 0"; else bad "--help" "exit 0" "non-zero"; fi

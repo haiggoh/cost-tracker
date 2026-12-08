@@ -123,3 +123,49 @@ def test_fallback_reason_is_visible(tc, monkeypatch):
         tc.loads("b = 2")
     assert len(calls) == 2
     assert tc.unavailable_reason() == "vendored tomli broken"
+
+
+def test_shared_costs_reader_uses_vendored(tmp_path, monkeypatch):
+    """The shared_costs half of the fallback chain (tomllib hidden -> vendored tomli)."""
+    monkeypatch.setitem(sys.modules, "tomllib", None)
+    sc = _load("shared_costs", BIN / "shared_costs.py")
+    root = tmp_path / "codex"
+    root.mkdir()
+    (root / "config.toml").write_text(FIXTURES["real_shape"])
+    monkeypatch.setenv("COST_TRACKER_CODEX_HOME", str(root))
+    _r, config, _diags = sc._root()
+    assert config.get("model_provider") == "myprov"
+    assert config["model_providers"]["myprov"]["base_url"] == "https://gw.example.test/v1"
+
+
+def test_fallback_when_vendor_dir_really_missing(tmp_path, monkeypatch):
+    """Real on-disk missing _vendor (not a monkeypatched function): a copy of bin/
+    without _vendor, tomllib hidden -> TomlUnavailable with the real reason, and the
+    Codex reader returns None instead of crashing."""
+    import shutil
+    monkeypatch.setitem(sys.modules, "tomllib", None)
+    host = tmp_path / "bin"
+    shutil.copytree(BIN, host, ignore=shutil.ignore_patterns("__pycache__", "_vendor"))
+    sys.modules.pop("toml_compat", None)
+    tc2 = _load("toml_compat", host / "toml_compat.py")
+    with pytest.raises(tc2.TomlUnavailable, match="missing"):
+        tc2.loads("a = 1")
+    reason = tc2.unavailable_reason()
+    assert reason and "missing" in reason
+    sys.modules.pop("key_identity", None)
+    ki = _load("key_identity", host / "key_identity.py")
+    root = tmp_path / "codex"
+    root.mkdir()
+    (root / "config.toml").write_text(FIXTURES["real_shape"])
+    assert ki._codex_config(root) is None
+
+
+def test_portable_build_ships_vendor():
+    """The portable package ships scripts/_vendor/ and scripts/toml_compat.py, pinned in
+    PORTABLE-BUILD.json (a builder that drops them must go RED here)."""
+    import json
+    root = ROOT / "portable"
+    d = json.loads((root / "PORTABLE-BUILD.json").read_text(encoding="utf-8"))
+    assert any(k.startswith("scripts/_vendor/tomli/") for k in d["files"])
+    assert (root / "scripts" / "_vendor" / "tomli" / "tomli" / "__init__.py").is_file()
+    assert (root / "scripts" / "toml_compat.py").is_file()

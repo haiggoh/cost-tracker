@@ -1436,6 +1436,20 @@ def _record_premature_margins(cfg, key_refusals, key_caps, by_key):
         pass
 
 
+def _merge_codex_into_keys(data, combined):
+    """Codex spend joins the per-key view as INFERRED, never as gateway-axis spend.
+
+    Codex spend is OUTSIDE this machine's gateway ledger: it must never inflate the
+    figure the cap comparison uses (user report 2026-12-07: statusline showed
+    $46.18/$40 CAP REACHED = 39.10 floor + 7.08 inferred; the gateway died at $40.9990).
+    """
+    ck = (combined or {}).get("codex_key_hint")
+    if ck:
+        data.setdefault("by_key_inferred", {})
+        data["by_key_inferred"][ck] = round(
+            data["by_key_inferred"].get(ck, 0.0) + (combined.get("codex_usd") or 0.0), 4)
+
+
 def _merged_records(fast=False):
     """(session_id, day) -> Record for everything on record, plus the quarantine list.
 
@@ -3847,15 +3861,7 @@ def main(argv=None):
             data["shared"] = combined
             # Codex spend joins the per-key view under the key Codex actually sent
             # (probed from its own config, paired by base URL — never by key shape).
-            ck = combined.get("codex_key_hint")
-            if ck:
-                # Codex spend is OUTSIDE this machine's gateway ledger: it must never
-                # inflate the gateway-axis figure the cap comparison uses (user report
-                # 2026-12-07: statusline showed $46.18/$40 CAP REACHED = 39.10 floor +
-                # 7.08 inferred; the gateway died at $40.9990).
-                data.setdefault("by_key_inferred", {})
-                data["by_key_inferred"][ck] = round(
-                    data["by_key_inferred"].get(ck, 0.0) + (combined.get("codex_usd") or 0.0), 4)
+            _merge_codex_into_keys(data, combined)
             # The producer writes the ONE snapshot generation consumers read (A4).
             _write_shared_snapshot(scope, data, combined)
         except Exception as e:
