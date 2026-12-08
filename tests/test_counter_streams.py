@@ -317,3 +317,17 @@ def test_zero_render_of_a_resumed_process_does_not_zero_the_day(tmp_path):
     data = ct.collect("today", fast=True)
     assert data["cloud_usd"] == pytest.approx(10.59)
     assert data["by_key"] == pytest.approx({"aaaa": 10.59})
+
+
+def test_deltas_carry_the_stream_previous_row_ts(tmp_path):
+    """key_reconstruct needs each delta's window (prev_ts, ts]: the first row of a resumed
+    process covers the old process's unrendered tail (waypoint cost-tracker-key-switch-gap)."""
+    ct, _ = load_ct(tmp_path)
+    hist(ct,
+         f"{D}T01:51:02Z s1 {D} 60 45 60 k=aaaa p=1",
+         f"{D}T09:18:03Z s1 {D} 79 45 79 k=bbbb p=2")
+    raw = []
+    ct.read_history(apply_corrections=False, deltas_out=raw)
+    last = [d for d in raw if d["ts"] == f"{D}T09:18:03Z"]
+    assert len(last) == 1 and last[0]["usd"] == pytest.approx(19.0)
+    assert last[0]["prev_ts"][:19] == f"{D}T01:51:02"

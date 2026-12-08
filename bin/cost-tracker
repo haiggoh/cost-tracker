@@ -1203,7 +1203,8 @@ def read_history(apply_corrections=True, deltas_out=None):
                 if delta > 0.0 and deltas_out is not None:
                     deltas_out.append({"ts": _ts, "sid": sid, "pid": pid,
                                        "stream": slist.index(st), "usd": delta,
-                                       "hint": rec.key_hint or ""})
+                                       "hint": rec.key_hint or "",
+                                       "prev_ts": st["ts"].isoformat() if st["ts"] else ""})
                 if delta > 0.0 and key[1] in kc_days:
                     # 0.24.0: a day covered by key-corrections.json is attributed by the
                     # overlay alone — no untagged-prefix backfill, which is exactly what

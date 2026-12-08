@@ -152,3 +152,45 @@ def test_cli_help_and_bad_flag():
     assert ok.returncode == 0 and "usage" in ok.stdout.lower()
     bad = subprocess.run([sys.executable, p, "--bogus"], capture_output=True, text=True)
     assert bad.returncode == 2
+
+
+# --- key-switch render gap (waypoint cost-tracker-key-switch-gap, 2026-12-08) ---------
+# Session 5c371501 billed 6fWQ, stopped rendering at 01:51Z, was refused on 6fWQ at
+# 09:07Z, then resumed on k4vA: the resumed process's FIRST row (09:18Z) carried the whole
+# unseen +19.27, booked to k4vA. The gateway confirmed 6fWQ = $43.36 (= the refusal). A
+# delta covers (prev_ts, ts]; a same-session refusal inside that window proves the old
+# key was still billing, so the delta is the refusal's key.
+
+def gap(kr, hhmm, prev, sid, usd, hint, pid):
+    return kr.Delta(ts=T(hhmm), sid=sid, pid=pid, stream=0, usd=usd, hint=hint,
+                    prev_ts=T(prev))
+
+
+def test_refusal_inside_a_render_gap_anchors_the_gap_to_the_old_key(cap):
+    kr = _kr()
+    deltas = [dl(kr, "01:00", "s1", 0.5 * cap, "aaaa", pid="1"),
+              gap(kr, "09:18", "01:00", "s1", 0.45 * cap, "bbbb", "2"),
+              dl(kr, "09:30", "s1", 0.1 * cap, "bbbb", pid="2")]
+    res = kr.reconstruct(D, deltas, [rf(kr, "09:07", "s1", "aaaa", 1.08 * cap, cap)],
+                         caps={})
+    assert res.by_key == pytest.approx({"aaaa": 0.95 * cap, "bbbb": 0.1 * cap})
+    assert any(e["basis"] == "refusal-gap" and e["key"] == "aaaa" for e in res.entries)
+    assert res.violations == [] and res.unattributed == 0
+
+
+def test_render_gap_without_a_refusal_keeps_the_new_key(cap):
+    """spec §5.3 parity: no ground truth in the gap -> the first new-key row is new spend."""
+    kr = _kr()
+    deltas = [dl(kr, "01:00", "s1", 0.5 * cap, "aaaa", pid="1"),
+              gap(kr, "09:18", "01:00", "s1", 0.45 * cap, "bbbb", "2")]
+    res = kr.reconstruct(D, deltas, [], caps={})
+    assert res.by_key == pytest.approx({"aaaa": 0.5 * cap, "bbbb": 0.45 * cap})
+
+
+def test_another_sessions_refusal_in_the_gap_does_not_move_it(cap):
+    kr = _kr()
+    deltas = [dl(kr, "01:00", "s1", 0.5 * cap, "aaaa", pid="1"),
+              gap(kr, "09:18", "01:00", "s1", 0.45 * cap, "bbbb", "2")]
+    res = kr.reconstruct(D, deltas, [rf(kr, "09:07", "s9", "aaaa", 1.08 * cap, cap)],
+                         caps={})
+    assert res.by_key["bbbb"] == pytest.approx(0.45 * cap)

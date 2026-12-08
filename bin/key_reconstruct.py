@@ -9,6 +9,8 @@ stood at $C of its Max budget". Rules (user, 2026-11-26), applied in order:
    after it the key may accrue at most OVERSHOOT_FRAC x cap more (in-flight turns).
 2. A refusal below the cap (a premature kill near the cap) does not close the key.
 3. A refusal anchors the session's stream window that led up to it to the named key.
+   A delta covers (prev_ts, ts]: a same-session refusal inside that render gap anchors
+   the delta to the refusal's key, exempt from rule 1 (the spend preceded the kill).
 4. An observed k= tag stands unless it bills a closed key beyond the overshoot budget.
 5. An unresolved or contradicted delta takes key J only if exactly ONE open key J is
    billing another session within CONCURRENCY_WINDOW_S; otherwise it stays unattributed.
@@ -41,6 +43,7 @@ class Delta:
     stream: int
     usd: float
     hint: str = ""
+    prev_ts: str = ""        # the stream's previous row: the spend happened in (prev_ts, ts]
 
 
 @dataclass(frozen=True)
@@ -100,6 +103,16 @@ def reconstruct(day, deltas, refusals, caps=None):
     # rules 3 + 4: refusal anchor, else the observed tag
     assign: list = [None] * len(ds)    # per delta: (key, basis, evidence) or None
     for i, d in enumerate(ds):
+        # rule 3b: a same-session refusal INSIDE the delta's window (prev_ts, ts) proves
+        # that key was still billing through an unrendered tail (2026-12-08, 5c371501)
+        in_gap = [r for r in rs if r.sid == d.sid and d.prev_ts
+                  and _dt(d.prev_ts) < _dt(r.ts) < _dt(d.ts)]
+        if in_gap:
+            r = in_gap[-1]
+            assign[i] = (r.hint, "refusal-gap",
+                         f"refusal {r.ts} cost {r.cost:.2f} of {r.cap:g} inside the "
+                         f"render gap since {d.prev_ts}")
+            continue
         nxt = next((r for r in rs if r.sid == d.sid and _dt(r.ts) >= _dt(d.ts)), None)
         if nxt is not None:
             before = [x for x in ds if x.sid == d.sid and _dt(x.ts) <= _dt(nxt.ts)]
@@ -119,7 +132,8 @@ def reconstruct(day, deltas, refusals, caps=None):
             pending.append((i, "concurrent"))
             continue
         k = a[0]
-        if k in closed and _dt(d.ts) > _dt(closed[k]):
+        # a refusal-gap delta was spent BEFORE its refusal, so the kill does not cap it
+        if k in closed and a[1] != "refusal-gap" and _dt(d.ts) > _dt(closed[k]):
             budget = OVERSHOOT_FRAC * (cap_of(k) or 0.0)
             if used[k] + d.usd <= budget + 1e-9:
                 used[k] += d.usd
