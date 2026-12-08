@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.27.1] — 2026-12-08 — Fix-forward from the 0.27.0 review angles: sourced-resolver arg leak, Python 3.9 floor, margin axis, ts normalisation
+
+- **Critical:** sourcing `bin/ct-python.sh` ran its argument parser with the CALLER's
+  positional params, so `cost-ledger-capture.sh`'s `set -- <ledger fields>` made every
+  cloud statusline render after a session's first `exit 2` with a blank statusline and
+  no ledger/history write. The resolver now skips all arg handling when sourced
+  (`CT_PYTHON_SOURCED=1`); pinned by a new `test_budget_ledger.sh` case (second cloud
+  render with the sibling shipped) and a shell-suite case.
+- The resolver floor is Python **3.9** (not 3.11): the vendored-tomli layer makes the
+  code 3.9-safe (the 3.9 suite is green), so a 3.9-only PATH renders the cost line
+  instead of a notice; the notice now reads `needs Python 3.9+`.
+- Free/local sessions surface the resolver notice on the spend line instead of silently
+  dropping the savings segment; the stderr capture uses `mktemp` (no guessable `/tmp`
+  PID path) with a notice fallback when `mktemp` fails.
+- `_record_premature_margins` records the margin on the gateway axis
+  (`cap − by_key × markup`) — the axis the early-kill warning compares on — under an
+  exclusive lock with read-merge-write, so concurrent renders/`cap --learn` no longer
+  lose each other's `cap.json` writes.
+- `is_premature` and `key_reconstruct` compare timestamps as parsed datetimes
+  (`_norm_ts`/`_dt`): fractional transcript timestamps vs second-precision ledger `Z`
+  no longer misorder a real wall as premature (or vice versa).
+- The early-kill recency window is a real 600-second datetime window (a session pair
+  straddling UTC midnight still counts).
+- Keys with only inferred (Codex) spend render as `$0.00` rows with "of which inferred"
+  — visible in `keys`/report, never cap-compared.
+- `toml_compat.load_file` degrades non-UTF-8 Codex configs to None exactly like 0.26.2,
+  and the `TomlUnavailable` reason prints once to stderr (surfaced by the statusline's
+  skip-reason capture).
+- `--help`/env docs: `statusline-render.sh --help` lists `COST_TRACKER_PYTHON` and
+  `COST_TRACKER_STATUSLINE_KEYS`; `cost-ledger-capture.sh` gains `--help` and parses
+  args before the stdin read (unknown flag → exit 2 + usage).
+
 ## [0.27.0] — 2026-12-08 — Premature refusals told apart from the real wall; the statusline survives Python 3.9
 
 ### Premature refusals (early budget kills under one shared key)
