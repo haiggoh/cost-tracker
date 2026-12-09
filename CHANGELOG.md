@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.28.1] — 2026-12-09 — Archive retry never duplicates rows; undecodable history rows quarantined
+
+- **Fix:** if the trim appended the dropped head to the archive but the following `mv` of the
+  live log failed, the next trim archived that head AGAIN (measured in a test: 5,002 duplicated
+  rows after one failed `mv`). The trim now keeps a high-water mark (`cost-ledger-history.log.archived`,
+  the last row ever archived) and archives only rows after it, so a retry is idempotent.
+- **Fix:** history rows were decoded with `errors="ignore"`, which deleted a corrupt byte INSIDE a
+  field — `1\xff2` read as `12`, a plausible wrong figure (and a damaged session id became a
+  phantom session). The live log and the archives now decode with `errors="replace"`; any row
+  containing U+FFFD is quarantined (`bad-bytes`), and `keys --reconstruct` warns how many it skipped.
+- Both from the 0.28.0 out-of-family QC review (findings #2 and #5).
+
 ## [0.28.0] — 2026-12-08 — History trim archives instead of deleting; reconstruct reads archives; append/trim race locked
 
 - **Feature:** the history-log trim no longer deletes its dropped head. It appends the head
