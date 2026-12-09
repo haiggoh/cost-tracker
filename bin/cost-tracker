@@ -1015,7 +1015,7 @@ def _archive_lines(archive_since):
         if p[-14:-7] < archive_since[:7]:
             continue
         try:
-            with gzip.open(p, "rt", errors="ignore") as g:
+            with gzip.open(p, "rt", errors="replace") as g:   # bad bytes -> quarantined
                 yield from g
         except (OSError, EOFError) as e:
             # a torn archive must not hide the rest — but say so: its rows were
@@ -1083,13 +1083,18 @@ def read_history(apply_corrections=True, deltas_out=None, archive_since=None):
         kc_days = {d: [e for e in (v.get("entries") or []) if isinstance(e, dict)]
                    for d, v in read_key_corrections()[0].items()}
     try:
-        f = open(HISTORY_PATH, "r", errors="ignore")
+        f = open(HISTORY_PATH, "r", errors="replace")
     except OSError:
         return groups, quarantined
     with f:
         for lineno, line in enumerate(_chain_lines(_archive_lines(archive_since), f), 1):
             line = line.strip()
             if not line:
+                continue
+            if "�" in line:
+                # 0.28.1: errors="ignore" deleted a corrupt byte INSIDE a field ("1\xff2"
+                # read as 12, a plausible wrong figure); a damaged row is never booked
+                quarantined.append((lineno, "bad-bytes", line))
                 continue
             parts = line.split()
             if len(parts) < 5:
@@ -3414,6 +3419,10 @@ def reconstruct_days(since, until):
     ki = _key_identity()
     raw = []
     groups, _bad = read_history(apply_corrections=False, deltas_out=raw, archive_since=since)
+    n_bytes = sum(1 for q in _bad if q[1] == "bad-bytes")
+    if n_bytes:
+        print(f"warning: {n_bytes} history row(s) had undecodable bytes and were skipped",
+              file=sys.stderr)
     before = defaultdict(lambda: defaultdict(float))
     for (_sid, day), rec in groups.items():
         if since <= day <= until:

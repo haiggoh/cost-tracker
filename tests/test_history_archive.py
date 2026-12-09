@@ -60,3 +60,24 @@ def test_unreadable_archive_warns_but_live_still_reads(tmp_path, capsys):
     err = capsys.readouterr().err
     assert "unreadable" in err and "2026-09.log.gz" in err
     assert D in out                                   # live rows still reconstructed
+
+
+def test_undecodable_bytes_quarantine_the_row_instead_of_misreading_it(tmp_path, capsys):
+    """errors='ignore' deleted a corrupt byte: cum '1\\xff2' read as 12 — a plausible wrong
+    figure. A row with undecodable bytes is quarantined and reconstruct says how many."""
+    ct = _setup(tmp_path, [ARCHIVED[0]], LIVE)
+    arc = pathlib.Path(ct.HISTORY_PATH).with_name("history-2026-09.log.gz")
+    with gzip.open(arc, "ab") as f:
+        f.write(f"2026-09-02T20:00:00Z {SID} 2026-09-02 1".encode()
+                + b"\xff" + f"2 0 12 k=aaaa p=1\n".encode())
+    out = ct.reconstruct_days("2026-09-02", D)
+    assert out["2026-09-02"]["before"] == pytest.approx({"aaaa": 5.0})
+    assert "undecodable" in capsys.readouterr().err
+
+
+def test_undecodable_live_row_is_quarantined_too(tmp_path):
+    ct = _setup(tmp_path, [], [])
+    pathlib.Path(ct.HISTORY_PATH).write_bytes(
+        f"{D}T09:00:00Z {SID} {D} 3 0 3 k=aaaa p=1\n".encode()
+        + f"{D}T10:00:00Z {SID} {D} 1".encode() + b"\xff" + f"9 0 19 k=aaaa p=1\n".encode())
+    assert ct.collect("today")["by_key"] == pytest.approx({"aaaa": 3.0})

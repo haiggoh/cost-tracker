@@ -139,7 +139,7 @@
     "scripts/_vendor/tomli/tomli/_types.py": "f864c6d9552a929c7032ace654ee05ef26ca75d21b027b801d77e65907138b74",
     "scripts/_vendor/tomli/tomli/py.typed": "f0f8f2675695a10a5156fb7bd66bafbaae6a13e8d315990af862c792175e6e67",
     "scripts/budget-tally.py": "ca149e14fe79660d3b74c56aa3e952ad79c8eeaf683db25ff4a81eb8bf9976ec",
-    "scripts/cost-tracker": "3f7f9941576620534301bbe3157be86bf9bbf34b7ec5fcf7819dab04f8917d71",
+    "scripts/cost-tracker": "3603f7246067a2645aff1a3b788ca63950a2a55f085a59a5f67509500a0b4e21",
     "scripts/cost_connection.py": "d702a0c4b4a47811746a7b007789aadebd69d9a2cfb939289d7bf1016fc31361",
     "scripts/cost_tracker_menu.py": "97dcceddc283bfee2a3a2f75570fa4b5d6a081ae16086961498e65b919512c95",
     "scripts/key_identity.py": "81661e3fafe56900852f7b475d5944268fd068afd014ff6115c2b1d70cea4997",
@@ -151,7 +151,7 @@
     "skills/cost-tracker/SKILL.md": "948b5b8427cce606ee690f2be6d823490573337ad155c0dc4ff7ee7a3a8aba3f"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "ce5ac4b36392f0929a4d5b4ff5adbd6f45bb5c57",
+  "source_commit": "3c0764e58a31f251e44c36ff5fa90cefa0c1a871",
   "source_repo": "haiggoh/cost-tracker",
   "transform_version": "1"
 }
