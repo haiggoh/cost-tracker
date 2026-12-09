@@ -337,11 +337,20 @@ if command -v jq >/dev/null 2>&1; then
         ''|*[!0-9]*) : ;;
         *) if [ "$HL" -gt 25000 ]; then
              HARC="${HIST%.log}-$(date -u +%Y-%m).log.gz"
+             # 0.28.1 high-water mark: $HIST.archived holds the last row ever archived. If a
+             # previous trim archived the head but its mv failed, the head is still in the live
+             # log — archive only the rows AFTER that mark, so a retry never stores rows twice.
              head -n "$((HL - 20000))" "$HIST" > "$HIST.head" 2>/dev/null \
-               && gzip -c "$HIST.head" >> "$HARC" 2>/dev/null \
+               && { _skip=0
+                    [ -s "$HIST.archived" ] && _skip=$(grep -n -x -F -f "$HIST.archived" "$HIST.head" \
+                      2>/dev/null | tail -n 1 | cut -d: -f1)
+                    tail -n +"$((${_skip:-0} + 1))" "$HIST.head" > "$HIST.new"; } \
+               && { [ ! -s "$HIST.new" ] \
+                    || { gzip -c "$HIST.new" >> "$HARC" && tail -n 1 "$HIST.new" > "$HIST.archived"; }; } \
+                    2>/dev/null \
                && tail -n 20000 "$HIST" > "$HIST.tmp" 2>/dev/null \
                && mv "$HIST.tmp" "$HIST" 2>/dev/null || true
-             rm -f "$HIST.head" "$HIST.tmp" 2>/dev/null
+             rm -f "$HIST.head" "$HIST.new" "$HIST.tmp" 2>/dev/null
              # subshell: `set --` must not clobber this script's positional params
              ( set -- "${HIST%.log}"-[0-9][0-9][0-9][0-9]-[0-9][0-9].log.gz
                [ -e "$1" ] || exit 0

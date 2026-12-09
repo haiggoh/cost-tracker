@@ -89,6 +89,21 @@ is "render still passes through" "$out" "RENDERED_OK"
 is "trim still ran" "$(wc -l < "$HIST" | tr -d ' ')" "20000"
 is "lock released afterwards" "$([ -e "$HIST.lockd" ] && echo held || echo free)" "free"
 
+echo "T6. a failed mv after a successful archive append is retried WITHOUT re-archiving the head"
+fresh 25001
+mkdir -p "$TMP/failmv"
+printf '#!/bin/sh\nexit 1\n' > "$TMP/failmv/mv"; chmod +x "$TMP/failmv/mv"
+printf '{"session_id":"%s","cost":{"total_cost_usd":1.5}}' "$SID" \
+  | HOME="$TMP" ANTHROPIC_BASE_URL="" PATH="$TMP/failmv:$PATH" sh "$WRAPPER" > /dev/null
+is "mv failed: live log not shrunk" "$(wc -l < "$HIST" | tr -d ' ')" "25002"
+render > /dev/null                      # mv works again: the retry trim
+{ gzip -dc "$ARC"; cat "$HIST"; } > "$TMP/joined.log"
+{ cat "$TMP/seed.log"; tail -n 2 "$TMP/joined.log"; } > "$TMP/expect.log"
+# (two renders in one second write identical rows legitimately, so count, don't uniq)
+is "archive + live holds exactly seed + 2 rows (no re-archived head)" "$(wc -l < "$TMP/joined.log" | tr -d ' ')" "25003"
+if cmp -s "$TMP/joined.log" "$TMP/expect.log"; then ok "archive + live == seed + both new rows, in order"
+else bad "archive + live == seed + both new rows, in order" "identical" "differs"; fi
+
 echo
 printf 'passed %s, failed %s\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
