@@ -549,3 +549,30 @@ def test_estimate_only_key_on_the_statusline(tmp_path, monkeypatch):
                 key_caps={"6fWQ": {"cap_usd": 40.0, "approx": False}},
                 key_labels={"6fWQ": "Joyia-Code3"})
     assert "Joyia-Code3 $1.10/$40" in ct.render_statusline(data)
+
+
+# --- 0.29.0 Task 5: Codex counts on its key only when that key is a registered one --------
+
+def test_codex_counts_on_registered_hint_only(tmp_path):
+    ct, _ = _load(tmp_path)
+    combined = {"codex_key_hint": "c0dx", "codex_usd": 2.0}
+    ki = ct._key_identity()
+    reg = ki.load_registry(ct.CONFIG_DIR)
+    ki.register(reg, "c0dx", "codex")
+    ki.save_registry(ct.CONFIG_DIR, reg)
+    data = {"by_key": {}, "markup": 1.1, "period_days_utc": ["d"]}
+    ct._merge_codex_into_keys(data, combined)
+    assert data["by_key_estimated"] == {"c0dx": 2.0}
+    assert (data.get("by_key_inferred") or {}).get("c0dx", 0.0) == 0.0
+    assert ct.key_row_total(data, "c0dx") == pytest.approx(2.0)
+    rows = ct.render_key_rows(data)
+    assert any("of which Codex $2.20" in r for r in rows), rows
+    assert not any("of which estimated" in r for r in rows), rows      # it is ALL Codex
+
+
+def test_codex_on_unregistered_hint_stays_inferred(tmp_path):
+    ct, _ = _load(tmp_path)
+    data = {"by_key": {}, "markup": 1.1, "period_days_utc": ["d"]}
+    ct._merge_codex_into_keys(data, {"codex_key_hint": "n0rg", "codex_usd": 2.0})
+    assert data["by_key_inferred"] == {"n0rg": 2.0}
+    assert ct.key_row_total(data, "n0rg") == 0.0                        # never cap-counted

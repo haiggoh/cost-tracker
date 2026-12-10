@@ -1552,14 +1552,31 @@ def _locked_write_config(cfg):
 
 
 def _merge_codex_into_keys(data, combined):
-    """Codex spend joins the per-key view as INFERRED, never as gateway-axis spend.
+    """Codex spend joins the per-key view: COUNTED (by_key_estimated, labelled Codex) on a
+    registered key, INFERRED (shown, never cap-compared) on a hint paired by base URL alone.
 
-    Codex spend is OUTSIDE this machine's gateway ledger: it must never inflate the
-    figure the cap comparison uses (user report 2026-12-07: statusline showed
-    $46.18/$40 CAP REACHED = 39.10 floor + 7.08 inferred; the gateway died at $40.9990).
+    History: 0.27.0 demoted Codex to inferred after the 2026-12-07 report ($46.18/$40 CAP
+    REACHED, gateway refused at $40.9990), read as 39.10 floor + 7.08 Codex. The 0.29.0
+    replay showed Codex $0 that day: the $7.08 was Claude spend misattributed across a key
+    switch, fixed by the key-corrections overlay.
     """
     ck = (combined or {}).get("codex_key_hint")
-    if ck:
+    usd = (combined or {}).get("codex_usd") or 0.0
+    # 0.29.0 (plan Task 5, "Reconcile first"): the 12-07 overshoot was never Codex — a temp-db
+    # replay gives Codex $0 that day; the $7.08 was Claude spend the untagged-prefix backfill
+    # moved between keys. So Codex is COUNTED on its key — but only on a key the registry
+    # knows; a hint paired by base URL alone stays inferred.
+    try:
+        registered = ck in (_key_identity().load_registry(CONFIG_DIR).get("keys") or {})
+    except Exception:
+        registered = False
+    if ck and registered:
+        for field in ("by_key_estimated", "by_key_codex"):
+            data.setdefault(field, {})
+            data[field][ck] = round(data[field].get(ck, 0.0) + usd, 4)
+        data.setdefault("by_key", {})
+        data["by_key"].setdefault(ck, 0.0)
+    elif ck:
         data.setdefault("by_key_inferred", {})
         data["by_key_inferred"][ck] = round(
             data["by_key_inferred"].get(ck, 0.0) + (combined.get("codex_usd") or 0.0), 4)
@@ -2769,10 +2786,13 @@ def render_key_rows(data, indent="  "):
             else:
                 row += f"   gateway: refused at ${ref['cost_usd']:.2f} ({ref['at']})"
         rows.append(row)
-        est = (data.get("by_key_estimated") or {}).get(h, 0.0) * markup
-        if est > 0:
+        codex = (data.get("by_key_codex") or {}).get(h, 0.0) * markup
+        est = (data.get("by_key_estimated") or {}).get(h, 0.0) * markup - codex
+        if est > 0.005:
             rows.append(f"{indent}    of which estimated ${est:.2f} (desktop transcripts, "
                         "no ledger line)")
+        if codex > 0:
+            rows.append(f"{indent}    of which Codex ${codex:.2f}")
         inf = (data.get("by_key_inferred") or {}).get(h, 0.0) * markup
         if inf > 0:
             rows.append(f"{indent}    of which inferred ${inf:.2f}")

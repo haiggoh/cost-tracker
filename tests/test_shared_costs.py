@@ -372,3 +372,35 @@ def test_custom_canonical_gpt_row_and_price_url_are_preserved(tmp_path, monkeypa
     assert result["codex_usd"] == pytest.approx(.000957)
     assert result["price_urls"] == {"example.test": "https://example.test/custom/model/info"}
     assert result["price_sources"] == {"example.test": "canonical model/info table"}
+
+
+# --- 0.29.0 Task 5: the 2026-12-07 "Codex" overshoot was never Codex ---------------------
+# Replay (temp db, 2026-12-10): collect(["2026-12-07"]) == 0; the $7.08 was Claude spend the
+# untagged-prefix backfill moved between keys (labelled inferred). These pin that Codex spend
+# is dated ONLY by its own records.
+
+def test_day_without_codex_responses_contributes_zero(tmp_path, monkeypatch):
+    m, root = setup(tmp_path, monkeypatch)
+    write(root, 'a.jsonl', records('one', '2026-11-18T01:00:00Z'))
+    tables = {'example.test': prices(m)}
+    assert m.collect(['2026-11-18'], tables)['codex_usd'] > 0          # positive control
+    assert m.collect(['2026-11-19'], tables)['codex_usd'] == 0
+
+
+def test_bulk_imported_rollout_is_dated_by_its_records_not_its_mtime(tmp_path, monkeypatch):
+    """Codex Desktop re-imported 36 rollouts within one second on 2026-12-10: the file's
+    mtime/ctime is the import day, its events are older. Import day must stay at zero."""
+    import os
+    from datetime import datetime, timezone
+    m, root = setup(tmp_path, monkeypatch)
+    rows = records('one', '2026-11-18T01:00:00Z') + [
+        dict(type='event_msg', timestamp='2026-11-18T01:00:01Z',
+             payload=dict(type='token_count', info=dict(
+                 total_token_usage=dict(input_tokens=500, output_tokens=50),
+                 last_token_usage=dict(input_tokens=500, output_tokens=50))))]
+    p = write(root, 'imported.jsonl', rows)
+    t = datetime(2026, 12, 10, 1, 0, tzinfo=timezone.utc).timestamp()
+    os.utime(p, (t, t))
+    tables = {'example.test': prices(m)}
+    assert m.collect(['2026-12-10'], tables)['codex_usd'] == 0
+    assert m.collect(['2026-11-18'], tables)['codex_usd'] > 0

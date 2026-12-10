@@ -396,10 +396,12 @@ def test_premature_margins_ladder_and_recording(tmp_path, monkeypatch):
     assert round(40.0 - 39.0, 4) in margins
 
 
-def test_codex_spend_lands_in_inferred_never_in_by_key():
-    """The producer half of the 2026-12-07 $46.18/$40 report: Codex spend must join
-    by_key_inferred, leaving the gateway-axis floor (and the cap comparison) untouched."""
+def test_codex_spend_lands_in_inferred_never_in_by_key(tmp_path):
+    """The producer half of the 2026-12-07 $46.18/$40 report: Codex spend on an UNREGISTERED
+    hint must join by_key_inferred, leaving the gateway-axis floor (and the cap comparison)
+    untouched. (0.29: a REGISTERED hint now counts — see test_per_key_render.)"""
     ct = _load_ct()
+    ct.CONFIG_DIR = str(tmp_path)  # own empty key registry; the env one is another test's
     data = {"by_key": {"aaaa": 39.10}, "by_key_inferred": {}}
     ct._merge_codex_into_keys(data, {"codex_key_hint": "aaaa", "codex_usd": 7.08})
     assert data["by_key"]["aaaa"] == pytest.approx(39.10)
