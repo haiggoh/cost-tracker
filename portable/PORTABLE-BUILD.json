@@ -143,7 +143,7 @@
     "scripts/cost_connection.py": "d702a0c4b4a47811746a7b007789aadebd69d9a2cfb939289d7bf1016fc31361",
     "scripts/cost_tracker_menu.py": "97dcceddc283bfee2a3a2f75570fa4b5d6a081ae16086961498e65b919512c95",
     "scripts/gateway_spend.py": "423f2a6fb6475d1a44e709228ad9af20980d1360a231db35c6ecac7cd4bccb73",
-    "scripts/key_identity.py": "81661e3fafe56900852f7b475d5944268fd068afd014ff6115c2b1d70cea4997",
+    "scripts/key_identity.py": "4094618d20b67ccfb9e60bf31f19725bdb68c77c7acaa9bf040a4d6d592e0304",
     "scripts/key_reconstruct.py": "30af962214bce0337c1dbfd29a49b7eb12cbdd2186fe0abf0108c627ba989f45",
     "scripts/proxy_prices.py": "0feba1ff110474915dd462817e6537e781f901d0f25bf34fc87c0c5ff33f877c",
     "scripts/shared_costs.py": "f6ce3b44a5f266ad32161c3be3d8416faa57f8d48d99b7f943d94addc464a790",
@@ -152,7 +152,7 @@
     "skills/cost-tracker/SKILL.md": "948b5b8427cce606ee690f2be6d823490573337ad155c0dc4ff7ee7a3a8aba3f"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "7bb9218ded85cd9ba5ca9c8b33affea0392d0b97",
+  "source_commit": "2f7644ce660e9e1c869cc13df15b330dfa75c99c",
   "source_repo": "haiggoh/cost-tracker",
   "transform_version": "1"
 }
