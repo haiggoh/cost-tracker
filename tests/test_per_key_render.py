@@ -531,3 +531,21 @@ def test_keys_json_carries_the_estimated_slice(tmp_path, capsys, monkeypatch):
     js = json.loads(capsys.readouterr().out)
     assert js["by_key_estimated"] == {"6fWQ": 1.5}
     assert js["by_key"]["6fWQ"] == 0.0
+
+
+def test_estimate_only_key_gets_a_row(tmp_path):
+    """A key the desktop billed but no ledger line names (M2 review): its row must render
+    even when the data never set it into by_key."""
+    ct, _ = _load(tmp_path)
+    rows = ct.render_key_rows(_est_data(by_key={}))
+    assert any("Joyia-Code3" in r and "$   1.10/$40" in r for r in rows), rows
+
+
+def test_estimate_only_key_on_the_statusline(tmp_path, monkeypatch):
+    ct, _ = _load(tmp_path)
+    monkeypatch.setenv("COST_TRACKER_STATUSLINE_KEYS", "all")
+    data = ct.collect("today", fast=True)
+    data.update(by_key={}, by_key_estimated={"6fWQ": 1.0}, markup=1.1,
+                key_caps={"6fWQ": {"cap_usd": 40.0, "approx": False}},
+                key_labels={"6fWQ": "Joyia-Code3"})
+    assert "Joyia-Code3 $1.10/$40" in ct.render_statusline(data)
