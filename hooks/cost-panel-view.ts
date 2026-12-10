@@ -59,7 +59,8 @@ export function panelRows(reply: Reply): PanelRow[] {
   if (!s) return [{ text: reply.error ?? "no cost data available", bold: true }];
   const rows: PanelRow[] = [
     { text: `today ${s.today_utc} (UTC)`, bold: true },
-    { text: `${usd(s.billed_usd)}${s.cap_usd !== null ? ` / ${usd(s.cap_usd)}` : ""}`, bold: true },
+    // caps are per key, so the all-keys total is never divided by one of them
+    { text: `${usd(s.billed_usd)} total, all keys`, bold: true },
   ];
   const keys = new Set([...Object.keys(s.by_key), ...Object.keys(s.by_key_inferred)]);
   if (keys.size) {
@@ -101,5 +102,5 @@ export function panelRows(reply: Reply): PanelRow[] {
 export function glanceRow(reply: Reply): string {
   const s = reply.data;
   if (!s) return "💸 cost panel: no data yet";
-  return `💸 ${usd(s.billed_usd)}${s.cap_usd !== null ? `/${usd(s.cap_usd)}` : ""}`;
+  return `💸 ${usd(s.billed_usd)} today`;
 }

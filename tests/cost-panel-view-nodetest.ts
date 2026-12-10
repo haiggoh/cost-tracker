@@ -30,7 +30,8 @@ const texts = (s: Statusline | null, error?: string) => panelRows({ data: s, err
 test("per-key rows: gateway $ = ledger x markup, own cap, approx cap marked, inferred subset", () => {
   const t = texts(base);
   assert.match(t, /today 2026-12-10 \(UTC\)/);
-  assert.match(t, /\$12\.50 \/ \$40\.00/); // billed_usd is already gateway $, not re-marked-up
+  assert.match(t, /\$12\.50 total, all keys/); // billed_usd is already gateway $, not re-marked-up
+  assert.doesNotMatch(t, /\$12\.50 \//); // the all-keys total is never divided by one key's cap
   assert.match(t, /YxHg\s+\$11\.00\/\$40/); // 10 x 1.1
   assert.match(t, /6fWQ\s+\$1\.65\/≈\$40/);
   assert.match(t, /of which inferred \$2\.20/); // Codex, 2 x 1.1
@@ -69,7 +70,7 @@ test("parseStatusline: JSON in, null + reason out for text (the old 'no shared s
 });
 
 test("widget glance line: amount/cap, no button", () => {
-  assert.equal(glanceRow({ data: base }), "💸 $12.50/$40.00");
+  assert.equal(glanceRow({ data: base }), "💸 $12.50 today");
   assert.equal(glanceRow({ data: null, error: "x" }), "💸 cost panel: no data yet");
 });
 
