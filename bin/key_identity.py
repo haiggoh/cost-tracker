@@ -210,25 +210,79 @@ def _desktop_library(env=None):
             / "Claude-3p" / "configLibrary")
 
 
-def probe_desktop(config_library=None, env=None):
-    """Claude Desktop 3P: configLibrary/<uuid>.json with
-    inferenceGatewayBaseUrl + inferenceGatewayApiKey."""
+def _desktop_entry_probe(doc, env, keyswitch_dir):
+    """One configLibrary entry -> probe dict, or None."""
+    host = _host(doc.get("inferenceGatewayBaseUrl") or "")
+    if not is_gateway_host(host, env=env):
+        return None
+    if doc.get("inferenceCredentialKind") == "helper-script":
+        # shortcut: the label is the CURRENT key; a mid-day switch books the whole day to it — upgrade when joyia-keyswitch logs switches.
+        evars = os.environ if env is None else env
+        ks = pathlib.Path(keyswitch_dir).expanduser() if keyswitch_dir else None
+        if ks is None:
+            override = evars.get("KEYSWITCH_CONFIG_DIR")
+            if override:
+                ks = pathlib.Path(override).expanduser()
+                if not ks.is_dir():
+                    raise ValueError("KEYSWITCH_CONFIG_DIR is not a directory: %s" % ks)
+            else:
+                ks = pathlib.Path.home() / ".config" / "joyia-keyswitch"
+        args = doc.get("inferenceCredentialHelperArgs")
+        if not (isinstance(args, list) and args and isinstance(args[0], str) and args[0]):
+            return None
+        try:
+            label = (ks / ("state-" + args[0])).read_text().split("\n", 1)[0].strip()
+        except OSError:
+            return None
+        if not label:
+            return None
+        matches = [h for h, name in joyia_labels(env=env).items() if name == label]
+        if len(matches) != 1:
+            return None
+        return {"app": "desktop", "host": host, "hint": matches[0],
+                "basis": "keyswitch-state"}
+    key = doc.get("inferenceGatewayApiKey")
+    if isinstance(key, str):
+        hint = hint_of(key)
+        if hint:
+            return {"app": "desktop", "host": host, "hint": hint,
+                    "basis": "static-key"}
+    return None
+
+
+def probe_desktop(config_library=None, env=None, keyswitch_dir=None):
+    """Claude Desktop 3P: the APPLIED configLibrary entry (appliedId in
+    _meta.json; only without _meta.json the first gateway entry) with
+    inferenceGatewayBaseUrl plus a static key or a helper-script label."""
     lib = pathlib.Path(config_library).expanduser() if config_library else _desktop_library(env)
     if not lib.is_dir():
         return None
+    meta = lib / "_meta.json"
+    if meta.is_file():
+        try:
+            applied = json.loads(meta.read_text()).get("appliedId")
+        except (OSError, ValueError, AttributeError):
+            return None
+        if not isinstance(applied, str) or not applied:
+            return None
+        try:
+            doc = json.loads((lib / (applied + ".json")).read_text())
+        except (OSError, ValueError):
+            return None
+        if not isinstance(doc, dict):
+            return None
+        return _desktop_entry_probe(doc, env, keyswitch_dir)
     for path in sorted(lib.glob("*.json")):
+        if path.name == "_meta.json":
+            continue
         try:
             doc = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
-        if not isinstance(doc, dict):
-            continue
-        host = _host(doc.get("inferenceGatewayBaseUrl") or "")
-        key = doc.get("inferenceGatewayApiKey")
-        if is_gateway_host(host, env=env) and isinstance(key, str):
-            hint = hint_of(key)
-            if hint:
-                return {"app": "desktop", "host": host, "hint": hint}
+        if isinstance(doc, dict):
+            out = _desktop_entry_probe(doc, env, keyswitch_dir)
+            if out is not None:
+                return out
     return None
 
 

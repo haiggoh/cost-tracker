@@ -14,6 +14,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import pytest
 import sqlite3
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -207,7 +208,7 @@ def test_probe_desktop_reads_config_library(tmp_path):
         "inferenceCredentialKind": "apiKey",
     }))
     out = ki.probe_desktop(config_library=lib, env=_env(tmp_path))
-    assert out == {"app": "desktop", "host": GW, "hint": "aaaa"}
+    assert out == {"app": "desktop", "host": GW, "hint": "aaaa", "basis": "static-key"}
 
 
 def test_probe_desktop_non_gateway_or_missing_is_none(tmp_path):
@@ -219,6 +220,99 @@ def test_probe_desktop_non_gateway_or_missing_is_none(tmp_path):
         "inferenceGatewayApiKey": K1}))
     assert ki.probe_desktop(config_library=lib, env=_env(tmp_path)) is None
     assert ki.probe_desktop(config_library=tmp_path / "missing", env=_env(tmp_path)) is None
+
+
+def test_probe_desktop_helper_script_uses_keyswitch_label(tmp_path):
+    ki = load_ki()
+    lib = tmp_path / "configLibrary"
+    lib.mkdir()
+    (lib / "aaaa.json").write_text(json.dumps({
+        "inferenceGatewayBaseUrl": "https://" + GW,
+        "inferenceCredentialKind": "helper-script",
+        "inferenceCredentialHelperArgs": ["desktop"],
+        "inferenceGatewayApiKey": K1,  # dormant: its last-4 is NOT the label's hint
+    }))
+    ks = tmp_path / "keyswitch"
+    ks.mkdir()
+    (ks / "state-desktop").write_text("Joyia-Code3\n")
+    ki.joyia_labels = lambda joyia_home=None, env=None: {"6fWQ": "Joyia-Code3", "k4vA": "Joyia-Code"}
+    out = ki.probe_desktop(config_library=lib, env=_env(tmp_path), keyswitch_dir=ks)
+    assert out == {"app": "desktop", "host": GW, "hint": "6fWQ", "basis": "keyswitch-state"}
+
+
+def test_probe_desktop_label_unknown_is_none(tmp_path):
+    ki = load_ki()
+    lib = tmp_path / "configLibrary"
+    lib.mkdir()
+    (lib / "a.json").write_text(json.dumps({
+        "inferenceGatewayBaseUrl": "https://" + GW,
+        "inferenceCredentialKind": "helper-script",
+        "inferenceCredentialHelperArgs": ["desktop"],
+        "inferenceGatewayApiKey": K1,
+    }))
+    ks = tmp_path / "keyswitch"
+    ks.mkdir()
+    (ks / "state-desktop").write_text("Joyia-Code9\n")  # no joyia key is named this
+    ki.joyia_labels = lambda joyia_home=None, env=None: {"6fWQ": "Joyia-Code3"}
+    assert ki.probe_desktop(config_library=lib, env=_env(tmp_path), keyswitch_dir=ks) is None
+
+
+def test_probe_desktop_label_ambiguous_is_none(tmp_path):
+    ki = load_ki()
+    lib = tmp_path / "configLibrary"
+    lib.mkdir()
+    (lib / "a.json").write_text(json.dumps({
+        "inferenceGatewayBaseUrl": "https://" + GW,
+        "inferenceCredentialKind": "helper-script",
+        "inferenceCredentialHelperArgs": ["desktop"],
+        "inferenceGatewayApiKey": K1,
+    }))
+    ks = tmp_path / "keyswitch"
+    ks.mkdir()
+    (ks / "state-desktop").write_text("Joyia-Code3\n")
+    ki.joyia_labels = lambda joyia_home=None, env=None: {"6fWQ": "Joyia-Code3", "k4vA": "Joyia-Code3"}
+    assert ki.probe_desktop(config_library=lib, env=_env(tmp_path), keyswitch_dir=ks) is None
+
+
+def test_probe_desktop_reads_applied_entry_only(tmp_path):
+    ki = load_ki()
+    lib = tmp_path / "configLibrary"
+    lib.mkdir()
+    (lib / "aaa.json").write_text(json.dumps({
+        "inferenceGatewayBaseUrl": "https://" + GW, "inferenceGatewayApiKey": K1}))
+    (lib / "zzz.json").write_text(json.dumps({
+        "inferenceGatewayBaseUrl": "https://" + GW, "inferenceGatewayApiKey": K2}))
+    (lib / "_meta.json").write_text(json.dumps({"appliedId": "zzz"}))
+    out = ki.probe_desktop(config_library=lib, env=_env(tmp_path))
+    assert out == {"app": "desktop", "host": GW, "hint": "bbbb", "basis": "static-key"}
+
+
+def test_probe_desktop_broken_meta_is_none(tmp_path):
+    ki = load_ki()
+    lib = tmp_path / "configLibrary"
+    lib.mkdir()
+    (lib / "aaa.json").write_text(json.dumps({
+        "inferenceGatewayBaseUrl": "https://" + GW, "inferenceGatewayApiKey": K1}))
+    (lib / "_meta.json").write_text("{not json")  # unreadable meta: never glob-fallback
+    assert ki.probe_desktop(config_library=lib, env=_env(tmp_path)) is None
+    (lib / "_meta.json").write_text(json.dumps({"appliedId": "ghost"}))  # missing file
+    assert ki.probe_desktop(config_library=lib, env=_env(tmp_path)) is None
+
+
+def test_keyswitch_dir_override_invalid_raises(tmp_path):
+    ki = load_ki()
+    lib = tmp_path / "configLibrary"
+    lib.mkdir()
+    (lib / "a.json").write_text(json.dumps({
+        "inferenceGatewayBaseUrl": "https://" + GW,
+        "inferenceCredentialKind": "helper-script",
+        "inferenceCredentialHelperArgs": ["desktop"],
+    }))
+    with pytest.raises(ValueError, match="KEYSWITCH_CONFIG_DIR"):
+        ki.probe_desktop(
+            config_library=lib,
+            env=_env(tmp_path, KEYSWITCH_CONFIG_DIR=str(tmp_path / "missing")),
+        )
 
 
 # --- joyia label store (last-4 only) ------------------------------------------
