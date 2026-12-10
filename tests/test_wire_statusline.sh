@@ -142,7 +142,7 @@ is "no sentinel history row remains" "${ROWS:-0}" "0"
 COUNT="$(COST_TRACKER_LEDGER_DIR="$TMP/home/.claude/cost-ledger" \
          COST_TRACKER_HISTORY="$TMP/home/.claude/cost-ledger-history.log" \
          COST_TRACKER_SAVINGS_CMD=/bin/false \
-         python3 "$PLUGIN/bin/cost-tracker" report --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["sessions"]))')"
+         "$PLUGIN/bin/cost-tracker" report --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["sessions"]))')"
 is "a report over the wired store shows no sessions at all" "$COUNT" "0"
 
 # --- idempotence -------------------------------------------------------------

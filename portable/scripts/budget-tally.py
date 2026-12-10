@@ -613,7 +613,7 @@ def _ledger_source_note():
 
 
 def _load_cost_tracker():
-    """Load the sibling cost-tracker CLI (bin/cost-tracker), walking __file__ THROUGH
+    """Load the sibling cost-tracker CLI (bin/cost-tracker.py), walking __file__ THROUGH
     symlinks exactly like _load_connection does for cost_connection.py — a plain
     dirname(__file__) would resolve to ~/.claude/scripts when this file runs as the
     wired symlink and the sibling would silently vanish. Returns None on any failure
@@ -631,7 +631,7 @@ def _load_cost_tracker():
     saved = {k: os.environ.get(k) for k in env_keys}
     try:
         here = os.path.dirname(os.path.realpath(__file__))
-        path = os.path.join(here, "cost-tracker")
+        path = os.path.join(here, "cost-tracker.py")
         if not os.path.isfile(path):
             return None
         # Point the sibling at THIS reader's ledger/history/today so both read the

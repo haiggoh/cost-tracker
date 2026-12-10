@@ -274,9 +274,12 @@ sys.exit(1)
 # Pass SID (session_id from statusLine JSON) as LA_SESSION_ID so resolver can
 # read per-session files (effort, etc.) written by the launcher.
 IDENTITY_JSON=
+# one stderr capture per render: helper failures keep their reason (shown once on stderr)
+# instead of being discarded — SILENT-STDERR fixes
+_ct_herr=$(mktemp "${TMPDIR:-/tmp}/ct-render-err.XXXXXX") || _ct_herr=/dev/null
 LA_IDENTITY_BIN=$(_fa_find la-session-identity.sh) || LA_IDENTITY_BIN=
 if [ -n "$LA_IDENTITY_BIN" ]; then
-    IDENTITY_JSON=$(LA_SESSION_ID="${SID:-}" "$LA_IDENTITY_BIN" 2>/dev/null) || IDENTITY_JSON=
+    IDENTITY_JSON=$(LA_SESSION_ID="${SID:-}" "$LA_IDENTITY_BIN" 2>"$_ct_herr") || { IDENTITY_JSON=; [ -s "$_ct_herr" ] && head -n 1 "$_ct_herr" >&2; }
 fi
 
 # Parse resolver output (fallback to legacy detection if resolver unavailable or returns unknown session_kind)
@@ -381,18 +384,18 @@ if [ "$SESSION_KIND" = "local" ]; then
     # RAM segment (la-statusline-segment.sh prints JSON: {"label":"ram","text":"...","level":"..."})
     LA_RAM_BIN=$(_fa_find la-statusline-segment.sh) || LA_RAM_BIN=
     if [ -n "$LA_RAM_BIN" ]; then
-        TELEMETRY_RAM=$("$LA_RAM_BIN" 2>/dev/null) || TELEMETRY_RAM=
+        TELEMETRY_RAM=$("$LA_RAM_BIN" 2>"$_ct_herr") || { TELEMETRY_RAM=; [ -s "$_ct_herr" ] && head -n 1 "$_ct_herr" >&2; }
     fi
     # Token rate segment (la-telemetry-token-rate.sh prints JSON: {"text":"...","rate":...,"fresh":...,"age_s":...,"level":"..."})
     LA_TOKRATE_BIN=$(_fa_find la-telemetry-token-rate.sh) || LA_TOKRATE_BIN=
     if [ -n "$LA_TOKRATE_BIN" ]; then
-        TELEMETRY_TOK_RATE=$("$LA_TOKRATE_BIN" 2>/dev/null) || TELEMETRY_TOK_RATE=
+        TELEMETRY_TOK_RATE=$("$LA_TOKRATE_BIN" 2>"$_ct_herr") || { TELEMETRY_TOK_RATE=; [ -s "$_ct_herr" ] && head -n 1 "$_ct_herr" >&2; }
     fi
 elif [ "$SESSION_KIND" = "free_api" ]; then
     # Remote API token rate telemetry (no RAM for remote sessions)
     LA_TOKRATE_BIN=$(_fa_find la-telemetry-remote-tokrate.sh) || LA_TOKRATE_BIN=
     if [ -n "$LA_TOKRATE_BIN" ]; then
-        TELEMETRY_TOK_RATE=$("$LA_TOKRATE_BIN" 2>/dev/null) || TELEMETRY_TOK_RATE=
+        TELEMETRY_TOK_RATE=$("$LA_TOKRATE_BIN" 2>"$_ct_herr") || { TELEMETRY_TOK_RATE=; [ -s "$_ct_herr" ] && head -n 1 "$_ct_herr" >&2; }
     fi
 fi
 
@@ -495,7 +498,7 @@ if [ -n "$TP" ] && [ -f "$TP" ]; then
     case "$LAST_TS" in
         ????-??-??T??:??:??.*Z|????-??-??T??:??:??Z)
             TS_NORM=$(printf '%s' "$LAST_TS" | sed -E 's/(\.[0-9]+)?Z$/+0000/')
-            ENDED=$(date -j -f '%Y-%m-%dT%H:%M:%S%z' "$TS_NORM" '+%H:%M:%S' 2>/dev/null) || ENDED=
+            ENDED=$(date -j -f '%Y-%m-%dT%H:%M:%S%z' "$TS_NORM" '+%H:%M:%S' 2>"$_ct_herr") || { ENDED=; [ -s "$_ct_herr" ] && head -n 1 "$_ct_herr" >&2; }
             ;;
     esac
 fi
@@ -531,7 +534,7 @@ if [ "${COST_TRACKER_STATUSLINE:-1}" != "0" ]; then
         esac
         CT_HOPS=$((CT_HOPS + 1))
     done
-    CT_BIN="$(dirname "$CT_SELF")/cost-tracker"
+    CT_BIN="$(dirname "$CT_SELF")/cost-tracker.py"
     # ONE Python resolver for every python3 this script runs for cost-tracker code
     # (Task 9, 2026-12-07): >= 3.11 required; none found -> visible notice, never empty.
     CT_PY=""
@@ -557,7 +560,7 @@ if [ "${COST_TRACKER_STATUSLINE:-1}" != "0" ]; then
             # cost. DAILY_SAVED combines every free session's phantom with dispatch savings.
             JSON_OUT=
             if [ -n "$CT_PY" ]; then
-                JSON_OUT=$("$CT_PY" "$CT_BIN" statusline --fast --json 2>/dev/null) || JSON_OUT=
+                JSON_OUT=$("$CT_PY" "$CT_BIN" statusline --fast --json 2>"$_ct_herr") || { JSON_OUT=; [ -s "$_ct_herr" ] && head -n 1 "$_ct_herr" >&2; }
                 if [ -n "$JSON_OUT" ]; then
                     DAILY_SAVED=$(printf '%s' "$JSON_OUT" | "$CT_PY" -c 'import sys,json
 try:
@@ -580,7 +583,7 @@ except Exception:
             # being discarded (Task 9, 2026-12-07).
             if [ -n "$CT_PY" ]; then
                 # mktemp (not a guessable $$ path): the stderr file must not be a symlink
-                _ct_err=$(mktemp "${TMPDIR:-/tmp}/ct-statusline-err.XXXXXX" 2>/dev/null) || _ct_err=""
+                _ct_err=$(mktemp "${TMPDIR:-/tmp}/ct-statusline-err.XXXXXX") || _ct_err=/dev/null
                 if [ -n "$_ct_err" ]; then
                     TODAY_SEG=$(printf '%s' "$INPUT" | "$CT_PY" "$CT_BIN" statusline --fast --payload - 2>"$_ct_err" | head -1) || TODAY_SEG=
                     if [ -z "$TODAY_SEG" ] && [ -s "$_ct_err" ]; then
@@ -671,4 +674,5 @@ fi
 printf '%s\n' "$LINE1"
 [ -n "$TODAY_LINE" ] && printf '%s\n' "$TODAY_LINE"
 [ -n "$LINE2" ] && printf '%s\n' "$LINE2"
+rm -f "$_ct_herr"
 exit 0

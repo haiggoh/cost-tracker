@@ -2,7 +2,7 @@
 description: Show today's Claude Code spend per session, on labelled axes, with the quarantine count
 ---
 
-Run `python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' report --today` and show the user the table verbatim.
+Run `sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py' report --today` and show the user the table verbatim.
 
 Lead your reply with `💸 cost-tracker:` — the mark says which plugin produced the table.
 
@@ -14,7 +14,7 @@ Then, in at most three sentences:
 2. If a cap is set, give the percentage and the headroom. If no cap is set, say the
    cap is unset rather than assuming $40.
 3. If any records are quarantined, say how many sessions are affected and offer
-   `python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' doctor` — do not describe the total as complete without mentioning
+   `sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py' doctor` — do not describe the total as complete without mentioning
    them.
 
 Never add a dollar figure of your own that isn't in the table. If the user asks about

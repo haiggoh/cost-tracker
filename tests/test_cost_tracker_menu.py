@@ -17,7 +17,6 @@ import pathlib
 import pty
 import select
 import subprocess
-import sys
 import time
 
 import pytest
@@ -247,7 +246,7 @@ def _sandbox_env(tmp_path, extra=None):
 
 
 def _bare_argv():
-    return [sys.executable, str(ROOT / "bin" / "cost-tracker")]
+    return ["sh", str(ROOT / "bin" / "cost-tracker")]
 
 
 def _run_cli(tmp_path, *args, extra=None):

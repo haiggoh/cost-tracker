@@ -22,7 +22,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 def _load_ct():
     spec = importlib.util.spec_from_loader(
         "cost_tracker",
-        importlib.machinery.SourceFileLoader("cost_tracker", str(ROOT / "bin" / "cost-tracker")),
+        importlib.machinery.SourceFileLoader("cost_tracker", str(ROOT / "bin" / "cost-tracker.py")),
     )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)

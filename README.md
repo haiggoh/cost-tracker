@@ -171,7 +171,7 @@ are a terminal — piped, scripted and hook invocations behave exactly as before
 `bin/changelog-prepend.py` adds a release section to `CHANGELOG.md`. It finds the current top
 heading **itself**, so the previous version never has to be named by hand:
 
-    python3 bin/changelog-prepend.py 0.19.0 "A release" --body notes.md
+    sh bin/ct-door bin/changelog-prepend.py 0.19.0 "A release" --body notes.md
 
 It refuses a duplicate version, keeps an `## [Unreleased]` block above the new dated release,
 normalises a `v`-prefixed tag, preserves the file's mode, and `--check` gates a release.
@@ -255,6 +255,26 @@ one-way: status line → ledger → reports.
 - **Local traffic never enters cloud spend.** The gate is the endpoint, not an env
   flag — that flag leaks into a later cloud session and once booked real gateway
   spend as $0.
+
+## Requirements and floor
+
+Base floor = an untouched Mac: `/bin/sh`, `/bin/bash` 3.2, **no** Command Line Tools
+(`/usr/bin/python3` is then only Apple's installer shim), no Homebrew. Every entry point is a
+*door* routed through `bin/ct-door` (vendored `lib/door/`, drift-gated by `door-kit check`):
+
+| door | base-floor verdict | root-free route |
+|---|---|---|
+| `cost-tracker` CLI (`bin/cost-tracker` sh wrapper → `bin/cost-tracker.py`) | REASON | CLT (`xcode-select --install`), or on a TTY one confirmed private uv-fetched Python (~20 MB) |
+| SessionEnd hook (`hooks/session-end-reconcile.py` via `ct-door --hook`) | WORKS (one reason on stdout, exit 0) | same |
+| statusLine wrapper `bin/cost-ledger-capture.sh` (own `ct-python.sh` resolver) | WORKS | CLT or uv-fetched Python |
+| `bin/ct-door bin/changelog-prepend.py` (release helper) | REASON | same |
+| cost panel module `hooks/cost-panel-register.tsx` | engine-loaded only; needs node, which engines that seat panes bundle | — |
+
+Full compatibility at the floor: **partial** — every door works or prints one reason naming the
+root-free route; a non-interactive door (hook/statusline) never downloads anything.
+`tests/test_doors.sh` asserts WORKS/REASON for every door at the base floor
+(`floor-sandbox.sh macos --probe`). Floors declared in `rtc-ship.json`: `python_floor` 3.9,
+`shell_floor` 3.2 (door tests as the floor test command).
 
 ## Install
 

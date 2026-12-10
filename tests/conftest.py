@@ -17,11 +17,11 @@ def _hermetic_cowork(tmp_path_factory, monkeypatch):
 
 
 def _load():
-    """bin/cost-tracker has no .py extension (it is a CLI on PATH), so import it
-    by path rather than renaming the executable users type."""
+    """bin/cost-tracker.py is the Python entry (bin/cost-tracker is its sh door wrapper),
+    so import it by path."""
     spec = importlib.util.spec_from_loader(
         "cost_tracker",
-        importlib.machinery.SourceFileLoader("cost_tracker", str(ROOT / "bin" / "cost-tracker")),
+        importlib.machinery.SourceFileLoader("cost_tracker", str(ROOT / "bin" / "cost-tracker.py")),
     )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)

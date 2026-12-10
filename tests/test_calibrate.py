@@ -21,7 +21,6 @@ day's figure to the cent.
 """
 import json
 import subprocess
-import sys
 
 import pytest
 
@@ -392,7 +391,7 @@ def _run(tmp_path, *args):
     env.pop("COST_TRACKER_CAP_USD", None)
     env.pop("BUDGET_TALLY_CAP_USD", None)
     (tmp_path / "cost-ledger").mkdir(parents=True, exist_ok=True)
-    return subprocess.run([sys.executable, str(root / "bin" / "cost-tracker")] + list(args),
+    return subprocess.run(["sh", str(root / "bin" / "cost-tracker")] + list(args),
                           capture_output=True, text=True, env=env)
 
 
@@ -473,5 +472,5 @@ def test_the_trim_size_matches_the_capture_wrapper():
     import re
     wrapper = (ROOT / "bin" / "cost-ledger-capture.sh").read_text()
     keep = int(re.search(r"tail -n (\d+) \"\$HIST\"", wrapper).group(1))
-    cli = (ROOT / "bin" / "cost-tracker").read_text()
+    cli = (ROOT / "bin" / "cost-tracker.py").read_text()
     assert f'"COST_TRACKER_HISTORY_TRIM_KEEP", "{keep}"' in cli

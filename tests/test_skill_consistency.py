@@ -18,7 +18,6 @@ import os
 import pathlib
 import re
 import subprocess
-import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CLI = ROOT / "bin" / "cost-tracker"
@@ -56,7 +55,7 @@ def _subcommands():
         "COST_TRACKER_HISTORY": "/nonexistent-history",
         "COST_TRACKER_CONFIG_DIR": "/nonexistent-config",
     })
-    r = subprocess.run([sys.executable, str(CLI), "--help"], capture_output=True, text=True,
+    r = subprocess.run(["sh", str(CLI), "--help"], capture_output=True, text=True,
                        env=env, timeout=30)
     assert r.returncode == 0, r.stderr
     m = re.search(r"\{([a-z0-9_,.-]+)\}", r.stdout)

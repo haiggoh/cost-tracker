@@ -1,14 +1,14 @@
 ---
 name: cost-tracker
-description: "Use when reporting, reconciling, or reasoning about Claude Code API spend — today's cost, a session's cost, whether a budget cap is close, what local offload saved, or why two spend figures disagree. Also use before writing any dollar figure about token spend into a message, a note, or a status line, and when the cost ledger looks wrong (a total that exceeds the cap, a session counted twice, a figure that dropped). ALSO use whenever the daily budget cap has changed, was raised or lowered, or the user says the cap is wrong / out of date — that is a `python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' cap --learn`, which re-reads the cap from the gateway's own refusal message. ALSO use when spend looks systematically LOW against a budget, when a gateway or LiteLLM account bills more than the reported figure, or the user asks why the cap is hit earlier than the total suggests — that is the fee/gap pair: `python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' fee` shows the published factor, `python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' calibrate --learn-gap` measures an unexplained one. Do NOT use for non-spend statusline work or for gateway auth problems."
+description: "Use when reporting, reconciling, or reasoning about Claude Code API spend — today's cost, a session's cost, whether a budget cap is close, what local offload saved, or why two spend figures disagree. Also use before writing any dollar figure about token spend into a message, a note, or a status line, and when the cost ledger looks wrong (a total that exceeds the cap, a session counted twice, a figure that dropped). ALSO use whenever the daily budget cap has changed, was raised or lowered, or the user says the cap is wrong / out of date — that is a `sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py' cap --learn`, which re-reads the cap from the gateway's own refusal message. ALSO use when spend looks systematically LOW against a budget, when a gateway or LiteLLM account bills more than the reported figure, or the user asks why the cap is hit earlier than the total suggests — that is the fee/gap pair: `sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py' fee` shows the published factor, `sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py' calibrate --learn-gap` measures an unexplained one. Do NOT use for non-spend statusline work or for gateway auth problems."
 ---
 
 # cost-tracker
 
 ## Shared host accounting
 
-For Claude Code + Codex together, run `python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' report --today --combined`
-(or `python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' statusline --combined`). The three columns and JSON `shared`
+For Claude Code + Codex together, run `sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py' report --today --combined`
+(or `sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py' statusline --combined`). The three columns and JSON `shared`
 object name each host and the combined token-derived estimate. Quote coverage and
 UTC refresh time with the total. Exit 2 means incomplete; missing data is not zero.
 Gateway billing/reserved spend and per-key membership remain unverified. An explicit
@@ -43,9 +43,9 @@ number under-reports what the user is charged.
 user. Run the command instead:**
 
 ```bash
-python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' statusline    # one line, correct
-python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' report        # the full table, correct
-python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' report --today  # today's spend, correct
+sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py' statusline    # one line, correct
+sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py' report        # the full table, correct
+sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py' report --today  # today's spend, correct
 ```
 
 Every one of these applies the markup for you. **Whatever they print is the number
@@ -53,9 +53,9 @@ to say. Nothing else is.**
 
 | If you want | Run this | Do NOT |
 |---|---|---|
-| today's spend | `python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' statusline` | `cat` a ledger file and add it up |
-| a session's cost | `python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' report` | read `total_cost_usd` from the transcript |
-| is the cap close? | `python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' statusline` | compare a raw total to `$40` yourself |
+| today's spend | `sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py' statusline` | `cat` a ledger file and add it up |
+| a session's cost | `sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py' report` | read `total_cost_usd` from the transcript |
+| is the cap close? | `sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py' statusline` | compare a raw total to `$40` yourself |
 
 ### Which axis a figure is on
 
@@ -67,18 +67,18 @@ applied on top at every user-facing surface, so both figures in a pair sit on th
 |---|---|---|
 | status line segment | `today: cloud $37.35/$40 gw` | gateway — both figures |
 | `budget-tally` warning | `$37.35 of $40 cap (gateway ×1.24 applied)` | gateway — both figures |
-| `python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' report` | `TOTAL cloud` **and** `billed (gw)`, each labelled | both, named |
+| `sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py' report` | `TOTAL cloud` **and** `billed (gw)`, each labelled | both, named |
 | the ledger on disk | `2026-09-11 30.12 0` | list price — never shown raw |
 
 ## Commands
 
 ```
-python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' report                      # today, per-session table
-python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' report --week   --json      # 7 days; --month, --since YYYY-MM-DD
-python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' statusline                  # today: cloud $30.12/$40 · local saved $4.80
-python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' doctor                      # quarantined records + resolved config
-python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' calibrate                   # our daily totals vs the gateway's own figure
-python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' fee                         # the published gateway fee and its source (1 = list price)
+sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py' report                      # today, per-session table
+sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py' report --week   --json      # 7 days; --month, --since YYYY-MM-DD
+sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py' statusline                  # today: cloud $30.12/$40 · local saved $4.80
+sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py' doctor                      # quarantined records + resolved config
+sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py' calibrate                   # our daily totals vs the gateway's own figure
+sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py' fee                         # the published gateway fee and its source (1 = list price)
 ```
 
 Quote the table rather than retyping numbers out of it.
@@ -91,11 +91,11 @@ Quote the table rather than retyping numbers out of it.
 - **The cap is LEARNED, not remembered.** llmgw's `/key/info` is 403 for a scoped
   virtual key, so the cap cannot be asked for — but the gateway states it whenever it
   refuses: `Budget has been exceeded! Key=… Current cost: 40.11, Max budget: 40.0`.
-  That turn is persisted, so `python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' cap --learn` reads the cap out of the newest
+  That turn is persisted, so `sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py' cap --learn` reads the cap out of the newest
   refusal and stores it with its provenance. **When the user says the cap changed, run
   `--learn`** — the newest refusal wins. An explicit `COST_TRACKER_CAP_USD` still beats
   it, and with neither, spend prints no denominator. Never substitute a remembered
-  number for a read one; `python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' cap` shows exactly which refusal a cap came from.
+  number for a read one; `sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py' cap` shows exactly which refusal a cap came from.
 - **Prose that quotes the refusal is not evidence.** The learner keys on
   `isApiErrorMessage` (set only on a real rejected turn) — conversation *about* a
   budget kill must never teach the cap.
@@ -126,17 +126,17 @@ Quote the table rather than retyping numbers out of it.
 
 (Calibration history: [docs/history-and-incidents.md](../../docs/history-and-incidents.md). Rule that stays: **`today` is a FLOOR against the cap** — say so when the number decides headroom.)
 
-- **First, since 0.15.0: run `python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' prices`.** A gateway that publishes its own
+- **First, since 0.15.0: run `sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py' prices`.** A gateway that publishes its own
   price table (LiteLLM `/model/info`) is priced from THAT table, learned automatically in the
   background. Its rows are the bill, so no fee or gap needs learning, and a stored gap shows as
   SUPERSEDED. The fee/gap steps below apply only to a gateway that publishes no table. Never
   assume "list price + a reseller's published fee": that assumption once hid a flat ×1.10
   regional-endpoint price behind a ×1.05 fee and a ×1.047 "unknown gap".
-- Run `python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' connection` to see which fee and gap apply on this machine. If a factor
+- Run `sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py' connection` to see which fee and gap apply on this machine. If a factor
   is recorded, `statusline` and `budget-tally` already report against the **effective** cap
   and you can quote the percentage as-is.
 - If `calibrate` shows a steady ratio with no gap recorded, run
-  `python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' calibrate --learn-gap` (alias `--learn-markup`); it refuses unless ≥5
+  `sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py' calibrate --learn-gap` (alias `--learn-markup`); it refuses unless ≥5
   calibrated days agree — a refusal is a result, not a failure.
 - **On a normal Anthropic account none of this applies**, the factor is `1.0`, and no gap
   can ever be learned (it takes a gateway refusal message, which never occurs). Do not go
@@ -148,9 +148,9 @@ Quote the table rather than retyping numbers out of it.
 
 ## When a figure looks wrong
 
-1. `python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' calibrate` — is this day's total externally wrong, and by how much?
-2. `python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' doctor` — quarantine first, grouped by session.
-3. `python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker' report --json` — the exact per-session split.
+1. `sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py' calibrate` — is this day's total externally wrong, and by how much?
+2. `sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py' doctor` — quarantine first, grouped by session.
+3. `sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py' report --json` — the exact per-session split.
 4. `~/.claude/cost-ledger-history.log` — one row per statusline render, so an
    anomaly stays diagnosable after the per-session file has been overwritten.
 

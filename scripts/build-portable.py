@@ -42,7 +42,7 @@ ZIP_EPOCH = (1980, 1, 1, 0, 0, 0)
 IGNORE_DIRS = {"__pycache__", ".pytest_cache", ".git"}
 IGNORE_SUFFIXES = (".pyc", ".pyo")
 
-CT = "python3 '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker'"
+CT = "sh '$CLAUDE_PLUGIN_ROOT/scripts/ct-door' '$CLAUDE_PLUGIN_ROOT/scripts/cost-tracker.py'"
 BT = "python3 '$CLAUDE_PLUGIN_ROOT/scripts/budget-tally.py'"
 
 COPY_FILES = [
@@ -54,6 +54,12 @@ COPY_FILES = [
     "hooks/cost-panel-view.ts",
     "scripts/budget-tally.py",
     "scripts/cost-tracker",
+    "scripts/cost-tracker.py",
+    "scripts/ct-door",
+    "lib/door/door.sh",
+    "lib/door/door-uv.sh",
+    "lib/door/door-kit.json",
+    "lib/door/needs",
     "scripts/cost_connection.py",
     "scripts/cost_tracker_menu.py",
     "scripts/key_identity.py",
@@ -66,7 +72,7 @@ COPY_FILES = [
     "docs/history-and-incidents.md",
 ]
 HOST_TO_PORTABLE = {f"scripts/{n}": f"bin/{n}" for n in
-                     ("cost-tracker", "cost_connection.py", "budget-tally.py",
+                     ("cost-tracker", "cost-tracker.py", "ct-door", "cost_connection.py", "budget-tally.py",
                       "proxy_prices.py", "gateway_spend.py", "cost_tracker_menu.py", "shared_costs.py",
                       "key_identity.py", "key_reconstruct.py", "toml_compat.py")}
 # (old, new) literal pairs; "fence:" prefix = apply only inside ``` fenced blocks;
@@ -81,6 +87,10 @@ TRANSFORMS = {
         ("fence:re:" + r"(?m)^(cost-tracker|budget-tally)(\s)",
          lambda m: (CT if m.group(1) == "cost-tracker" else BT) + m.group(2)),
         ("`cost-tracker ", "`" + CT + " "),
+    ],
+    # host layout keeps the door in bin/, portable in scripts/ (no top-level bin/)
+    "hooks/hooks.json": [
+        ("${CLAUDE_PLUGIN_ROOT}/bin/ct-door", "${CLAUDE_PLUGIN_ROOT}/scripts/ct-door"),
     ],
 }
 

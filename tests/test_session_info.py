@@ -11,7 +11,6 @@ import json
 import os
 import pathlib
 import subprocess
-import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CT = ROOT / "bin" / "cost-tracker"
@@ -50,7 +49,7 @@ def _env(tmp_path, cowork=None):
 
 
 def _run(env, *args):
-    return subprocess.run([sys.executable, str(CT)] + list(args),
+    return subprocess.run(["sh", str(CT)] + list(args),
                            capture_output=True, text=True, env=env)
 
 

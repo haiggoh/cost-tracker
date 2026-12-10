@@ -145,13 +145,13 @@ def test_days_and_a_period_flag_conflict(tmp_path):
     env = dict(os.environ, HOME=str(home))
     for extra in (["--days", "30", "--week"], ["--days", "30", "--since", "2026-10-01"],
                   ["--days", "0"], ["--days", "99999"]):
-        p = subprocess.run(["python3", os.path.join(root, "bin", "cost-tracker"), "report"] + extra,
+        p = subprocess.run(["sh", os.path.join(root, "bin", "cost-tracker"), "report"] + extra,
                            capture_output=True, text=True, env=env)
         assert p.returncode == 2, f"{extra} must be refused, got {p.returncode}"
         assert ("mutually exclusive" in p.stderr or "positive" in p.stderr
                 or "capped at" in p.stderr), p.stderr
     # And the valid combination must still work
-    p = subprocess.run(["python3", os.path.join(root, "bin", "cost-tracker"), "report",
+    p = subprocess.run(["sh", os.path.join(root, "bin", "cost-tracker"), "report",
                         "--days", "30", "--json"], capture_output=True, text=True, env=env)
     assert p.returncode == 0, p.stderr
     # An empty sandbox bills nothing; a real figure here means the pin above leaked.

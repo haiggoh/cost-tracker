@@ -14,7 +14,6 @@ import json
 import os
 import pathlib
 import subprocess
-import sys
 
 import pytest
 
@@ -77,7 +76,7 @@ def test_refresh_shared_is_a_recognised_error(tmp_path):
     for var in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "COST_TRACKER_CAP_USD"):
         env.pop(var, None)
     proc = subprocess.run(
-        [sys.executable, str(ROOT / "bin" / "cost-tracker"), "statusline", "--refresh-shared"],
+        ["sh", str(ROOT / "bin" / "cost-tracker"), "statusline", "--refresh-shared"],
         capture_output=True, text=True, env=env, timeout=120)
     assert proc.returncode == 2, proc.stderr
     assert "removed in 0.29.0" in proc.stderr

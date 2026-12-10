@@ -176,7 +176,7 @@ def test_portable_cli_runs_from_portable_root():
     """Functional proof: the portable CLI lists its subcommands from the portable root,
     loading its sibling modules (cost_connection, budget_tally, proxy_prices) from scripts/."""
     cli = (PORTABLE / "scripts" / "cost-tracker").resolve()
-    r = subprocess.run([sys.executable, str(cli), "--help"],
+    r = subprocess.run(["sh", str(cli), "--help"],
                        capture_output=True, text=True, cwd=ROOT, timeout=15,
                        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1",
                             "COST_TRACKER_LEDGER_DIR": "/nonexistent", "COST_TRACKER_NO_MENU": "1"})

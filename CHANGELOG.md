@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed — floor pass (rtc door kit)
+- `bin/cost-tracker` is now a POSIX sh door wrapper; the Python CLI moved to
+  `bin/cost-tracker.py`. `bin/ct-door` wraps every Python entry point: at the base floor
+  (no Command Line Tools) a hook prints one reason on stdout and exits 0, an interactive
+  CLI prints one reason and exits 1; on a TTY the CLI offers the private uv-fetched Python
+  once per session. The SessionEnd hook now runs through `bin/ct-door --hook`.
+- `lib/door/` vendored (`door-kit vendor`); `door-kit check` gates drift. The portable build
+  carries the door files and rewrites the hook path `bin/` → `scripts/`.
+- `tests/test_doors.sh` probes every door at the base floor (`floor-sandbox.sh macos
+  --probe`) and asserts WORKS/REASON — never CRASH, never SILENT.
+- README gained `## Requirements and floor` with the door table and the root-free routes.
+
 ## [0.29.1] — 2026-12-10 — A test's temp ledger can no longer rewrite the live estimate
 
 - **Fix:** after installing 0.29.0, `cost-tracker keys` showed "of which no key known $161.27

@@ -131,7 +131,7 @@ test("widget glance line: amount/cap, no button", () => {
 test("spawn seam: the real CLI, given the mod's exact argv and no stdin, yields parseable per-key data", () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), "..");
   const home = mkdtempSync(join(tmpdir(), "ct-panel-"));
-  const ran = spawnSync("python3", [join(root, "bin", "cost-tracker"), ...STATUSLINE_ARGV], {
+  const ran = spawnSync("sh", [join(root, "bin", "cost-tracker"), ...STATUSLINE_ARGV], {
     input: "",
     encoding: "utf8",
     env: { PATH: process.env.PATH ?? "", HOME: home, COST_TRACKER_TODAY: "2026-12-10" },
@@ -196,8 +196,8 @@ test("spawn seam: the real session-info CLI, given the mod's argv + --session, y
       message: { model: "claude-opus-5-5", usage: { input_tokens: 10, cache_read_input_tokens: 90, cache_creation_input_tokens: 0 } } },
     { type: "cost-state", totalCostUSD: 0.25, totalLinesAdded: 4, totalLinesRemoved: 1 },
   ];
-  writeFileSync(join(proj, "sid-seam.jsonl"), recs.map(r => JSON.stringify(r)).join("\n") + "\n");
-  const ran = spawnSync("python3", [join(root, "bin", "cost-tracker"), ...SESSION_INFO_ARGV, "--session", "sid-seam"], {
+  writeFileSync(join(proj, "sid-seam.jsonl"), `${recs.map((r) => JSON.stringify(r)).join("\n")}\n`);
+  const ran = spawnSync("sh", [join(root, "bin", "cost-tracker"), ...SESSION_INFO_ARGV, "--session", "sid-seam"], {
     input: "",
     encoding: "utf8",
     env: { PATH: process.env.PATH ?? "", HOME: home, COST_TRACKER_COWORK_DIR: home },
