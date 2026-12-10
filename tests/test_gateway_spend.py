@@ -130,6 +130,17 @@ def test_floor_still_reaches_cap_when_gateway_lags(tmp_path):
     assert any("CAP REACHED" in r for r in rows), rows      # floor $40.70 wins the verdict
 
 
+def test_statusline_cap_verdict_matches_render_key_rows_with_gateway(tmp_path, monkeypatch):
+    # M6 QC (Nemotron 3 Ultra): the status line judged the cap on the floor alone, so a key the
+    # gateway already counts over its cap read OK there while report/keys/panel said CAP REACHED.
+    monkeypatch.setenv("COST_TRACKER_STATUSLINE_KEYS", "all")
+    ct, _ = load_ct(tmp_path)
+    data = _rows_data(by_key_gateway={"3quw": 40.5}, local_saved_usd=0.0, cap_usd=None,
+                      period="today")                                       # floor $22.00
+    assert any("CAP REACHED" in r for r in ct.render_key_rows(data))
+    assert "CAP REACHED" in ct.render_statusline(data)
+
+
 def test_no_gateway_figure_renders_as_before(tmp_path):
     ct, _ = load_ct(tmp_path)
     rows = ct.render_key_rows(_rows_data())

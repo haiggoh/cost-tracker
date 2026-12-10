@@ -2915,7 +2915,8 @@ def render_statusline(data):
                 if ref and ref.get("premature"):
                     piece += (f" early refusal — key still in use by "
                               f"{int(ref.get('serving') or 0)} session(s)")
-                elif shown >= cap:
+                # same verdict as render_key_rows/panel: the gateway's own figure when it is higher
+                elif max(shown, (data.get("by_key_gateway") or {}).get(h, 0.0)) >= cap:
                     piece += " CAP REACHED"
                 parts.append(piece)
             else:
