@@ -14,6 +14,10 @@
   --probe`) and asserts WORKS/REASON — never CRASH, never SILENT.
 - README gained `## Requirements and floor` with the door table and the root-free routes.
 
+## [0.30.0] — 2026-12-10
+
+- (release notes go here)
+
 ## [0.29.1] — 2026-12-10 — A test's temp ledger can no longer rewrite the live estimate
 
 - **Fix:** after installing 0.29.0, `cost-tracker keys` showed "of which no key known $161.27
