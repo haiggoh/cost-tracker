@@ -1,6 +1,8 @@
 # Changelog
 
-## [Unreleased] — floor pass: every entry point is a door through the rtc door kit
+## [Unreleased]
+
+## [0.30.0] — 2026-12-10 — floor pass: every entry point is a door through the rtc door kit
 
 ### Changed
 - `bin/cost-tracker` is now a POSIX sh door wrapper; the Python CLI moved to
@@ -13,10 +15,6 @@
 - `tests/test_doors.sh` probes every door at the base floor (`floor-sandbox.sh macos
   --probe`) and asserts WORKS/REASON — never CRASH, never SILENT.
 - README gained `## Requirements and floor` with the door table and the root-free routes.
-
-## [0.30.0] — 2026-12-10
-
-- (release notes go here)
 
 ## [0.29.1] — 2026-12-10 — A test's temp ledger can no longer rewrite the live estimate
 
