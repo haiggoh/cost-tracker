@@ -9,6 +9,7 @@ placeholder where the gateway returns each key's hashed token.
 import importlib.machinery
 import importlib.util
 import json
+import os
 import time
 
 import pytest
@@ -146,3 +147,73 @@ def test_collect_carries_cached_gateway_spend(tmp_path, monkeypatch):
     gs.refresh(force=True)
     data = ct.collect("today", fast=True)
     assert data["by_key_gateway"] == {"3quw": 32.21, "6fWQ": 5.05}
+
+
+# --- dogfood 2026-12-10: a key limited to llm_api_routes gets 403 + JSON on /user/info ---------
+
+def _serve_once(status, body):
+    import http.server
+    import threading
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+def test_route_denied_reaches_the_cache_as_a_named_reason(gs, monkeypatch):
+    """Live: Joyia-Code2 got 403 'Virtual key is not allowed to call this route' — `curl -f`
+    threw the body away, so the cache said 'unreachable' and the panel just lost its column."""
+    body = json.dumps({"error": {"message": "Virtual key is not allowed to call this route. "
+                                 "Only allowed to call routes: ['llm_api_routes']. Tried to call "
+                                 "route: /user/info", "type": "auth_error", "code": "403"}}).encode()
+    srv = _serve_once(403, body)
+    try:
+        monkeypatch.setenv("COST_TRACKER_GATEWAY_SPEND_URL", f"http://127.0.0.1:{srv.server_port}/user/info")
+        monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "sk-test-0000")
+        entry = gs.refresh(force=True)                 # real curl, real 403
+    finally:
+        srv.shutdown()
+    assert entry["last_error"] == gs.ROUTE_DENIED
+    assert gs.last_error() == gs.ROUTE_DENIED
+    assert "sk-test" not in open(gs.cache_path()).read()
+
+
+def test_a_200_clears_the_reason(gs, monkeypatch):
+    monkeypatch.setattr(gs, "_fetch", lambda url, env: {"error": {"message": "Virtual key is not "
+                        "allowed to call this route."}})
+    gs.refresh(force=True)
+    assert gs.last_error() == gs.ROUTE_DENIED
+    monkeypatch.setattr(gs, "_fetch", lambda url, env: USER_INFO)
+    gs.refresh(force=True)
+    assert gs.last_error() is None
+
+
+def test_report_names_why_the_gateway_column_is_missing(tmp_path):
+    os.environ["COST_TRACKER_CONFIG_DIR"] = str(tmp_path / "config")
+    ct, _ = load_ct(tmp_path)
+    data = {"by_key": {"HzPw": 10.0}, "markup": 1.1, "period_days_utc": ["d"],
+            "gateway_error": "this key may not read /user/info (gateway route policy)"}
+    rows = ct.render_key_rows(data)
+    assert any("gateway figure unavailable: this key may not read /user/info" in r
+               and "floor only" in r for r in rows), rows
+    assert not any("unavailable" in r for r in ct.render_key_rows(dict(data, gateway_error=None)))
+
+
+def test_collect_carries_the_gateway_reason(tmp_path, monkeypatch):
+    os.environ["COST_TRACKER_CONFIG_DIR"] = str(tmp_path / "config")
+    os.environ["COST_TRACKER_PROJECTS_DIR"] = str(tmp_path / "projects")
+    ct, _ = load_ct(tmp_path)
+    gs_mod = ct._gateway_spend()
+    monkeypatch.setattr(gs_mod, "key_spend", lambda **k: {})
+    monkeypatch.setattr(gs_mod, "last_error", lambda env=None: gs_mod.ROUTE_DENIED)
+    assert ct.collect("today", fast=True)["gateway_error"] == gs_mod.ROUTE_DENIED

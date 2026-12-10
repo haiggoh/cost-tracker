@@ -128,7 +128,7 @@
     "commands/cost-today.md": "db4e956d0fb0d5aa48819d52b1e64fa5a8c0600f9f10cde431c03b3b2e2c7f3d",
     "docs/history-and-incidents.md": "e7624dbf940eec702e8d46aa9b38c6eb2d6bf31de4fd55f382dbf542b742319a",
     "hooks/cost-panel-register.tsx": "c2bf61f21617b7b6dd2fe6d7b82f773c412869e3cb1cebece7cbbbd64e752be4",
-    "hooks/cost-panel-view.ts": "a6332945a11d51a11aa25bce9fcf06814b87e9dc911649df01b4f1822e7eb072",
+    "hooks/cost-panel-view.ts": "f1442fa0d944a4c114bfb40cb1a920d84bd80eb11fd218d393257b471a1e1d0e",
     "hooks/hooks.json": "344b8b900cd2f5ad8b5e0aab5e5e5d61b03d3b0eae98408975a78b5ad1d075f5",
     "hooks/session-end-reconcile.py": "91835e3a623f3be564786528a5c038e6c1abd9598fd0d1a116812ed74de3e174",
     "scripts/_vendor/tomli/LICENSE": "b80816b0d530b8accb4c2211783790984a6e3b61922c2b5ee92f3372ab2742fe",
@@ -139,10 +139,10 @@
     "scripts/_vendor/tomli/tomli/_types.py": "f864c6d9552a929c7032ace654ee05ef26ca75d21b027b801d77e65907138b74",
     "scripts/_vendor/tomli/tomli/py.typed": "f0f8f2675695a10a5156fb7bd66bafbaae6a13e8d315990af862c792175e6e67",
     "scripts/budget-tally.py": "29dbbd238b24c11543a906546093fe8469ed18952f7e2eda935bed0a3a942a80",
-    "scripts/cost-tracker": "cb689600e42764d496b8b4b46b11fd712191b8e535ae82a2db2bc94a5b6fade8",
+    "scripts/cost-tracker": "9aa4c764ddc1a031f0c795cb7feb9d0b0557a8f4479dde068eeaf80c4a5103fb",
     "scripts/cost_connection.py": "d702a0c4b4a47811746a7b007789aadebd69d9a2cfb939289d7bf1016fc31361",
     "scripts/cost_tracker_menu.py": "97dcceddc283bfee2a3a2f75570fa4b5d6a081ae16086961498e65b919512c95",
-    "scripts/gateway_spend.py": "423f2a6fb6475d1a44e709228ad9af20980d1360a231db35c6ecac7cd4bccb73",
+    "scripts/gateway_spend.py": "32365afca85a9750dbc04e9f6fd4b1bab015552e0000ba2bb90b68fe07e851f4",
     "scripts/key_identity.py": "4094618d20b67ccfb9e60bf31f19725bdb68c77c7acaa9bf040a4d6d592e0304",
     "scripts/key_reconstruct.py": "30af962214bce0337c1dbfd29a49b7eb12cbdd2186fe0abf0108c627ba989f45",
     "scripts/proxy_prices.py": "0feba1ff110474915dd462817e6537e781f901d0f25bf34fc87c0c5ff33f877c",
@@ -151,7 +151,7 @@
     "skills/cost-tracker/SKILL.md": "948b5b8427cce606ee690f2be6d823490573337ad155c0dc4ff7ee7a3a8aba3f"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "c5fe2c16004a8f3e97b9b1f54eae9722ca25584d",
+  "source_commit": "8bef2f8c9cd5fae73f27c485eb36a9f3f33deb36",
   "source_repo": "haiggoh/cost-tracker",
   "transform_version": "1"
 }

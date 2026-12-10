@@ -37,6 +37,8 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 # that kept spending; upgrade to an age label if users want the last-known figure instead.
 MAX_AGE_S = 600
 TIMEOUT_S = 3
+# a virtual key limited to llm_api_routes gets 403 on /user/info (live 2026-12-10, Joyia-Code2)
+ROUTE_DENIED = "this key may not read /user/info (gateway route policy)"
 
 
 def config_dir():
@@ -115,7 +117,7 @@ def _fetch(url, env):
         return None
     headers = f"Authorization: Bearer {token}\nx-api-key: {token}\n"
     try:
-        r = subprocess.run(["curl", "-fsS", "--max-time", str(TIMEOUT_S), "-H", "@-", url],
+        r = subprocess.run(["curl", "-sS", "--max-time", str(TIMEOUT_S), "-H", "@-", url],
                            input=headers.encode(), capture_output=True, timeout=TIMEOUT_S + 2)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -144,6 +146,25 @@ def _write_cache(cache):
     os.replace(tmp, cache_path())
 
 
+def _why(doc):
+    """The reason a fetch gave no keys, in words the panel can show."""
+    if doc is None:
+        return "unreachable"
+    err = doc.get("error") if isinstance(doc, dict) else None
+    msg = (err.get("message") if isinstance(err, dict) else err) or ""
+    if isinstance(msg, str) and "not allowed to call this route" in msg:
+        return ROUTE_DENIED
+    return "not a /user/info answer"
+
+
+def last_error(env=None):
+    """Why the newest probe gave no figures, or None after a good answer. Cache-only."""
+    env = os.environ if env is None else env
+    host, _ = probe_target(env)
+    entry = read_cache().get(host) if host else None
+    return entry.get("last_error") if isinstance(entry, dict) else None
+
+
 def refresh(env=None, force=False):
     """Fetch (unless fresh) and cache. Returns the entry for this gateway, or None when there
     is no gateway to ask. A failed fetch keeps the old keys (they expire by MAX_AGE_S)."""
@@ -161,7 +182,7 @@ def refresh(env=None, force=False):
     keys = parse_user_info(doc) if doc is not None else None
     if keys is None:
         entry: dict = dict(old)
-        entry["last_error"] = "unreachable" if doc is None else "not a /user/info answer"
+        entry["last_error"] = _why(doc)
     else:
         entry = {"keys": keys, "fetched_at": now}
     entry["checked_at"] = now

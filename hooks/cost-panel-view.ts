@@ -30,6 +30,8 @@ export interface Statusline {
   estimated_uncovered_usd: number;
   /** the part of estimated_uncovered_usd no key claims, list $ (absent before 0.29) */
   estimated_no_key_usd?: number;
+  /** why the gateway gave no figures (e.g. this key may not read /user/info); null after a good answer */
+  gateway_error?: string | null;
 }
 
 /** argv after the cost-tracker entry point; the mod appends `--session <id>`. */
@@ -143,6 +145,9 @@ export function panelRows(reply: Reply): PanelRow[] {
   ];
   if (keys.size) {
     rows.push({ text: "per key, gateway $ from this machine — a floor: other clients on the same key are not seen", dim: true });
+    if (!Object.keys(gateway).length && s.gateway_error) {
+      rows.push({ text: `gateway figure unavailable: ${s.gateway_error} — floor only`, dim: true });
+    }
     const sorted = [...keys].sort((a, b) => spend(b) - spend(a) || a.localeCompare(b));
     rows.push(...sorted.flatMap((h): PanelRow[] => {
       const shown = spend(h);

@@ -200,3 +200,10 @@ test("spawn seam: the real session-info CLI, given the mod's argv + --session, y
   assert.equal(info?.ctx_tokens, 100);
   assert.equal(info?.session_usd, 0.25);
 });
+
+test("dogfood 12-10: a missing gateway column says why, never silently", () => {
+  const t = texts({ ...base, gateway_error: "this key may not read /user/info (gateway route policy)" });
+  assert.match(t, /gateway figure unavailable: this key may not read \/user\/info \(gateway route policy\) — floor only/);
+  // figures present: no excuse row, even if an older probe failed
+  assert.doesNotMatch(texts({ ...base, by_key_gateway: { YxHg: 1 }, gateway_error: "unreachable" }), /unavailable/);
+});

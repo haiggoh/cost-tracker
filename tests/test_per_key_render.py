@@ -588,3 +588,30 @@ def test_key_rows_word_the_no_key_estimate_as_part_of_the_total(tmp_path):
     assert any("of which no key known $0.55 (estimated)" in r for r in rows), rows
     rows = ct.render_key_rows(_est_data(estimated_no_key_usd=0.0))
     assert not any("no key known" in r for r in rows), rows
+
+
+def test_estimate_cache_is_its_own_file_with_a_schema(tmp_path, monkeypatch):
+    """Dogfood 2026-12-10: the installed 0.28.1 and 0.29 shared estimate-cache.json, and 0.28's
+    cache has no uncovered_by_key — Code3's $4.66 fell into 'no key known' and Code3 lost its
+    row. 0.29 must neither read that file nor overwrite it."""
+    import time
+    ct, _ = _load(tmp_path)
+    os.makedirs(ct.CONFIG_DIR, exist_ok=True)
+    legacy = os.path.join(ct.CONFIG_DIR, "estimate-cache.json")
+    with open(legacy, "w") as f:
+        json.dump({"key": ct.TODAY, "at": time.time(), "value": {
+            "uncovered_usd": 4.66, "uncovered_sessions": [], "classifier_usd": 0.0,
+            "classifier_calls": 0, "outside_usd": 0.0, "by_source": {}, "total_usd": 4.66,
+            "source": "estimated"}}, f)
+    spawned = []
+    monkeypatch.setattr(ct, "_spawn_estimate_refresh", lambda: spawned.append(1))
+    out = ct.estimate_unseen([ct.TODAY], set(), fast=True)
+    assert out["source"] == "pending" and out["uncovered_usd"] == 0.0 and spawned
+    bt = ct._budget_tally()
+    monkeypatch.setattr(bt, "estimate_day", lambda d, c: {
+        "uncovered_usd": 1.0, "uncovered_by_key": {"6fWQ": 1.0}, "uncovered_sessions": ["d"],
+        "classifier_usd": 0.0, "classifier_calls": 0, "outside_usd": 0.0, "by_source": {}})
+    before = open(legacy).read()
+    ct.estimate_unseen([ct.TODAY], set())                 # the 0.29 writer
+    assert open(legacy).read() == before                  # 0.28's file untouched
+    assert ct.estimate_unseen([ct.TODAY], set(), fast=True)["uncovered_by_key"] == {"6fWQ": 1.0}

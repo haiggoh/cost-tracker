@@ -22,6 +22,7 @@ last-4 hint), gateway $ = (ledger slice + desktop-transcript estimate) × markup
 "of which inferred $X" for spend attributed by an untagged key prefix.
 
 Per-key figures are a floor — other clients on the same key are not seen from this machine.
+When the gateway gives no figures, a row says why (e.g. this key may not read `/user/info`).
 Then unattributed spend. Unreadable CLI output shows an error line, never $0.00.
 
 Refresh is single-flight (one in flight), at most every 30 s, only while the pane is

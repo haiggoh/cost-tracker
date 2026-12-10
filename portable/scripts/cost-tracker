@@ -1734,8 +1734,14 @@ def _budget_tally():
     return _BT_MODULE
 
 
+# 0.29 caches the per-key split (uncovered_by_key) the <=0.28 cache lacks; both versions run
+# side by side during a rollout (installed status line + a newer panel), so each keeps its own
+# file and a read checks the schema (dogfood 2026-12-10: Code3's estimate fell into no-key).
+ESTIMATE_CACHE_SCHEMA = 2
+
+
 def _estimate_cache_path():
-    return os.path.join(CONFIG_DIR, "estimate-cache.json")
+    return os.path.join(CONFIG_DIR, "estimate-cache-v2.json")
 
 
 def _spawn_estimate_refresh():
@@ -1778,7 +1784,7 @@ def estimate_unseen(days, covered_sids, fast=False):
         try:
             with open(_estimate_cache_path()) as f:
                 c = json.load(f)
-            if c.get("key") == key:
+            if c.get("key") == key and c.get("schema") == ESTIMATE_CACHE_SCHEMA:
                 cached = c["value"]
                 age = datetime.now(timezone.utc).timestamp() - float(c.get("at", 0))
         except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
@@ -1825,7 +1831,8 @@ def estimate_unseen(days, covered_sids, fast=False):
         os.makedirs(CONFIG_DIR, exist_ok=True)
         tmp = _estimate_cache_path() + ".tmp"
         with open(tmp, "w") as f:
-            json.dump({"key": key, "at": datetime.now(timezone.utc).timestamp(),
+            json.dump({"key": key, "schema": ESTIMATE_CACHE_SCHEMA,
+                       "at": datetime.now(timezone.utc).timestamp(),
                        "value": out}, f)
         os.replace(tmp, _estimate_cache_path())
     except OSError:
@@ -1908,10 +1915,15 @@ def collect(period="today", since=None, fast=False, days=None, ndays=None,
     # The gateway's OWN figure for today's window (already gateway $), read from its cache —
     # never the network here. Only for today: the gateway reports the current window alone.
     by_key_gateway = {}
+    gateway_error = None
     if sorted(days) == [TODAY]:
         try:
-            by_key_gateway = {h: v for h, v in _gateway_spend().key_spend(
+            gs = _gateway_spend()
+            by_key_gateway = {h: v for h, v in gs.key_spend(
                 today_reset_after=TODAY + "T23:59:59+00:00").items() if v > 0}
+            # no figures: say why (a key limited to llm_api_routes may not read /user/info),
+            # so a missing gateway column is never silent
+            gateway_error = None if by_key_gateway else gs.last_error()
         except Exception:
             by_key_gateway = {}
     for h in by_key_gateway:
@@ -2061,6 +2073,7 @@ def collect(period="today", since=None, fast=False, days=None, ndays=None,
         "by_key_inferred": {h: round(v, 4) for h, v in sorted(by_key_inferred.items())},
         "by_key_estimated": {h: round(v, 4) for h, v in sorted(by_key_estimated.items())},
         "by_key_gateway": {h: round(v, 4) for h, v in sorted(by_key_gateway.items())},
+        "gateway_error": gateway_error,
         "unattributed_usd": round(unattributed, 4),
         "key_caps": key_caps,
         "key_labels": key_labels,
@@ -2725,6 +2738,8 @@ def render_key_rows(data, indent="  "):
     single_day = bool(data.get("per_key_single_day", len(data["period_days_utc"]) == 1))
     rows = [indent + "per key, gateway $ from this machine's ledger — a floor: "
             "other clients on the same key are not seen here"]
+    if not gateway and data.get("gateway_error"):
+        rows.append(f"{indent}gateway figure unavailable: {data['gateway_error']} — floor only")
     for h, v in sorted(by_key.items(), key=lambda kv: (-kv[1], kv[0])):
         shown = v * markup
         ci = (caps.get(h) or {}) if single_day else {}
