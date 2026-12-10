@@ -116,3 +116,20 @@ def test_an_unreachable_table_still_saves_the_assumption(tmp_path):
     bt, src = _load(tmp_path)                      # upstream file never written
     assert bt.sync_prices(["claude-fable-6"]) == {"claude-fable-6": "assumed"}
     assert bt.rate_for("claude-fable-6")["input"] == pytest.approx(10e-6)
+
+
+def test_bare_family_alias_prices_as_newest_known(tmp_path):
+    bt, _ = _load(tmp_path)
+    entry, source = bt._pricing_entry("claude-sonnet")
+    assert source == "assumed"
+    sonnet_keys = [
+        k for k in bt.PRICING
+        if bt._family_version(k) and bt._family_version(k)[0] == "sonnet"
+    ]
+    highest_key = max(sonnet_keys, key=lambda k: bt._family_version(k)[1])
+    assert entry == bt.PRICING[highest_key]
+
+
+def test_bare_alias_unknown_family_stays_unpriced(tmp_path):
+    bt, _ = _load(tmp_path)
+    assert bt._pricing_entry("claude-foo")[0] is None

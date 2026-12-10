@@ -353,7 +353,7 @@ PRICES_URL = os.environ.get(
     "COST_TRACKER_PRICES_URL",
     "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json")
 PRICE_RECHECK_S = 24 * 3600
-_FAMILY_RE = re.compile(r"^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?$")
+_FAMILY_RE = re.compile(r"^claude-(opus|sonnet|haiku|fable)(?:-(\d+)(?:-(\d{1,2}))?)?$")
 # claude-* ids priced by ASSUMPTION during this run, and every model id tally() met. The
 # SessionStart path hands the latter to the background sync, which itself filters down to ids
 # that are not already known — so a day with only known models spawns nothing.
@@ -384,7 +384,8 @@ def _family_version(model):
     m = _FAMILY_RE.match(model or "")
     if not m:
         return None
-    return m.group(1), (int(m.group(2)), int(m.group(3) or 0))
+    # a bare alias (claude-sonnet, Cowork's id) is version (0, 0): it never outranks a real one
+    return m.group(1), (int(m.group(2) or 0), int(m.group(3) or 0))
 
 
 def assumed_pricing(model):
