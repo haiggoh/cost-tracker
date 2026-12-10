@@ -77,14 +77,19 @@ suppressed by a later native day of the same session (0.21.3 hotfix).
 
 ### Dedicated cost panel (pane mod, no MCP server)
 
-`/cost-panel` opens a **Cost** pane wherever the surface seats it — Claude Code
+`/cost-panel` toggles a **Cost** pane wherever the surface seats it — Claude Code
 terminal, the Claude desktop app's Code tab, and ChatGPT desktop's Codex mode where
-mods run. The pane renders the SAME cached snapshot as the statusline/CLI/warnings
-(read via the bundled read-only `shared_snapshot.py` inspector; refresh via the
-bounded single-flight `statusline --refresh-shared`, at most one in-flight and only
-while the pane is mounted). No MCP server is created for this plugin. States shown:
-cap-reached / INCOMPLETE / stale, per-host subtotals, missing sources, diagnostics,
-snapshot id and refresh time; unknown amounts stay "unknown", never $0.00.
+mods run. The pane reads `cost-tracker statusline --fast --json`, the same per-key
+producer the status line reads — no MCP server, no shared-scope snapshot. Rows: today's
+date (UTC), the all-keys total in gateway $ (never divided by one key's cap), then one
+row per key with its gateway $ ((ledger slice + desktop-transcript estimate) × markup),
+its own cap ("≈" when approximate), CAP REACHED, and any gateway or early-refusal note;
+sub-rows show "of which estimated …" (Code tab and Cowork, from desktop transcripts) and
+"of which inferred …". Per-key figures are a floor — other clients on the same key are
+not seen from this machine — followed by unattributed spend and the total "estimated, no
+ledger line" figure. Unreadable CLI output shows an error line, never $0.00. Refresh is
+single-flight, at most every 30 s, only while the pane is mounted; a closed pane runs
+nothing.
 
 The mod is seat-aware (the engine's `session.start` event carries `surface`): in the
 **desktop apps** (Claude desktop Code tab, ChatGPT desktop Codex mode where mods run)

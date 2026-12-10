@@ -24,6 +24,7 @@ const STATUS = {
   markup: 1.1,
   by_key: { YxHg: 10 },
   by_key_inferred: { YxHg: 2 },
+  by_key_estimated: { YxHg: 1.2 },
   key_caps: { YxHg: { cap_usd: 40, approx: false } },
   key_labels: {},
   key_refusals: {},
@@ -104,6 +105,8 @@ test('the loaded data reaches the screen: per-key row, not "no snapshot availabl
   expect(screen).toContain('YxHg')
   expect(screen).not.toContain('no snapshot available')
   expect(screen).not.toContain('loading')
+  expect(screen).toContain('of which estimated $1.32') // the desktop estimate reaches the screen
+  expect(screen).not.toContain('Cowork') // retired 'not counted' row
 })
 
 test('refresh is single-flight', async ($, on) => {

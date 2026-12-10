@@ -1,5 +1,5 @@
 ---
-description: Open/close the dedicated cost panel pane — the shared budget snapshot, same generation as the statusline
+description: Open/close the dedicated cost panel pane — per-key spend against each key's own cap, read from `cost-tracker statusline --fast --json`
 ---
 
 Run the plugin's `cost-panel` command handler (the pane mod): it opens the **Cost** pane
@@ -8,13 +8,17 @@ otherwise, a widget in the desktop app).
 
 Lead your reply with `💸 cost-panel:` — the mark says which plugin produced the pane.
 
-The pane shows the cached shared-scope snapshot for today (UTC): primary amount and cap,
-cap-reached/INCOMPLETE/stale states, per-host subtotals, missing sources and diagnostics,
-snapshot id and refresh time. It reads the SAME cached snapshot
-(`cost-tracker/shared-snapshot/1`) as the statusline, `statusline --combined --fast` and
-the budget-tally warnings — no MCP server, no second ledger, no inference. The pane's
-refresh button and its mounted-only 30 s cadence call the bounded single-flight producer
-(`statusline --refresh-shared`); a closed pane makes no refresh calls.
+The pane reads `cost-tracker statusline --fast --json`, the same per-key producer the status
+line reads — no MCP server, no shared-scope snapshot. Rows: today's date (UTC); the all-keys
+total in gateway $ (never divided by a single key's cap); then one row per key — label (or
+last-4 hint), gateway $ = (ledger slice + desktop-transcript estimate) × markup, its own cap
+("≈" when approximate), CAP REACHED, gateway refusal or early-refusal note. Sub-rows:
+"of which estimated $X (desktop transcripts, no ledger line)" for Code-tab and Cowork spend,
+"of which inferred $X" for spend attributed by an untagged key prefix.
 
-If no shared scope is configured (`~/.claude/cost-tracker/budget-scopes.json`), say so
-plainly and point at `cost-tracker report --combined` — never invent a combined figure.
+Per-key figures are a floor — other clients on the same key are not seen from this machine.
+Then unattributed spend and the total "estimated, no ledger line" figure. Unreadable CLI
+output shows an error line, never $0.00.
+
+Refresh is single-flight (one in flight), at most every 30 s, only while the pane is
+mounted; a closed pane runs nothing.

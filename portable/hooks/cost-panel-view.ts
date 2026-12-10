@@ -17,8 +17,10 @@ export interface Statusline {
   markup: number;
   /** per-key ledger spend, list axis (x markup = gateway $) */
   by_key: Record<string, number>;
-  /** the Codex-inferred part of by_key, same axis */
+  /** the inferred (untagged-prefix) part of by_key, same axis */
   by_key_inferred: Record<string, number>;
+  /** desktop-transcript estimate per key, on top of by_key (absent before 0.29) */
+  by_key_estimated?: Record<string, number>;
   key_caps: Record<string, KeyCap>;
   key_labels: Record<string, string>;
   key_refusals: Record<string, KeyRefusal>;
@@ -39,6 +41,8 @@ export interface PanelRow {
 
 const LABEL_WIDTH = 18;
 const CENTS = 2;
+/** below half a cent a slice rounds to $0.00 — not worth a row (same as the CLI) */
+const HALF_CENT = 0.005;
 
 const usd = (v: number): string => `$${v.toFixed(CENTS)}`;
 
@@ -62,10 +66,13 @@ export function panelRows(reply: Reply): PanelRow[] {
     // caps are per key, so the all-keys total is never divided by one of them
     { text: `${usd(s.billed_usd)} total, all keys`, bold: true },
   ];
-  const keys = new Set([...Object.keys(s.by_key), ...Object.keys(s.by_key_inferred)]);
+  const estimated = s.by_key_estimated ?? {};
+  const keys = new Set([...Object.keys(s.by_key), ...Object.keys(s.by_key_inferred), ...Object.keys(estimated)]);
   if (keys.size) {
     rows.push({ text: "per key, gateway $ from this machine — a floor: other clients on the same key are not seen", dim: true });
-    const spend = (h: string) => (s.by_key[h] ?? 0) * s.markup;
+    // = cost-tracker's key_row_total: ledger slice + transcript estimate, so panel, report and
+    // status line show one figure per key
+    const spend = (h: string) => ((s.by_key[h] ?? 0) + (estimated[h] ?? 0)) * s.markup;
     const sorted = [...keys].sort((a, b) => spend(b) - spend(a) || a.localeCompare(b));
     rows.push(...sorted.flatMap((h): PanelRow[] => {
       const shown = spend(h);
@@ -81,10 +88,12 @@ export function panelRows(reply: Reply): PanelRow[] {
           ? `   early refusal — key still in use by ${ref.serving ?? 0} session(s)`
           : `   gateway: refused at ${usd(ref.cost_usd)} (${ref.at})`;
       }
+      const est = (estimated[h] ?? 0) * s.markup;
       const inferred = (s.by_key_inferred[h] ?? 0) * s.markup;
       return [
         { text, bold: reached },
-        ...(inferred > 0 ? [{ text: `    of which inferred ${usd(inferred)} (Codex)`, dim: true }] : []),
+        ...(est > HALF_CENT ? [{ text: `    of which estimated ${usd(est)} (desktop transcripts, no ledger line)`, dim: true }] : []),
+        ...(inferred > 0 ? [{ text: `    of which inferred ${usd(inferred)}`, dim: true }] : []),
       ];
     }));
   }
@@ -94,7 +103,6 @@ export function panelRows(reply: Reply): PanelRow[] {
   if (s.estimated_uncovered_usd) {
     rows.push({ text: `estimated, no ledger line: ${usd(s.estimated_uncovered_usd)}`, dim: true });
   }
-  rows.push({ text: "Cowork: not counted — it leaves no usage on this machine", dim: true });
   return rows;
 }
 

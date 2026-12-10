@@ -128,7 +128,7 @@
     "commands/cost-today.md": "db4e956d0fb0d5aa48819d52b1e64fa5a8c0600f9f10cde431c03b3b2e2c7f3d",
     "docs/history-and-incidents.md": "e7624dbf940eec702e8d46aa9b38c6eb2d6bf31de4fd55f382dbf542b742319a",
     "hooks/cost-panel-register.tsx": "aef7c70af3ae596a37a7f60af42833ddd69211721465678553bdef44931b5ca9",
-    "hooks/cost-panel-view.ts": "74036176bed0af70dd67330dc55011ead2e52d97a4939171cc2a91724ffb50dd",
+    "hooks/cost-panel-view.ts": "d304523b08c77dccd2bffc60d79eef2f66eb3feaf31f281654c26607d1aba3f5",
     "hooks/hooks.json": "344b8b900cd2f5ad8b5e0aab5e5e5d61b03d3b0eae98408975a78b5ad1d075f5",
     "hooks/session-end-reconcile.py": "91835e3a623f3be564786528a5c038e6c1abd9598fd0d1a116812ed74de3e174",
     "scripts/_vendor/tomli/LICENSE": "b80816b0d530b8accb4c2211783790984a6e3b61922c2b5ee92f3372ab2742fe",
@@ -151,7 +151,7 @@
     "skills/cost-tracker/SKILL.md": "948b5b8427cce606ee690f2be6d823490573337ad155c0dc4ff7ee7a3a8aba3f"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "b18f69bd1a2de54b6ad8749bf810d911f14167e9",
+  "source_commit": "f173619c0fce669b92838b58f504d4d0c9db2b55",
   "source_repo": "haiggoh/cost-tracker",
   "transform_version": "1"
 }

@@ -46,8 +46,20 @@ test("a key at or over its exact cap is CAP REACHED; a refused key shows the gat
   assert.match(t, /refused at \$40\.11/);
 });
 
-test("Cowork is called out as not counted (no local usage source exists)", () => {
-  assert.match(texts(base), /Cowork.*not counted/);
+test("no Cowork-not-counted row: Cowork transcripts are read since 0.29", () => {
+  assert.doesNotMatch(texts(base), /Cowork/);
+});
+
+test("estimated slice renders on the key row and counts in its total", () => {
+  const t = texts({ ...base, by_key_estimated: { "6fWQ": 1.2, d35k: 0.5 } });
+  assert.match(t, /6fWQ\s+\$2\.97\/≈\$40/); // (1.5 ledger + 1.2 estimate) x 1.1
+  assert.match(t, /of which estimated \$1\.32/);
+  assert.match(t, /d35k\s+\$0\.55/); // an estimate-only key still gets its row
+});
+
+test("a JSON without by_key_estimated (pre-0.29 CLI) still renders", () => {
+  const { by_key_estimated: _, ...old } = { ...base, by_key_estimated: {} };
+  assert.match(texts(old as Statusline), /YxHg\s+\$11\.00/);
 });
 
 test("uncovered estimate and unattributed spend are shown, not hidden", () => {
