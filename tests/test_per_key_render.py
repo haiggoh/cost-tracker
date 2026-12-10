@@ -570,6 +570,26 @@ def test_codex_counts_on_registered_hint_only(tmp_path):
     assert not any("of which estimated" in r for r in rows), rows      # it is ALL Codex
 
 
+def test_codex_adds_onto_desktop_estimate_and_reaches_cap(tmp_path):
+    """M3: Codex on a key that already carries a desktop estimate ADDS to it (never
+    overwrites), both sub-rows show, and the sum is what the cap verdict sees."""
+    ct, _ = _load(tmp_path)
+    ki = ct._key_identity()
+    reg = ki.load_registry(ct.CONFIG_DIR)
+    ki.register(reg, "6fWQ", "desktop")
+    ki.save_registry(ct.CONFIG_DIR, reg)
+    data = _est_data(by_key={"6fWQ": 30.0}, by_key_estimated={"6fWQ": 1.0}, markup=1.0)
+    rows = ct.render_key_rows(dict(data))
+    assert not any("CAP REACHED" in r for r in rows), rows          # 31 < 40 before Codex
+    ct._merge_codex_into_keys(data, {"codex_key_hint": "6fWQ", "codex_usd": 9.5})
+    assert data["by_key_estimated"]["6fWQ"] == pytest.approx(10.5)
+    assert ct.key_row_total(data, "6fWQ") == pytest.approx(40.5)
+    rows = ct.render_key_rows(data)
+    assert any("of which estimated $1.00" in r for r in rows), rows
+    assert any("of which Codex $9.50" in r for r in rows), rows
+    assert any("CAP REACHED" in r for r in rows), rows
+
+
 def test_codex_on_unregistered_hint_stays_inferred(tmp_path):
     ct, _ = _load(tmp_path)
     data = {"by_key": {}, "markup": 1.1, "period_days_utc": ["d"]}
