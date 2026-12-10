@@ -1,8 +1,8 @@
 # Changelog
 
-## [Unreleased]
+## [Unreleased] — floor pass: every entry point is a door through the rtc door kit
 
-### Changed — floor pass (rtc door kit)
+### Changed
 - `bin/cost-tracker` is now a POSIX sh door wrapper; the Python CLI moved to
   `bin/cost-tracker.py`. `bin/ct-door` wraps every Python entry point: at the base floor
   (no Command Line Tools) a hook prints one reason on stdout and exits 0, an interactive
