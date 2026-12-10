@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.29.1] — 2026-12-10 — A test's temp ledger can no longer rewrite the live estimate
+
+- **Fix:** after installing 0.29.0, `cost-tracker keys` showed "of which no key known $161.27
+  (estimated)", which counted every key's spend a second time. Cause: `tests/test_statusline_free_api_band.sh`
+  ran the real renderer with a temp, EMPTY ledger but the real config dir. Its detached
+  `--refresh-estimate` saw no covered sessions, estimated every transcript of the day, and wrote
+  the result into the live `estimate-cache-v2.json`. This also explains the unreproduced $73.30
+  read earlier that day. The cache key now records the ledger and history it was computed from,
+  so a cache built from another ledger is never served (the reader shows `pending` and
+  refreshes). The test now uses its own config dir and does not fork.
+
 ## [0.29.0] — 2026-12-10 — Every surface counted on its own key; cost panel works again
 
 - **Cost panel works again.** It read the old statusline shape and left `read()`/`update()`

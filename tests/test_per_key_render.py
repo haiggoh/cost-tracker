@@ -615,3 +615,22 @@ def test_estimate_cache_is_its_own_file_with_a_schema(tmp_path, monkeypatch):
     ct.estimate_unseen([ct.TODAY], set())                 # the 0.29 writer
     assert open(legacy).read() == before                  # 0.28's file untouched
     assert ct.estimate_unseen([ct.TODAY], set(), fast=True)["uncovered_by_key"] == {"6fWQ": 1.0}
+
+
+def test_estimate_cache_from_another_ledger_is_never_served(tmp_path, monkeypatch):
+    """Dogfood 2026-12-10 (0.29.0 installed): a test ran the real renderer with a temp, EMPTY
+    ledger but the real config dir; its detached --refresh-estimate saw no covered sessions,
+    estimated every transcript of the day and wrote the LIVE cache — 'no key known $161.27'
+    double-counting every key. A cache built from another ledger must never be served."""
+    ct, _ = _load(tmp_path)
+    bt = ct._budget_tally()
+    monkeypatch.setattr(bt, "estimate_day", lambda d, c: {
+        "uncovered_usd": 150.0, "uncovered_by_key": {}, "uncovered_sessions": ["s1"],
+        "classifier_usd": 0.0, "classifier_calls": 0, "outside_usd": 0.0, "by_source": {}})
+    monkeypatch.setattr(ct, "LEDGER_DIR", str(tmp_path / "empty-test-ledger"))
+    ct.estimate_unseen([ct.TODAY], set())                    # the polluting refresh writes
+    monkeypatch.setattr(ct, "LEDGER_DIR", str(tmp_path / "real-ledger"))
+    spawned = []
+    monkeypatch.setattr(ct, "_spawn_estimate_refresh", lambda: spawned.append(1))
+    out = ct.estimate_unseen([ct.TODAY], {"s1"}, fast=True)  # the live statusline reads
+    assert out["uncovered_usd"] == 0.0 and out["source"] == "pending" and spawned, out

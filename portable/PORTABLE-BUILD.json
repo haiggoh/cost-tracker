@@ -124,7 +124,7 @@
     }
   ],
   "files": {
-    ".claude-plugin/plugin.json": "0509c812c740c8566616f752a1774acfb2619381d675f98ef5e3024a9eaab360",
+    ".claude-plugin/plugin.json": "8bc64a1acd39371206b9162017059ffba7c2885ca2405503d201e1c4591c2886",
     "commands/cost-today.md": "db4e956d0fb0d5aa48819d52b1e64fa5a8c0600f9f10cde431c03b3b2e2c7f3d",
     "docs/history-and-incidents.md": "e7624dbf940eec702e8d46aa9b38c6eb2d6bf31de4fd55f382dbf542b742319a",
     "hooks/cost-panel-register.tsx": "c2bf61f21617b7b6dd2fe6d7b82f773c412869e3cb1cebece7cbbbd64e752be4",
@@ -139,7 +139,7 @@
     "scripts/_vendor/tomli/tomli/_types.py": "f864c6d9552a929c7032ace654ee05ef26ca75d21b027b801d77e65907138b74",
     "scripts/_vendor/tomli/tomli/py.typed": "f0f8f2675695a10a5156fb7bd66bafbaae6a13e8d315990af862c792175e6e67",
     "scripts/budget-tally.py": "29dbbd238b24c11543a906546093fe8469ed18952f7e2eda935bed0a3a942a80",
-    "scripts/cost-tracker": "2720734db49276b2e73fc255992155049913305f6f8f2925791e97d565361180",
+    "scripts/cost-tracker": "7ed4399c69508d11b182e7ae81afb5e35b555b7a66717215349e079c4d86cfe0",
     "scripts/cost_connection.py": "d702a0c4b4a47811746a7b007789aadebd69d9a2cfb939289d7bf1016fc31361",
     "scripts/cost_tracker_menu.py": "97dcceddc283bfee2a3a2f75570fa4b5d6a081ae16086961498e65b919512c95",
     "scripts/gateway_spend.py": "83e04202bab6415e4032b36338fd87784588a417460414913785abcb7752e3bd",
@@ -151,7 +151,7 @@
     "skills/cost-tracker/SKILL.md": "948b5b8427cce606ee690f2be6d823490573337ad155c0dc4ff7ee7a3a8aba3f"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "c4a73db8ff9752a987d3aaf922347a8eabdfdd1b",
+  "source_commit": "e78432fbd14c9d805c5e06f1fe131baf432ecc5a",
   "source_repo": "haiggoh/cost-tracker",
   "transform_version": "1"
 }

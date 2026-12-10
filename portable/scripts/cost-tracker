@@ -1778,7 +1778,9 @@ def estimate_unseen(days, covered_sids, fast=False):
             "source": "off"}
     if os.environ.get("COST_TRACKER_ESTIMATES", "1") == "0":
         return zero
-    key = ",".join(sorted(days))
+    # The covered set comes from THIS ledger: a cache built from another one (a test's temp
+    # ledger sharing the real config dir) would re-count every covered session — never serve it.
+    key = ",".join(sorted(days)) + f"|{LEDGER_DIR}|{HISTORY_PATH}"
     if fast:
         cached, age = None, None
         try:

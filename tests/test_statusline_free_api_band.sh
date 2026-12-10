@@ -30,6 +30,9 @@ chmod +x "$STUB_BIN/la-session-identity.sh"
 export COST_FREE_AGENTS_BIN="$STUB_BIN"
 
 TMPD="$(mktemp -d)"; LED="$TMPD/ledger"; mkdir -p "$LED"
+# D7: a temp ledger with the REAL config dir let a spawned --refresh-estimate rewrite the live
+# estimate cache from an empty ledger (0.29.0: "no key known $161.27"). Own config, no forks.
+export COST_TRACKER_CONFIG_DIR="$TMPD/config" COST_TRACKER_NO_SPAWN=1
 PAY='{"model":{"display_name":"Opus 5"},"workspace":{"current_dir":"/tmp"},"session_id":"sess-x"}'
 frender() {  # frender <url> [VAR=val ...] -> rendered output, ANSI stripped
   local url="$1"; shift
