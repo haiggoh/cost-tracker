@@ -30,9 +30,32 @@ export interface Statusline {
   estimated_uncovered_usd: number;
 }
 
+/** argv after the cost-tracker entry point; the mod appends `--session <id>`. */
+export const SESSION_INFO_ARGV = ["session-info", "--json"] as const;
+
+/** `cost-tracker session-info --json`: the session's transcript; null = this surface cannot supply it. */
+export interface SessionInfo {
+  model: string | null;
+  effort: string | null;
+  ctx_tokens: number | null;
+  ctx_pct: number | null;
+  rate_5h_pct: number | null;
+  rate_7d_pct: number | null;
+  ended_at: string | null;
+  session_usd: number | null;
+  dir: string | null;
+  branch: string | null;
+  worktree: string | null;
+  lines_added: number | null;
+  lines_removed: number | null;
+  source: string;
+}
+
 export interface Reply {
   data: Statusline | null;
   error?: string;
+  /** the status-line block above the key rows; absent when session-info had nothing */
+  session?: SessionInfo | null;
 }
 
 export interface PanelRow {
@@ -59,11 +82,44 @@ export function parseStatusline(stdout: string): Reply {
   return { data: null, error: "statusline output unreadable — run: cost-tracker statusline --json" };
 }
 
+/** session-info stdout -> SessionInfo, or null for anything else (e.g. its "no transcript" error). */
+export function parseSessionInfo(stdout: string): SessionInfo | null {
+  try {
+    const d = JSON.parse(stdout) as SessionInfo;
+    if (typeof d?.source === "string") return d;
+  } catch {
+    // not the payload
+  }
+  return null;
+}
+
+const join = (parts: (string | null | false)[]): string => parts.filter(Boolean).join(" · ");
+const pct = (v: number): string => `${Math.round(v)}%`;
+
+/** The status line's three lines from session-info; a null field is left out, never shown as 0. */
+export function sessionRows(i: SessionInfo): PanelRow[] {
+  const ctx = i.ctx_tokens === null ? null : `ctx ${i.ctx_tokens}${i.ctx_pct === null ? "" : ` ${pct(i.ctx_pct)}`}`;
+  const line1 = join([
+    [i.model, i.effort].filter(Boolean).join(" ") || null, ctx,
+    i.rate_5h_pct !== null && `5h ${pct(i.rate_5h_pct)}`, i.rate_7d_pct !== null && `7d ${pct(i.rate_7d_pct)}`,
+  ]);
+  const line2 = join([i.session_usd !== null && `session ${usd(i.session_usd)}`, i.ended_at && `ended ${i.ended_at}`]);
+  const lines = i.lines_added === null && i.lines_removed === null ? null : `+${i.lines_added ?? 0}/-${i.lines_removed ?? 0}`;
+  const line3 = join([i.dir && (i.dir.split("/").pop() || i.dir), i.branch, i.worktree, lines]);
+  const missing = ([["ctx %", i.ctx_pct], ["5h %", i.rate_5h_pct], ["7d %", i.rate_7d_pct]] as const)
+    .filter(([, v]) => v === null).map(([name]) => name);
+  return [
+    ...[line1, line2, line3].filter(Boolean).map((text): PanelRow => ({ text })),
+    ...(missing.length ? [{ text: `not on this surface: ${missing.join(", ")}`, dim: true }] : []),
+  ];
+}
+
 /** data -> display rows. Pure; exported for tests. Mirrors cost-tracker's per-key report block. */
 export function panelRows(reply: Reply): PanelRow[] {
   const s = reply.data;
   if (!s) return [{ text: reply.error ?? "no cost data available", bold: true }];
   const rows: PanelRow[] = [
+    ...(reply.session ? sessionRows(reply.session) : []),
     { text: `today ${s.today_utc} (UTC)`, bold: true },
     // caps are per key, so the all-keys total is never divided by one of them
     { text: `${usd(s.billed_usd)} total, all keys`, bold: true },

@@ -5,7 +5,10 @@
 // and ChatGPT desktop's Codex mode where mods run.
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
-import { glanceRow, panelRows, parseStatusline, STATUSLINE_ARGV, type Reply } from './cost-panel-view'
+import {
+  glanceRow, panelRows, parseSessionInfo, parseStatusline, SESSION_INFO_ARGV, STATUSLINE_ARGV,
+  type Reply, type SessionInfo,
+} from './cost-panel-view'
 
 const PANE = 'cost-panel'
 const REFRESH_MS = 30_000 // only while the pane is mounted; one in-flight max
@@ -16,14 +19,27 @@ const snap = atom({ plugin: 'cost-tracker', key: 'cost-panel-snapshot' } as cons
 const refreshing = atom({ plugin: 'cost-tracker', key: 'cost-panel-refreshing' } as const, false)
 const lastRefresh = atom({ plugin: 'cost-tracker', key: 'cost-panel-last-refresh' } as const, 0)
 
-// The CLI lives in bin/ (marketplace layout) or scripts/ (portable layout).
-const load = async ($: EngineInterface): Promise<Reply> => {
+// The CLI lives in bin/ (marketplace layout) or scripts/ (portable layout): first one that exits 0.
+const runCli = async ($: EngineInterface, argv: readonly string[]): Promise<string | null> => {
   const runs = await Promise.all(LAYOUT_DIRS.map(dir =>
-    $.process
-      .run(['python3', `${$.plugin.root}/${dir}/cost-tracker`, ...STATUSLINE_ARGV])
-      .catch(() => null)))
-  const ran = runs.find(r => r !== null && r.exitCode === 0)
-  return ran ? parseStatusline(ran.stdout) : { data: null, error: 'cost-tracker statusline failed — run it in a shell to see why' }
+    $.process.run(['python3', `${$.plugin.root}/${dir}/cost-tracker`, ...argv]).catch(() => null)))
+  return runs.find(r => r !== null && r.exitCode === 0)?.stdout ?? null
+}
+
+// The session block reads THIS session's transcript: Desktop sends no status-line payload.
+const loadSession = async ($: EngineInterface): Promise<SessionInfo | null> => {
+  const path = await $.session.info().then(i => i.transcriptPath, () => '')
+  const base = path.split('/').pop() ?? ''
+  const id = base.endsWith('.jsonl') ? base.slice(0, -'.jsonl'.length) : ''
+  if (!id) return null
+  const out = await runCli($, [...SESSION_INFO_ARGV, '--session', id])
+  return out === null ? null : parseSessionInfo(out)
+}
+
+const load = async ($: EngineInterface): Promise<Reply> => {
+  const [out, session] = await Promise.all([runCli($, STATUSLINE_ARGV), loadSession($)])
+  const reply = out === null ? { data: null, error: 'cost-tracker statusline failed — run it in a shell to see why' } : parseStatusline(out)
+  return { ...reply, session }
 }
 
 // read() and update() are ASYNC: an unawaited read() is a Promise, which is truthy and has no

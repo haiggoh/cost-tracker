@@ -32,6 +32,12 @@ const STATUS = {
   estimated_uncovered_usd: 0,
 }
 
+const SESSION = {
+  model: 'claude-opus-5-5', effort: 'high', ctx_tokens: 385846, ctx_pct: null,
+  rate_5h_pct: null, rate_7d_pct: null, ended_at: '10:24:36', session_usd: 1.5,
+  dir: '/w/x', branch: 'fix/a', worktree: null, lines_added: 2, lines_removed: 1, source: 'transcript',
+}
+
 const result = (exitCode: number, stdout = '') => ({
   value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
 })
@@ -49,10 +55,11 @@ const engine = (on: On, o: { binExists?: boolean } = {}) => {
     const isBin = e.argv.some(a => a.includes('/bin/'))
     if (e.argv.some(a => a.endsWith('cost-tracker'))) {
       if (isBin && !binExists) return result(EXIT2)
-      return result(EXIT0, JSON.stringify(STATUS))
+      return result(EXIT0, JSON.stringify(e.argv.includes('session-info') ? SESSION : STATUS))
     }
     return result(EXIT1, 'unknown')
   })
+  on('session.info', () => ({ value: { transcriptPath: '/p/-w/sid-abc.jsonl', sysname: 'Darwin' } }) as never)
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.open', (_, e) => {
     rec.opens.push({ ...e })
@@ -82,7 +89,20 @@ const renderPane = ($: { ui: { mount: (t: never) => Promise<unknown> } }) =>
   } as never)
 
 const statuslineRuns = (rec: { runs: string[][] }) =>
-  rec.runs.filter(a => a.some(x => x.endsWith('cost-tracker')))
+  rec.runs.filter(a => a.some(x => x.endsWith('cost-tracker')) && a.includes('statusline'))
+
+test('the session block reaches the screen, read for THIS session via session-info --session', async ($, on) => {
+  const rec = engine(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await runPanel($ as never)
+  const mounted = (await renderPane($ as never)) as { findAll: (q: { type: string }) => Promise<unknown[]> }
+  const screen = JSON.stringify(await mounted.findAll({ type: 'Text' }))
+  expect(screen).toContain('claude-opus-5-5 high')
+  expect(screen).toContain('ctx 385846')
+  const si = rec.runs.filter(a => a.includes('session-info'))
+  expect(si.length).toBeGreaterThan(0)
+  expect(si[0].slice(-4)).toEqual(['session-info', '--json', '--session', 'sid-abc'])
+})
 
 test('/cost-panel opens the pane and reads per-key data via statusline --fast --json, never an MCP server', async ($, on) => {
   const rec = engine(on)

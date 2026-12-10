@@ -5,11 +5,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { glanceRow, panelRows, parseStatusline, STATUSLINE_ARGV, type Statusline } from "../hooks/cost-panel-view.ts";
+import {
+  glanceRow, panelRows, parseSessionInfo, parseStatusline, SESSION_INFO_ARGV, STATUSLINE_ARGV,
+  type SessionInfo, type Statusline,
+} from "../hooks/cost-panel-view.ts";
 
 const base: Statusline = {
   today_utc: "2026-12-10",
@@ -120,4 +123,63 @@ test("spawn seam: the real CLI, given the mod's exact argv and no stdin, yields 
   const parsed = parseStatusline(ran.stdout);
   assert.equal(parsed.error, undefined, ran.stdout.slice(0, 200));
   assert.equal(parsed.data?.today_utc, "2026-12-10");
+});
+
+// --- session block (Task 9): status-line parity from the session's own transcript ---------
+const session: SessionInfo = {
+  model: "claude-opus-5-5", effort: "high", ctx_tokens: 385846, ctx_pct: null,
+  rate_5h_pct: null, rate_7d_pct: null, ended_at: "10:24:36", session_usd: 1.5,
+  dir: "/w/ct-panel-perkey", branch: "fix/a", worktree: "ct-panel-perkey",
+  lines_added: 12, lines_removed: 3, source: "transcript",
+};
+
+test("session block renders above key rows and omits null fields", () => {
+  const rows = panelRows({ data: base, session }).map(r => r.text);
+  const iModel = rows.findIndex(t => t.startsWith("claude-opus-5-5 high"));
+  const iKey = rows.findIndex(t => t.includes("YxHg"));
+  assert.ok(iModel >= 0 && iModel < iKey, rows.join("\n"));
+  const t = rows.join("\n");
+  assert.match(t, /claude-opus-5-5 high · ctx 385846/);
+  assert.match(t, /session \$1\.50 · ended 10:24:36/);
+  assert.match(t, /ct-panel-perkey · fix\/a · ct-panel-perkey · \+12\/-3/);
+  assert.doesNotMatch(t, /null|undefined|NaN|5h \d|7d \d|ctx \d+ \d+%/);
+  // the fields this surface cannot supply are NAMED, never shown as 0 (acceptance 6)
+  assert.match(t, /not on this surface: ctx %, 5h %, 7d %/);
+});
+
+test("session block: known ctx % and rate windows render like the status line", () => {
+  const t = panelRows({ data: base, session: { ...session, ctx_pct: 38.6, rate_5h_pct: 12, rate_7d_pct: 40 } })
+    .map(r => r.text).join("\n");
+  assert.match(t, /ctx 385846 39% · 5h 12% · 7d 40%/);
+  assert.doesNotMatch(t, /not on this surface/);
+});
+
+test("no session info: no session block; parseSessionInfo rejects non-payloads", () => {
+  assert.doesNotMatch(texts(base), /claude-opus|not on this surface/);
+  assert.equal(parseSessionInfo(JSON.stringify(session))?.model, "claude-opus-5-5");
+  assert.equal(parseSessionInfo("cost-tracker: session-info found no transcript"), null);
+  assert.equal(parseSessionInfo(JSON.stringify({ model: "x" })), null); // no source field
+});
+
+test("spawn seam: the real session-info CLI, given the mod's argv + --session, yields a parseable block", () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+  const home = mkdtempSync(join(tmpdir(), "ct-session-"));
+  const proj = join(home, ".claude", "projects", "-w");
+  mkdirSync(proj, { recursive: true });
+  const recs = [
+    { type: "assistant", timestamp: "2026-12-10T09:00:00Z", cwd: home,
+      message: { model: "claude-opus-5-5", usage: { input_tokens: 10, cache_read_input_tokens: 90, cache_creation_input_tokens: 0 } } },
+    { type: "cost-state", totalCostUSD: 0.25, totalLinesAdded: 4, totalLinesRemoved: 1 },
+  ];
+  writeFileSync(join(proj, "sid-seam.jsonl"), recs.map(r => JSON.stringify(r)).join("\n") + "\n");
+  const ran = spawnSync("python3", [join(root, "bin", "cost-tracker"), ...SESSION_INFO_ARGV, "--session", "sid-seam"], {
+    input: "",
+    encoding: "utf8",
+    env: { PATH: process.env.PATH ?? "", HOME: home, COST_TRACKER_COWORK_DIR: home },
+  });
+  assert.equal(ran.status, 0, ran.stderr);
+  const info = parseSessionInfo(ran.stdout);
+  assert.equal(info?.model, "claude-opus-5-5");
+  assert.equal(info?.ctx_tokens, 100);
+  assert.equal(info?.session_usd, 0.25);
 });
