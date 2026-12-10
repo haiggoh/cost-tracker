@@ -164,6 +164,14 @@ test("session block renders above key rows and omits null fields", () => {
   assert.match(t, /not on this surface: ctx %, 5h %, 7d %/);
 });
 
+// M5 QC (GLM 5.3 Flash): a null session $ or line count must be omitted, never "$0.00" / "+0/-0" (D10)
+test("session block omits a null session $ and null line counts", () => {
+  const t = panelRows({ data: base, session: { ...session, session_usd: null, lines_added: null, lines_removed: null } })
+    .map(r => r.text).join("\n");
+  assert.match(t, /ended 10:24:36/);
+  assert.doesNotMatch(t, /session \$|\+0\/-0/);
+});
+
 test("session block: known ctx % and rate windows render like the status line", () => {
   const t = panelRows({ data: base, session: { ...session, ctx_pct: 38.6, rate_5h_pct: 12, rate_7d_pct: 40 } })
     .map(r => r.text).join("\n");
