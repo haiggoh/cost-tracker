@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,6 +55,21 @@ test("estimated slice renders on the key row and counts in its total", () => {
   assert.match(t, /6fWQ\s+\$2\.97\/≈\$40/); // (1.5 ledger + 1.2 estimate) x 1.1
   assert.match(t, /of which estimated \$1\.32/);
   assert.match(t, /d35k\s+\$0\.55/); // an estimate-only key still gets its row
+});
+
+test("M4: the estimate alone can tip a key over its exact cap; a sub-half-cent slice gets no row", () => {
+  const t = texts({ ...base, by_key: { "6fWQ": 10, YxHg: 1 }, by_key_estimated: { "6fWQ": 5, YxHg: 0.004 },
+    key_caps: { "6fWQ": { cap_usd: 16, approx: false } } }); // ledger $11 < $16 <= (10+5) x 1.1
+  assert.match(t, /6fWQ\s+\$16\.50\/\$16 CAP REACHED/);
+  assert.doesNotMatch(t, /of which estimated \$0\.00/);
+});
+
+test("M4: the /cost-panel command text describes the per-key source, not the retired shared scope", () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+  const md = readFileSync(join(root, "commands", "cost-panel.md"), "utf8");
+  assert.match(md, /statusline --fast --json/);
+  assert.match(md, /of which estimated/);
+  assert.doesNotMatch(md, /shared[-_ ]snapshot|refresh-shared|budget-scopes|shared-scope snapshot for today/);
 });
 
 test("a JSON without by_key_estimated (pre-0.29 CLI) still renders", () => {
