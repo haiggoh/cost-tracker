@@ -2,42 +2,33 @@
 // (`claude plugin test .`). The engine injects $ and on; the fake-engine handlers
 // below record every process.run / ui call, so these tests prove the DELIVERY
 // wiring, not just the view model:
-//  - /cost-panel opens the pane and reads the snapshot via the bundled read-only
-//    inspector (shared_snapshot.py --json) — never an MCP server
-//  - refresh goes through the bounded producer (statusline --refresh-shared),
-//    single-flight: two rapid renders trigger at most ONE producer run
+//  - /cost-panel opens the pane and reads per-key data via `cost-tracker statusline
+//    --fast --json` (the status line's own producer) — never an MCP server
+//  - the loaded data REACHES THE SCREEN (regression: 0.28.1 stored a Promise in the
+//    atom, so the pane read "no snapshot available" while every call succeeded)
+//  - refresh is single-flight: two rapid renders trigger at most ONE producer run
 //  - the portable layout (scripts/ only) is probed, not just bin/
 /* eslint-disable ts-patterns/no-magic-numbers, ts-patterns/require-regex-example --
    fixtures: amounts are the fixture data; /opened/ matches 'cost panel opened…', rejects '' */
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-const CAP = 40
-const AMOUNT = 31.37
-const CLAUDE = 30.9
-const CODEX = 0.47
 const EXIT2 = 2
 const EXIT1 = 1
 const EXIT0 = 0
 
-const SNAP = {
-  schema: 'cost-tracker/shared-snapshot/1',
-  snapshot_id: 'abc123',
-  scope_id: 'joyia-shared',
-  scope_label: 'JoyIA shared key',
-  day_utc: '2026-11-21',
-  estimated_usd: '31.370000',
-  gateway_confirmed_usd: null,
-  cap_usd: CAP,
-  primary_amount_usd: AMOUNT,
-  primary_basis: 'local estimate (coverage complete)',
-  budget_state: 'unknown',
-  headroom_usd: null,
-  last_refreshed_at: '2026-11-21T10:00:00+00:00',
-  coverage: { complete: true, missing_sources: [], unpriced_requests: 0,
-              ambiguous_overlap: false, inferred_bindings: false, freshness: 'live-at-write' },
-  by_host: { claude_code: CLAUDE, codex: CODEX, claude_desktop: null, other: null },
-  diagnostics: [],
+const STATUS = {
+  today_utc: '2026-12-10',
+  billed_usd: 12.5,
+  cap_usd: 40,
+  markup: 1.1,
+  by_key: { YxHg: 10 },
+  by_key_inferred: { YxHg: 2 },
+  key_caps: { YxHg: { cap_usd: 40, approx: false } },
+  key_labels: {},
+  key_refusals: {},
+  unattributed_usd: 0,
+  estimated_uncovered_usd: 0,
 }
 
 const result = (exitCode: number, stdout = '') => ({
@@ -55,13 +46,9 @@ const engine = (on: On, o: { binExists?: boolean } = {}) => {
   on('process.run', (_, e) => {
     rec.runs.push(e.argv)
     const isBin = e.argv.some(a => a.includes('/bin/'))
-    if (e.argv.some(a => a.endsWith('shared_snapshot.py'))) {
-      if (isBin && !binExists) return result(EXIT2)
-      return result(EXIT0, JSON.stringify({ scope: { id: 'joyia-shared', label: 'JoyIA shared key' }, snapshot: SNAP, stale: false }))
-    }
     if (e.argv.some(a => a.endsWith('cost-tracker'))) {
       if (isBin && !binExists) return result(EXIT2)
-      return result(EXIT0)
+      return result(EXIT0, JSON.stringify(STATUS))
     }
     return result(EXIT1, 'unknown')
   })
@@ -93,45 +80,56 @@ const renderPane = ($: { ui: { mount: (t: never) => Promise<unknown> } }) =>
     props: { title: 'Cost', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
   } as never)
 
-test('/cost-panel opens the pane and reads the snapshot via the bundled inspector, never an MCP server', async ($, on) => {
+const statuslineRuns = (rec: { runs: string[][] }) =>
+  rec.runs.filter(a => a.some(x => x.endsWith('cost-tracker')))
+
+test('/cost-panel opens the pane and reads per-key data via statusline --fast --json, never an MCP server', async ($, on) => {
   const rec = engine(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
   await runPanel($ as never)
   expect(rec.opens.map(o => o.id)).toContain('cost-panel')
-  const inspector = rec.runs.filter(a => a.some(x => x.endsWith('shared_snapshot.py')))
-  expect(inspector.length).toBeGreaterThan(0)
-  expect(inspector[0]).toContain('--json')
-  // no MCP server anywhere in the exec record
+  const runs = statuslineRuns(rec)
+  expect(runs.length).toBeGreaterThan(0)
+  expect(runs[0].slice(-3)).toEqual(['statusline', '--fast', '--json'])
   expect(rec.runs.some(a => a.some(x => x.includes('mcp')))).toBe(false)
+  expect(rec.runs.some(a => a.some(x => x.endsWith('shared_snapshot.py')))).toBe(false) // retired model
 })
 
-test('refresh is single-flight and goes through the bounded producer', async ($, on) => {
+test('the loaded data reaches the screen: per-key row, not "no snapshot available"', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await runPanel($ as never)
+  const mounted = (await renderPane($ as never)) as { findAll: (q: { type: string }) => Promise<unknown[]> }
+  const screen = JSON.stringify(await mounted.findAll({ type: 'Text' }))
+  expect(screen).toContain('YxHg')
+  expect(screen).not.toContain('no snapshot available')
+  expect(screen).not.toContain('loading')
+})
+
+test('refresh is single-flight', async ($, on) => {
   const rec = engine(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
   await runPanel($ as never)
-  const before = rec.runs.filter(a => a.some(x => x.endsWith('cost-tracker'))).length
+  const before = statuslineRuns(rec).length
   const first = (await renderPane($ as never)) as { unmount: () => Promise<void> }
   await first.unmount()
   await renderPane($ as never)
-  const after = rec.runs.filter(a => a.some(x => x.endsWith('cost-tracker'))).length
-  expect(after - before).toBeLessThanOrEqual(1)
-  const producer = rec.runs.filter(a => a.some(x => x.endsWith('cost-tracker')))
-  expect(producer.every(a => a.includes('--refresh-shared'))).toBe(true)
+  const after = statuslineRuns(rec).length
+  expect(after - before).toBeLessThanOrEqual(2) // one refresh's probe of bin/ and scripts/
 })
 
 test('portable layout: scripts/ is probed when bin/ is absent', async ($, on) => {
   const rec = engine(on, { binExists: false })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
   await runPanel($ as never)
-  const inspector = rec.runs.filter(a => a.some(x => x.endsWith('shared_snapshot.py')))
-  expect(inspector.some(a => a.some(x => x.includes('/scripts/')))).toBe(true)
+  expect(statuslineRuns(rec).some(a => a.some(x => x.includes('/scripts/')))).toBe(true)
 })
 
 test('desktop surface auto-opens the pane at launch', async ($, on) => {
   const rec = engine(on)
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true } as never)
   expect(rec.opens.map(o => o.id)).toContain('cost-panel') // on by default in desktop apps
-  expect(rec.runs.some(a => a.some(x => x.endsWith('shared_snapshot.py')))).toBe(true)
+  expect(statuslineRuns(rec).length).toBeGreaterThan(0)
 })
 
 test('terminal surface keeps the pane optional (opens only via /cost-panel)', async ($, on) => {

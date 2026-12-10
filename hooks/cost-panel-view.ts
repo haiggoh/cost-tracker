@@ -1,38 +1,33 @@
 // Pure view model for the cost panel pane — no engine imports, so node --test
 // can exercise every data state directly. The register.tsx mod wraps this with
-// ink components; both desktops (Claude Code tab, ChatGPT Codex mode where mods
-// are supported) render the SAME snapshot the statusline/CLI consume.
+// ink components. The data is `cost-tracker statusline --fast --json`: the same
+// per-key producer the status line reads (the shared-scope snapshot the panel used
+// before 0.29 was retired 2026-11-24 with the per-key budget model).
 
-export interface Snapshot {
-  schema: string;
-  snapshot_id: string;
-  scope_id: string;
-  scope_label: string;
-  day_utc: string;
-  estimated_usd: string | null;
-  gateway_confirmed_usd: string | null;
+/** argv after the cost-tracker entry point; the mod and the spawn-seam test both use it. */
+export const STATUSLINE_ARGV = ["statusline", "--fast", "--json"] as const;
+
+export interface KeyCap { cap_usd: number; approx: boolean }
+export interface KeyRefusal { cost_usd: number; at: string; premature?: boolean; serving?: number }
+
+export interface Statusline {
+  today_utc: string;
+  billed_usd: number;
   cap_usd: number | null;
-  primary_amount_usd: number | null;
-  primary_basis: string;
-  budget_state: string;
-  headroom_usd: number | null;
-  last_refreshed_at: string;
-  coverage: {
-    complete: boolean;
-    missing_sources: string[];
-    unpriced_requests: number;
-    ambiguous_overlap: boolean;
-    inferred_bindings: boolean;
-    freshness: string;
-  };
-  by_host: Record<string, number | null>;
-  diagnostics: string[];
+  markup: number;
+  /** per-key ledger spend, list axis (x markup = gateway $) */
+  by_key: Record<string, number>;
+  /** the Codex-inferred part of by_key, same axis */
+  by_key_inferred: Record<string, number>;
+  key_caps: Record<string, KeyCap>;
+  key_labels: Record<string, string>;
+  key_refusals: Record<string, KeyRefusal>;
+  unattributed_usd: number;
+  estimated_uncovered_usd: number;
 }
 
-export interface SnapshotReply {
-  scope?: { id: string; label: string };
-  snapshot: Snapshot | null;
-  stale?: boolean;
+export interface Reply {
+  data: Statusline | null;
   error?: string;
 }
 
@@ -42,52 +37,69 @@ export interface PanelRow {
   bold?: boolean;
 }
 
+const LABEL_WIDTH = 18;
 const CENTS = 2;
 
-const fmt = (v: number | null | undefined): string =>
-  v === null || v === undefined ? "unknown" : `$${v.toFixed(CENTS)}`;
+const usd = (v: number): string => `$${v.toFixed(CENTS)}`;
 
-/** snapshot -> display rows. Pure; exported for tests. */
-export function panelRows(reply: SnapshotReply): PanelRow[] {
-  const s = reply.snapshot;
-  if (!s) {
-    return [{ text: reply.error ?? "no snapshot available", bold: true }];
+/** CLI stdout -> Reply. Anything that is not the statusline JSON is an error, never zeros. */
+export function parseStatusline(stdout: string): Reply {
+  try {
+    const d = JSON.parse(stdout) as Statusline;
+    if (typeof d?.today_utc === "string" && typeof d.billed_usd === "number") return { data: d };
+  } catch {
+    // fall through to the shared error
   }
+  return { data: null, error: "statusline output unreadable — run: cost-tracker statusline --json" };
+}
+
+/** data -> display rows. Pure; exported for tests. Mirrors cost-tracker's per-key report block. */
+export function panelRows(reply: Reply): PanelRow[] {
+  const s = reply.data;
+  if (!s) return [{ text: reply.error ?? "no cost data available", bold: true }];
   const rows: PanelRow[] = [
-    { text: `${s.scope_label} — ${s.day_utc} (UTC)`, bold: true },
-    { text: `${fmt(s.primary_amount_usd)}${s.cap_usd !== null ? ` / ${fmt(s.cap_usd)} cap` : ""}`, bold: true },
+    { text: `today ${s.today_utc} (UTC)`, bold: true },
+    { text: `${usd(s.billed_usd)}${s.cap_usd !== null ? ` / ${usd(s.cap_usd)}` : ""}`, bold: true },
   ];
-  if (s.budget_state === "cap-reached") rows.push({ text: "CAP REACHED", bold: true });
-  else if (!s.coverage.complete) rows.push({ text: "INCOMPLETE", bold: true });
-  if (reply.stale) rows.push({ text: "stale — refresh pending", dim: true });
-  rows.push({ text: `basis: ${s.primary_basis}`, dim: true });
-  if (s.gateway_confirmed_usd !== null) {
-    rows.push({ text: `gateway-confirmed: ${s.gateway_confirmed_usd}`, dim: true });
+  const keys = new Set([...Object.keys(s.by_key), ...Object.keys(s.by_key_inferred)]);
+  if (keys.size) {
+    rows.push({ text: "per key, gateway $ from this machine — a floor: other clients on the same key are not seen", dim: true });
+    const spend = (h: string) => (s.by_key[h] ?? 0) * s.markup;
+    const sorted = [...keys].sort((a, b) => spend(b) - spend(a) || a.localeCompare(b));
+    rows.push(...sorted.flatMap((h): PanelRow[] => {
+      const shown = spend(h);
+      const cap = s.key_caps[h];
+      const ref = s.key_refusals[h];
+      const premature = ref?.premature === true;
+      const reached = !premature && (ref !== undefined || (cap !== undefined && !cap.approx && shown >= cap.cap_usd));
+      let text = `  ${(s.key_labels[h] || h).padEnd(LABEL_WIDTH)} ${usd(shown)}`;
+      if (cap) text += `/${cap.approx ? "≈" : ""}$${cap.cap_usd.toFixed(0)}`;
+      if (reached) text += " CAP REACHED";
+      if (ref) {
+        text += premature
+          ? `   early refusal — key still in use by ${ref.serving ?? 0} session(s)`
+          : `   gateway: refused at ${usd(ref.cost_usd)} (${ref.at})`;
+      }
+      const inferred = (s.by_key_inferred[h] ?? 0) * s.markup;
+      return [
+        { text, bold: reached },
+        ...(inferred > 0 ? [{ text: `    of which inferred ${usd(inferred)} (Codex)`, dim: true }] : []),
+      ];
+    }));
   }
-  rows.push({ text: `snapshot ${s.snapshot_id} · refreshed ${s.last_refreshed_at} · headroom ${s.headroom_usd === null ? "unknown" : fmt(s.headroom_usd)}`, dim: true });
-  rows.push({ text: "hosts today:", bold: true });
-  rows.push(...Object.entries(s.by_host).map(([k, v]) => ({
-    text: `  ${k}: ${v === null ? "unknown" : fmt(v)}`,
-  })));
-  if (s.coverage.missing_sources.length) {
-    rows.push({ text: `missing sources: ${s.coverage.missing_sources.join(", ")}`, dim: true });
+  if (s.unattributed_usd) {
+    rows.push({ text: `  ${"unattributed".padEnd(LABEL_WIDTH)} ${usd(s.unattributed_usd * s.markup)}` });
   }
-  rows.push(...s.diagnostics.map(d => ({ text: `⚠ ${d}`, dim: true })));
+  if (s.estimated_uncovered_usd) {
+    rows.push({ text: `estimated, no ledger line: ${usd(s.estimated_uncovered_usd)}`, dim: true });
+  }
+  rows.push({ text: "Cowork: not counted — it leaves no usage on this machine", dim: true });
   return rows;
 }
 
-/** One-line glance for surfaces that seat the pane as a widget (clicks may not
- * reach it, so no button): "💸 $31.37/$40 · shared · INCOMPLETE". */
-export function glanceRow(reply: SnapshotReply): string {
-  const s = reply.snapshot;
-  if (!s) return "💸 cost panel: no snapshot yet";
-  const amount = fmt(s.primary_amount_usd);
-  const cap = s.cap_usd !== null ? `/${fmt(s.cap_usd)}` : "";
-  const flags: [boolean, string][] = [
-    [s.budget_state === "cap-reached", " CAP REACHED"],
-    [!s.coverage.complete, " INCOMPLETE"],
-    [reply.stale === true, " stale"],
-  ];
-  const state = flags.find(([on]) => on)?.[1] ?? "";
-  return `💸 ${amount}${cap} · ${s.scope_label}${state}`;
+/** One-line glance for surfaces that seat the pane as a widget (clicks may not reach it). */
+export function glanceRow(reply: Reply): string {
+  const s = reply.data;
+  if (!s) return "💸 cost panel: no data yet";
+  return `💸 ${usd(s.billed_usd)}${s.cap_usd !== null ? `/${usd(s.cap_usd)}` : ""}`;
 }

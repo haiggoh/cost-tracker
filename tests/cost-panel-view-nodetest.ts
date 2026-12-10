@@ -1,78 +1,88 @@
-// node --test tests/cost-panel-view.test.ts — pure view-model tests over fixture states.
+// node --test tests/cost-panel-view-nodetest.ts — view-model tests over per-key statusline data,
+// plus a spawn-seam test that runs the REAL CLI with the argv the mod builds.
 /* eslint-disable ts-patterns/no-magic-numbers, ts-patterns/require-regex-example --
    test fixtures: the amounts ARE the fixture; assertion regexes need no prose examples */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { glanceRow, panelRows, type Snapshot, type SnapshotReply } from "../hooks/cost-panel-view.ts";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { glanceRow, panelRows, parseStatusline, STATUSLINE_ARGV, type Statusline } from "../hooks/cost-panel-view.ts";
 
-const base: Snapshot = {
-  schema: "cost-tracker/shared-snapshot/1",
-  snapshot_id: "abc123",
-  scope_id: "joyia-shared",
-  scope_label: "JoyIA shared key",
-  day_utc: "2026-11-21",
-  estimated_usd: "31.370000",
-  gateway_confirmed_usd: null,
+const base: Statusline = {
+  today_utc: "2026-12-10",
+  billed_usd: 12.5,
   cap_usd: 40,
-  primary_amount_usd: 31.37,
-  primary_basis: "local estimate (coverage complete)",
-  budget_state: "unknown",
-  headroom_usd: null,
-  last_refreshed_at: "2026-11-21T10:00:00+00:00",
-  coverage: { complete: true, missing_sources: [], unpriced_requests: 0,
-              ambiguous_overlap: false, inferred_bindings: false, freshness: "live-at-write" },
-  by_host: { claude_code: 30.9, codex: 0.47, claude_desktop: null, other: null },
-  diagnostics: [],
+  markup: 1.1,
+  by_key: { YxHg: 10, "6fWQ": 1.5 },
+  by_key_inferred: { YxHg: 2 },
+  key_caps: { YxHg: { cap_usd: 40, approx: false }, "6fWQ": { cap_usd: 40, approx: true } },
+  key_labels: {},
+  key_refusals: {},
+  unattributed_usd: 0,
+  estimated_uncovered_usd: 0,
 };
 
-const texts = (r: SnapshotReply) => panelRows(r).map(row => row.text).join("\n");
+const texts = (s: Statusline | null, error?: string) => panelRows({ data: s, error }).map(r => r.text).join("\n");
 
-test("complete snapshot: amount, cap, hosts, unknown desktop and headroom", () => {
-  const t = texts({ snapshot: base });
-  assert.match(t, /\$31\.37 \/ \$40\.00 cap/);
-  assert.match(t, /JoyIA shared key — 2026-11-21 \(UTC\)/);
-  assert.match(t, /claude_code: \$30\.90/);
-  assert.match(t, /claude_desktop: unknown/);
-  assert.match(t, /headroom unknown/);
-  // snapshot generation identity is shown (the same id the CLI/statusline print)
-  assert.match(t, /snapshot abc123 · refreshed 2026-11-21T10:00:00\+00:00/);
-  assert.doesNotMatch(t, /INCOMPLETE|stale|CAP REACHED/);
+test("per-key rows: gateway $ = ledger x markup, own cap, approx cap marked, inferred subset", () => {
+  const t = texts(base);
+  assert.match(t, /today 2026-12-10 \(UTC\)/);
+  assert.match(t, /\$12\.50 \/ \$40\.00/); // billed_usd is already gateway $, not re-marked-up
+  assert.match(t, /YxHg\s+\$11\.00\/\$40/); // 10 x 1.1
+  assert.match(t, /6fWQ\s+\$1\.65\/≈\$40/);
+  assert.match(t, /of which inferred \$2\.20/); // Codex, 2 x 1.1
+  assert.match(t, /floor/); // other clients on the same key are not seen
 });
 
-test("incomplete coverage is flagged, not hidden", () => {
-  const s: Snapshot = { ...base,
-    coverage: { ...base.coverage, complete: false },
-    diagnostics: ["1 legacy usage record(s) suppressed as ambiguous native/legacy overlap"] };
-  const t = texts({ snapshot: s });
-  assert.match(t, /INCOMPLETE/);
-  assert.match(t, /ambiguous native\/legacy overlap/);
-});
-
-test("stale flag is visible", () => {
-  assert.match(texts({ snapshot: base, stale: true }), /stale — refresh pending/);
-});
-
-test("cap-reached wins and headroom stays unknown", () => {
-  const s: Snapshot = { ...base, budget_state: "cap-reached",
-    gateway_confirmed_usd: "40.03006327",
-    primary_basis: "gateway observation at 2026-11-21T09:00:00Z (native refusal)" };
-  const t = texts({ snapshot: s });
+test("a key at or over its exact cap is CAP REACHED; a refused key shows the gateway figure", () => {
+  const s: Statusline = { ...base, by_key: { YxHg: 40 },
+    key_refusals: { YxHg: { cost_usd: 40.11, at: "2026-12-10T09:00:00Z" } } };
+  const t = texts(s);
   assert.match(t, /CAP REACHED/);
-  assert.match(t, /gateway-confirmed: 40\.03006327/);
-  assert.match(t, /headroom unknown/);
+  assert.match(t, /refused at \$40\.11/);
 });
 
-test("missing snapshot renders the error, never a $0.00", () => {
-  const t = texts({ snapshot: null, error: "no cached snapshot yet; refresh first" });
-  assert.match(t, /no cached snapshot yet/);
+test("Cowork is called out as not counted (no local usage source exists)", () => {
+  assert.match(texts(base), /Cowork.*not counted/);
+});
+
+test("uncovered estimate and unattributed spend are shown, not hidden", () => {
+  const t = texts({ ...base, estimated_uncovered_usd: 0.55, unattributed_usd: 3 });
+  assert.match(t, /unattributed\s+\$3\.30/);
+  assert.match(t, /estimated, no ledger line: \$0\.55/);
+});
+
+test("missing data renders the error, never a $0.00", () => {
+  const t = texts(null, "statusline unavailable");
+  assert.match(t, /statusline unavailable/);
   assert.doesNotMatch(t, /\$0\.00/);
 });
 
-test("widget glance line: amount/cap, scope, state flag, no button", () => {
-  assert.equal(
-    glanceRow({ snapshot: base }),
-    "💸 $31.37/$40.00 · JoyIA shared key");
-  assert.match(glanceRow({ snapshot: { ...base, budget_state: "cap-reached" } }), /CAP REACHED/);
-  assert.match(glanceRow({ snapshot: base, stale: true }), /stale/);
-  assert.equal(glanceRow({ snapshot: null, error: "x" }), "💸 cost panel: no snapshot yet");
+test("parseStatusline: JSON in, null + reason out for text (the old 'no shared scope' reply)", () => {
+  assert.equal(parseStatusline(JSON.stringify(base)).data?.billed_usd, 12.5);
+  const bad = parseStatusline("shared_snapshot: no shared scope configured\n");
+  assert.equal(bad.data, null);
+  assert.match(bad.error ?? "", /unreadable/);
+});
+
+test("widget glance line: amount/cap, no button", () => {
+  assert.equal(glanceRow({ data: base }), "💸 $12.50/$40.00");
+  assert.equal(glanceRow({ data: null, error: "x" }), "💸 cost panel: no data yet");
+});
+
+test("spawn seam: the real CLI, given the mod's exact argv and no stdin, yields parseable per-key data", () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+  const home = mkdtempSync(join(tmpdir(), "ct-panel-"));
+  const ran = spawnSync("python3", [join(root, "bin", "cost-tracker"), ...STATUSLINE_ARGV], {
+    input: "",
+    encoding: "utf8",
+    env: { PATH: process.env.PATH ?? "", HOME: home, COST_TRACKER_TODAY: "2026-12-10" },
+  });
+  assert.equal(ran.status, 0, ran.stderr);
+  const parsed = parseStatusline(ran.stdout);
+  assert.equal(parsed.error, undefined, ran.stdout.slice(0, 200));
+  assert.equal(parsed.data?.today_utc, "2026-12-10");
 });
