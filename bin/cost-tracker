@@ -3505,6 +3505,143 @@ def reconstruct_days(since, until):
     return out
 
 
+SESSION_INFO_KEYS = ("model", "effort", "ctx_tokens", "ctx_pct", "rate_5h_pct",
+                     "rate_7d_pct", "ended_at", "session_usd", "dir", "branch",
+                     "worktree", "lines_added", "lines_removed", "source")
+
+
+def _session_records(path):
+    """A transcript's records in file order. A line that is not a JSON object is
+    skipped rather than fatal: the panel renders with what the transcript supplies."""
+    out = []
+    try:
+        with open(path) as f:
+            for line in f:
+                try:
+                    rec = json.loads(line)
+                except (ValueError, TypeError):
+                    continue
+                if isinstance(rec, dict):
+                    out.append(rec)
+    except OSError:
+        pass
+    return out
+
+
+def _session_transcript(session, cwd):
+    """(path, records) for the transcript to report on: `--session <id>` looked up in
+    EITHER root budget-tally names, else the newest transcript whose records carry
+    `cwd`. (None, None) when nothing matches — the caller reports a gap, never a guess.
+    The cwd scan opens every transcript, which is why the panel passes --session."""
+    paths = _budget_tally().transcript_paths()
+    if session:
+        hits = sorted((p for p in paths if os.path.basename(p) == session + ".jsonl"),
+                      key=os.path.getmtime, reverse=True)
+    else:
+        hits = sorted((p for p in paths
+                       if any(r.get("cwd") == cwd for r in _session_records(p))),
+                      key=os.path.getmtime, reverse=True)
+    if not hits:
+        return None, None
+    return hits[0], _session_records(hits[0])
+
+
+def _git(directory, *args):
+    try:
+        p = subprocess.run(["git", "-C", directory] + list(args),
+                           capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return p.stdout.strip() or None if p.returncode == 0 else None
+
+
+def _git_fields(directory):
+    """(branch, worktree) from the transcript's own directory. Any git failure is
+    null — a gap on the panel beats naming the wrong repo."""
+    branch = _git(directory, "rev-parse", "--abbrev-ref", "HEAD")
+    git_dir = _git(directory, "rev-parse", "--git-dir")
+    common = _git(directory, "rev-parse", "--git-common-dir")
+    worktree = None
+    if git_dir and common:
+        # A main checkout prints ".git" for BOTH and a linked worktree prints two
+        # absolute paths; comparing the raw strings would call every main repo a
+        # worktree, so resolve each against the directory first.
+        def resolved(p):
+            return os.path.abspath(p if os.path.isabs(p)
+                                   else os.path.join(directory, p))
+        if resolved(git_dir) != resolved(common):
+            top = _git(directory, "rev-parse", "--show-toplevel")
+            worktree = os.path.basename(top) if top else None
+    return branch, worktree
+
+
+def _local_hms(iso_z):
+    """A UTC ISO 'Z' stamp as LOCAL HH:MM:SS — the form the status line shows."""
+    if not isinstance(iso_z, str):
+        return None
+    try:
+        dt = datetime.fromisoformat(iso_z.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt.astimezone().strftime("%H:%M:%S")
+
+
+def cmd_session_info(args):
+    """The session's own transcript as the Cost panel's parity payload: Desktop has
+    no status line to cross-check against, so the panel reads the transcript itself.
+    Every field the transcript cannot supply is null, never 0 — on a panel a 0 reads
+    as a measurement rather than a gap."""
+    cwd = args.cwd or os.getcwd()
+    path, recs = _session_transcript(getattr(args, "session", None), cwd)
+    if path is None:
+        what = ("session " + args.session) if args.session else ("cwd " + cwd)
+        print("cost-tracker: session-info found no transcript for " + what, file=sys.stderr)
+        return 1
+    info = dict.fromkeys(SESSION_INFO_KEYS)
+    info.update({"source": "transcript"})
+
+    def newest(kind):
+        return next((r for r in reversed(recs) if r.get("type") == kind), None)
+
+    asst = newest("assistant")
+    if asst is not None:
+        msg = asst.get("message") or {}
+        model, usage = msg.get("model"), (msg.get("usage") or {})
+        if isinstance(model, str):
+            info["model"] = model
+        parts = [usage.get(k) for k in ("input_tokens", "cache_read_input_tokens",
+                                        "cache_creation_input_tokens")]
+        nums = [p for p in parts if isinstance(p, (int, float)) and not isinstance(p, bool)]
+        if nums:
+            info["ctx_tokens"] = sum(nums)
+            if "[1m]" in (info["model"] or ""):
+                info["ctx_pct"] = round(100 * info["ctx_tokens"] / 1_000_000, 1)
+        info["ended_at"] = _local_hms(asst.get("timestamp"))
+    req = (newest("api-request") or {}).get("params") or {}
+    effort = (req.get("output_config") or {}).get("effort")
+    if isinstance(effort, str):
+        info["effort"] = effort
+    # No transcript field carries a rate-window figure: they live in the status
+    # line's own payload, which Desktop never sends.
+    cost = newest("cost-state") or {}
+    for key, field in (("session_usd", "totalCostUSD"),
+                       ("lines_added", "totalLinesAdded"),
+                       ("lines_removed", "totalLinesRemoved")):
+        val = cost.get(field)
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            info[key] = val
+    info["dir"] = next((r["cwd"] for r in reversed(recs) if r.get("cwd")), None)
+    if info["dir"]:
+        info["branch"], info["worktree"] = _git_fields(info["dir"])
+    if getattr(args, "json", False):
+        print(json.dumps(info))
+    else:
+        for key, val in info.items():
+            if val is not None:
+                print(key + ": " + str(val))
+    return 0
+
+
 def cmd_reconstruct(since, until, write=False, as_json=False):
     ki = _key_identity()
     days = reconstruct_days(since, until)
@@ -3627,6 +3764,17 @@ def main(argv=None):
                     help="rebuild the cached no-ledger/classifier estimate and exit "
                          "(the statusline spawns this in the background)")
 
+    si = sub.add_parser("session-info",
+                        help="the session's own transcript as JSON for the Cost panel "
+                             "(model, context, effort, session $, lines, git)")
+    si.add_argument("--session", metavar="ID",
+                    help="transcript session id; default: the newest transcript whose "
+                         "records' cwd is --cwd")
+    si.add_argument("--cwd", metavar="DIR", default=None,
+                    help="directory to match when --session is not given "
+                         "(default: this directory)")
+    si.add_argument("--json", action="store_true")
+
     doc = sub.add_parser("doctor", help="show quarantined records and resolved config")
     doc.add_argument("--json", action="store_true")
 
@@ -3721,6 +3869,11 @@ def main(argv=None):
         if problem:
             print("cost-tracker: " + problem, file=sys.stderr)
             return 2
+    # session-info reads one transcript and nothing else: dispatch before the ledger,
+    # history and estimate pipeline below, which a panel call does not need and must
+    # not be slowed by.
+    if cmd == "session-info":
+        return cmd_session_info(args)
 
     since = getattr(args, "since", None)
     if since:
