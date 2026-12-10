@@ -78,6 +78,12 @@ from datetime import date, datetime, timedelta, timezone
 PROJECTS_DIR = os.environ.get(
     "BUDGET_TALLY_PROJECTS_DIR", os.path.expanduser("~/.claude/projects")
 )
+# Claude Desktop 3P's Cowork tab keeps Claude-Code-format transcripts on the HOST, one tree per
+# VM session: <a>/<b>/<c>/.claude/projects/<proj>/<uuid>.jsonl (audit.jsonl beside .claude/ is
+# not a transcript). The gateway build lives under Claude-3p/, never the older Claude/ dir.
+# COST_TRACKER_COWORK_DIR overrides it and is read per call (see transcript_paths).
+COWORK_DIR = os.path.join(os.path.expanduser("~"), "Library", "Application Support",
+                          "Claude-3p", "local-agent-mode-sessions")
 # 0.12.0: the cap, the fee and the measured gap come from the SAME resolver cost-tracker uses
 # (bin/cost_connection.py), keyed on how this session connects. Before, CAP_USD defaulted to 40 —
 # one gateway key's daily cap — so every subscription, Console-key and Bedrock user was warned
@@ -353,7 +359,7 @@ PRICES_URL = os.environ.get(
     "COST_TRACKER_PRICES_URL",
     "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json")
 PRICE_RECHECK_S = 24 * 3600
-_FAMILY_RE = re.compile(r"^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?$")
+_FAMILY_RE = re.compile(r"^claude-(opus|sonnet|haiku|fable)(?:-(\d+)(?:-(\d{1,2}))?)?$")
 # claude-* ids priced by ASSUMPTION during this run, and every model id tally() met. The
 # SessionStart path hands the latter to the background sync, which itself filters down to ids
 # that are not already known — so a day with only known models spawns nothing.
@@ -384,7 +390,8 @@ def _family_version(model):
     m = _FAMILY_RE.match(model or "")
     if not m:
         return None
-    return m.group(1), (int(m.group(2)), int(m.group(3) or 0))
+    # a bare alias (claude-sonnet, Cowork's id) is version (0, 0): it never outranks a real one
+    return m.group(1), (int(m.group(2) or 0), int(m.group(3) or 0))
 
 
 def assumed_pricing(model):
@@ -888,6 +895,23 @@ def current_session_path():
     return candidate if os.path.isfile(candidate) else None
 
 
+def transcript_paths():
+    """Every transcript this machine holds: ~/.claude/projects (terminal + desktop Code tab)
+    plus the Cowork host trees. A missing Cowork root adds nothing; COST_TRACKER_COWORK_DIR set
+    to something that is not a directory raises, naming it (an explicit override never falls
+    through to the default)."""
+    override = os.environ.get("COST_TRACKER_COWORK_DIR")
+    if override and not os.path.isdir(override):
+        raise ValueError("COST_TRACKER_COWORK_DIR is not a directory: " + override)
+    cowork = override or COWORK_DIR
+    out = glob.glob(os.path.join(PROJECTS_DIR, "**", "*.jsonl"), recursive=True)
+    if os.path.isdir(cowork):
+        out += [p for p in glob.glob(os.path.join(cowork, "**", ".claude", "projects", "**",
+                                                  "*.jsonl"), recursive=True)
+                if os.path.basename(p) != "audit.jsonl"]
+    return out
+
+
 def files_modified_today():
     """Pre-filter by mtime (UTC date) to bound how many files tally() has to open.
     Widened to include yesterday's mtime too — a file can still be mid-write (mtime
@@ -895,7 +919,7 @@ def files_modified_today():
     session; tally() re-filters by each record's own timestamp, so this is just an
     inclusive candidate set, not the actual cutoff."""
     out = []
-    for path in glob.glob(os.path.join(PROJECTS_DIR, "**", "*.jsonl"), recursive=True):
+    for path in transcript_paths():
         try:
             mtime = datetime.fromtimestamp(os.path.getmtime(path), tz=timezone.utc).date().isoformat()
         except OSError:
@@ -946,6 +970,13 @@ def tally(paths, day=None, skip_sids=None):
     same session is $0 in the ledger and would be $14 here."""
     usage = defaultdict(lambda: defaultdict(int))
     unknown_models = set()
+    # ONE API RESPONSE, MANY RECORDS. Claude Code writes an assistant record per content
+    # block (thinking, text, each tool_use) and every one repeats the response's full
+    # `usage`. Summing records therefore multiplies spend by the block count: 865ca06a on
+    # 2026-09-26 reconstructed to $22.09 against its authoritative $9.96. Price each
+    # message.id once — across ALL files of this call, because Cowork re-adopts a VM session
+    # by copying its transcript into a second tree (same ids, two files).
+    seen_ids = set()
     for path in set(paths):
         if skip_sids and _session_id_of(path) in skip_sids:
             continue
@@ -953,12 +984,6 @@ def tally(paths, day=None, skip_sids=None):
             f = open(path, "r", errors="ignore")
         except OSError:
             continue
-        # ONE API RESPONSE, MANY RECORDS. Claude Code writes an assistant record per content
-        # block (thinking, text, each tool_use) and every one repeats the response's full
-        # `usage`. Summing records therefore multiplies spend by the block count: 865ca06a on
-        # 2026-09-26 reconstructed to $22.09 against its authoritative $9.96. Price each
-        # message.id once.
-        seen_ids = set()
         with f:
             for line in f:
                 line = line.strip()
@@ -1150,7 +1175,7 @@ def estimate_classifier_usd(paths, day=None, skip_sids=None):
 def paths_for_day(day):
     """Transcripts that can hold records for `day` (mtime on `day` or later)."""
     out = []
-    for path in glob.glob(os.path.join(PROJECTS_DIR, "**", "*.jsonl"), recursive=True):
+    for path in transcript_paths():
         try:
             mtime = datetime.fromtimestamp(os.path.getmtime(path), tz=timezone.utc).date().isoformat()
         except OSError:

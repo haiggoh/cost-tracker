@@ -3,7 +3,17 @@ import os
 import pathlib
 import sys
 
+import pytest
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_cowork(tmp_path_factory, monkeypatch):
+    """Every test reads an EMPTY Cowork root unless it sets its own: budget-tally reads the
+    override per call, so without this the user's real Claude-3p transcripts leak into every
+    estimate in the suite."""
+    monkeypatch.setenv("COST_TRACKER_COWORK_DIR", str(tmp_path_factory.mktemp("cowork-none")))
 
 
 def _load():

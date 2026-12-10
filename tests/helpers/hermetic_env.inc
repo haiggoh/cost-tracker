@@ -21,3 +21,6 @@ unset ANTHROPIC_BASE_URL \
       CLAUDE_PLUGINS_DIR CLAUDE_PLUGIN_ROOT \
       LA_REMOTE_PROXY_PORT_MIN LA_REMOTE_PROXY_PORT_MAX \
       LA_IDENTITY_BIN LA_RAM_BIN LA_TOKRATE_BIN LA_SESSION_ID
+# 0.29.0: transcripts also come from the Cowork host trees (Claude-3p); an empty dir keeps the
+# user's real Cowork sessions out of every estimate (unset would fall back to the real one).
+COST_TRACKER_COWORK_DIR="$(mktemp -d)"; export COST_TRACKER_COWORK_DIR
