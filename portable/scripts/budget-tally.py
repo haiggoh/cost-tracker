@@ -975,9 +975,10 @@ def tally(paths, day=None, skip_sids=None):
     # `usage`. Summing records therefore multiplies spend by the block count: 865ca06a on
     # 2026-09-26 reconstructed to $22.09 against its authoritative $9.96. Price each
     # message.id once — across ALL files of this call, because Cowork re-adopts a VM session
-    # by copying its transcript into a second tree (same ids, two files).
+    # by copying its transcript into a second tree (same ids, two files). Sorted, so when two
+    # copies disagree the same one wins on every run.
     seen_ids = set()
-    for path in set(paths):
+    for path in sorted(set(paths)):
         if skip_sids and _session_id_of(path) in skip_sids:
             continue
         try:
