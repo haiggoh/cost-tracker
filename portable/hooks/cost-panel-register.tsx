@@ -1,57 +1,47 @@
-// cost-panel mod — a dedicated pane showing the shared budget snapshot, rendered
-// from the SAME cached snapshot the statusline/CLI/warnings consume (0.21.3+).
-// No MCP server: the mod execs the bundled read-only inspector directly.
-// Works wherever the engine seats plugin panes: Claude Code terminal, the Claude
-// desktop app's Code tab, and ChatGPT desktop's Codex mode where mods run.
+// cost-panel mod — a pane that replaces the status line's spend rows in the terminal
+// TUI: today's spend against each key's own cap, from `cost-tracker statusline --fast
+// --json` (the status line's own producer). No MCP server, no inference. Works wherever
+// the engine seats plugin panes: Claude Code terminal, the Claude desktop app's Code tab,
+// and ChatGPT desktop's Codex mode where mods run.
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
-import { glanceRow, panelRows, type SnapshotReply } from './cost-panel-view'
+import { glanceRow, panelRows, parseStatusline, STATUSLINE_ARGV, type Reply } from './cost-panel-view'
 
 const PANE = 'cost-panel'
 const REFRESH_MS = 30_000 // only while the pane is mounted; one in-flight max
-const PANE_ROWS = 12
+const PANE_ROWS = 14
 const LAYOUT_DIRS = ['bin', 'scripts'] as const // marketplace vs portable layout
 
-const snap = atom({ plugin: 'cost-tracker', key: 'cost-panel-snapshot' } as const, null as SnapshotReply | null)
+const snap = atom({ plugin: 'cost-tracker', key: 'cost-panel-snapshot' } as const, null as Reply | null)
 const refreshing = atom({ plugin: 'cost-tracker', key: 'cost-panel-refreshing' } as const, false)
 const lastRefresh = atom({ plugin: 'cost-tracker', key: 'cost-panel-last-refresh' } as const, 0)
 
-// The inspector lives in bin/ (marketplace layout) or scripts/ (portable layout).
-const cli = async ($: EngineInterface, args: string[]) => {
+// The CLI lives in bin/ (marketplace layout) or scripts/ (portable layout).
+const load = async ($: EngineInterface): Promise<Reply> => {
   const runs = await Promise.all(LAYOUT_DIRS.map(dir =>
     $.process
-      .run(['python3', `${$.plugin.root}/${dir}/shared_snapshot.py`, ...args])
+      .run(['python3', `${$.plugin.root}/${dir}/cost-tracker`, ...STATUSLINE_ARGV])
       .catch(() => null)))
-  return runs.find(r => r !== null && r.exitCode === 0) ?? null
+  const ran = runs.find(r => r !== null && r.exitCode === 0)
+  return ran ? parseStatusline(ran.stdout) : { data: null, error: 'cost-tracker statusline failed — run it in a shell to see why' }
 }
 
-const load = async ($: EngineInterface): Promise<SnapshotReply> => {
-  const ran = await cli($, ['--json'])
-  if (!ran || ran.exitCode !== 0) {
-    return { snapshot: null, error: 'no shared scope configured or no cached snapshot yet — run cost-tracker report --combined' }
-  }
-  try {
-    return JSON.parse(ran.stdout) as SnapshotReply
-  } catch {
-    return { snapshot: null, error: 'snapshot cache unreadable (INCOMPLETE)' }
-  }
+// read() and update() are ASYNC: an unawaited read() is a Promise, which is truthy and has no
+// fields — the 0.28.1 pane read "no snapshot available" and its refresh guard never let a
+// refresh run, while every call succeeded.
+const reload = async ($: EngineInterface) => {
+  const next = await load($)
+  await update($, snap, () => next)
 }
 
 const refresh = async ($: EngineInterface) => {
-  if (read($, refreshing)) return // one in-flight refresh max
-  update($, refreshing, () => true)
+  if (await read($, refreshing)) return // one in-flight refresh max
+  await update($, refreshing, () => true)
   try {
-    // Bounded producer path (no inference): rebuild the cached snapshot for today.
-    // Probe both layouts like cli() does — in the portable layout only scripts/ exists.
-    const runs = await Promise.all(LAYOUT_DIRS.map(dir =>
-      $.process
-        .run(['python3', `${$.plugin.root}/${dir}/cost-tracker`, 'statusline', '--refresh-shared'])
-        .catch(() => null)))
-    void runs
-    update($, lastRefresh, () => Date.now())
-    update($, snap, () => load($) as never)
+    await update($, lastRefresh, () => Date.now())
+    await reload($)
   } finally {
-    update($, refreshing, () => false)
+    await update($, refreshing, () => false)
   }
 }
 
@@ -59,21 +49,21 @@ export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'cost-panel',
-      description: 'Open/close the shared budget cost panel (same snapshot as the statusline)',
+      description: 'Open/close the cost panel (per-key spend against each key\'s cap, as the statusline)',
     })
     // Seat-aware launch (user 2026-11-22): the engine's session.start event carries the
     // surface. Desktop apps (Claude desktop Code tab, ChatGPT desktop Codex mode where
     // mods run) get the pane ON by default; the terminal TUI keeps it optional —
     // /cost-panel opens it on demand there.
     if (e.surface === 'desktop') {
-      update($, snap, () => load($) as never)
+      await reload($)
       await $.ui.open({ id: PANE, title: 'Cost', rows: PANE_ROWS })
     }
     return next(e)
   })
 
   on('command.run', { command: 'cost-panel' }, async ($, e) => {
-    update($, snap, () => load($) as never)
+    await reload($)
     const panes = await $.ui.panes()
     if (panes.some(p => p.id === PANE)) {
       await $.ui.close({ id: PANE })
@@ -87,9 +77,9 @@ export const register: Register = (on) => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Button, Text } = await $.ui.resolve(e)
-    const reply = read($, snap) ?? { snapshot: null, error: 'loading…' }
+    const reply = (await read($, snap)) ?? { data: null, error: 'loading…' }
     // Refresh at most every REFRESH_MS and only while mounted; never a standing poller.
-    if (!read($, refreshing) && Date.now() - read($, lastRefresh) > REFRESH_MS) {
+    if (!(await read($, refreshing)) && Date.now() - (await read($, lastRefresh)) > REFRESH_MS) {
       void refresh($)
     }
     // A desktop widget is a glance: clicks may not reach it, so no refresh button.
@@ -109,7 +99,7 @@ export const register: Register = (on) => {
             void refresh($)
           }}
         >
-          refresh snapshot (bounded, no inference)
+          refresh (no inference)
         </Button>
       </Box>
     )
