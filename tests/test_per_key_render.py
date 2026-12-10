@@ -1,11 +1,8 @@
 """Per-key aggregation and rendering (spec decisions 6, 7, 8): collect() splits
 today's cloud spend by paying-key hint with an explicit unattributed remainder;
 the statusline shows every key against its own cap; report shows per-key rows
-plus the unattributed line; the legacy joyia-shared scope is retired by a
-VISIBLE migration; `cost-tracker keys` exposes the same data as JSON.
+plus the unattributed line; `cost-tracker keys` exposes the same data as JSON.
 """
-import importlib.machinery
-import importlib.util
 import json
 import os
 import pathlib
@@ -15,17 +12,6 @@ import pytest
 from conftest import load_ct
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-
-
-def _load_ss():
-    loader = importlib.machinery.SourceFileLoader(
-        "shared_snapshot_under_test", str(ROOT / "bin" / "shared_snapshot.py"))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    mod.__dict__["COST_TRACKER_CONFIG_DIR"] = None  # read via param below
-    loader.exec_module(mod)
-    return mod
 
 
 def _load(tmp_path):
@@ -174,26 +160,6 @@ def test_render_table_has_per_key_section_and_unattributed(tmp_path):
     assert "unattributed" in out and "2.00" in out
 
 
-def test_budget_scopes_joyia_shared_migrates_visibly(tmp_path):
-    ss = _load_ss()
-    cfg = tmp_path / "config"
-    cfg.mkdir()
-    (cfg / "budget-scopes.json").write_text(json.dumps(
-        {"scopes": [{"id": "joyia-shared", "label": "JoyIA shared key"}]}))
-    assert ss.read_scopes(str(cfg)) == []
-    doc = json.loads((cfg / "budget-scopes.json").read_text())
-    assert doc["scopes"] == []
-    assert doc["retired_scopes"][0]["id"] == "joyia-shared"
-    assert "per-key" in doc["retired_scopes"][0]["reason"]
-    assert (cfg / "migrations.log").exists()
-    with pytest.raises(ValueError):
-        ss.resolve_scope("joyia-shared", str(cfg))
-    # idempotent: second read does not rewrite
-    mtime = (cfg / "budget-scopes.json").stat().st_mtime
-    assert ss.read_scopes(str(cfg)) == []
-    assert (cfg / "budget-scopes.json").stat().st_mtime == mtime
-
-
 def test_multi_day_report_never_says_cap_reached(tmp_path):
     """Caps are daily: a --week sum above the cap must not print CAP REACHED."""
     ct, _ = _load(tmp_path)
@@ -218,22 +184,15 @@ def test_multi_day_report_never_says_cap_reached(tmp_path):
     assert "30.00/$40" in ct.render_table(data1)
 
 
-def test_per_key_segment_wins_over_configured_scope(tmp_path, monkeypatch):
-    """Precedence pinned: hinted ledger rows -> per-key segment even when a
-    (non-retired) shared scope is also configured."""
+def test_per_key_segment_renders(tmp_path, monkeypatch):
+    """The per-key segment renders from the hinted ledger rows."""
     ct, _ = _load(tmp_path)
     monkeypatch.setenv("COST_TRACKER_STATUSLINE_KEYS", "all")
     _write_cap(ct, {"aaaa": A})
     _write_ledger(tmp_path, {"s1": "2026-09-03 7.5 2.5 k=aaaa"})
-    cfg = pathlib.Path(ct.CONFIG_DIR)
-    cfg.mkdir(parents=True, exist_ok=True)
-    (cfg / "budget-scopes.json").write_text(json.dumps(
-        {"scopes": [{"id": "test-shared", "label": "Test"}]}))
     data = ct.collect("today", fast=True)
-    data["shared_snapshot"] = {"primary_amount_usd": 99.0, "cap_usd": 100.0}
     out = ct.render_statusline(data)
     assert out.startswith("today: Fake-A $5.00/$40")
-    assert "99.00" not in out
 
 
 def test_keys_subcommand_json(tmp_path, capsys):

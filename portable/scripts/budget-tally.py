@@ -1206,31 +1206,6 @@ SIDE_SPENDERS = (
 _SIDE_LABEL = {s["id"]: s["label"] for s in SIDE_SPENDERS}
 LAST_BY_SOURCE = {}   # set by compute(); read by format_line
 LAST_RECON_LINES = {}   # set by compute(); permanent reconstructed lines, read by format_line
-LAST_SHARED_SNAP = None   # set by compute(); the shared-scope snapshot, read by format_line
-
-
-def _shared_snapshot_today():
-    """The cached shared-scope snapshot for TODAY, or None. When one shared budget
-    scope is configured and its snapshot is fresh, that snapshot's primary amount is
-    what the daily cap actually measures against (every endpoint on the same access),
-    so the warning consumes it instead of the Claude-only ledger sum. Missing, stale,
-    unconfigured or unreadable -> None: the warning then keeps its local figure and
-    never presents a combined amount as verified. Never raises."""
-    try:
-        import importlib.util
-        path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "shared_snapshot.py")
-        spec = importlib.util.spec_from_file_location("shared_snapshot", path)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        scope = mod.resolve_scope(None, config_dir=CONFIG_DIR)
-        if scope is None:
-            return None
-        snap = mod.read_cached_snapshot(scope["id"], TODAY, config_dir=CONFIG_DIR)
-        if snap is None or mod.is_stale(snap):
-            return None
-        return snap
-    except Exception:
-        return None
 
 
 def _remember_dirs():
@@ -1565,21 +1540,14 @@ def compute():
     recon_total += recon_lines_total
 
     total = ledger_total + recon_total
-    # When a fresh shared-scope snapshot exists, its primary amount is what the daily
-    # cap measures against (every endpoint on the same access), so cap arithmetic uses
-    # it; format_line labels the line accordingly and applies no further markup to it.
-    global LAST_SHARED_SNAP
-    LAST_SHARED_SNAP = _shared_snapshot_today()
-    if LAST_SHARED_SNAP is not None and LAST_SHARED_SNAP.get("primary_amount_usd") is not None:
-        total = float(LAST_SHARED_SNAP["primary_amount_usd"])
     priced_any = recon_priced or bool(ledger)
     # 0.25.2: on a gateway the cap is PER KEY, so measure it against this session's key
     # slice (LAST_BY_KEY from the merged records' k= attribution), never against every
-    # key's sum — that produced false >100% alarms (2026-11-28). With a shared-scope
-    # snapshot or no hinted rows at all, the aggregate keeps the old meaning.
+    # key's sum — that produced false >100% alarms (2026-11-28). With no hinted rows
+    # at all, the aggregate keeps the old meaning.
     global LAST_CAP_TOTAL
     LAST_CAP_TOTAL = total
-    if CAP_IS_PER_KEY and LAST_SHARED_SNAP is None and (LAST_BY_KEY or LAST_EST_BY_KEY):
+    if CAP_IS_PER_KEY and (LAST_BY_KEY or LAST_EST_BY_KEY):
         # the key's ledger slice PLUS its desktop transcript estimate (0.29.0): both are on
         # the key the gateway caps
         LAST_CAP_TOTAL = (LAST_BY_KEY.get(CURRENT_KEY_HINT, 0.0)
@@ -1704,7 +1672,7 @@ def format_line(total, pct, remaining, unknown_models, session_scope,
     if unknown_models:
         note = f" (unpriced model(s) excluded: {', '.join(sorted(unknown_models))})"
     key_note = ""
-    if CAP_IS_PER_KEY and LAST_BY_KEY and LAST_SHARED_SNAP is None:
+    if CAP_IS_PER_KEY and LAST_BY_KEY:
         rows = [f"{_hint_display(h)} ${amt:.2f}"
                 for h, amt in sorted(LAST_BY_KEY.items(), key=lambda kv: -kv[1])]
         if LAST_UNATTRIBUTED > 0:
@@ -1715,22 +1683,6 @@ def format_line(total, pct, remaining, unknown_models, session_scope,
     # Report the basis honestly: authoritative ledger vs token reconstruction
     # (reconstruction over-counts, so flag when any is mixed in).
     basis = _basis_wording(ledger_total, recon_total, LAST_RECON_LINES) + _ledger_source_note()
-    snap = LAST_SHARED_SNAP
-    if snap and snap.get("primary_amount_usd") is not None:
-        # One snapshot generation, same as the statusline/CLI: the shared-access day
-        # amount, labelled, never re-marked-up here (the snapshot is already combined).
-        amt = float(snap["primary_amount_usd"])
-        label = f"shared {snap.get('scope_label')} snapshot ({snap.get('scope_id')}, {snap.get('day_utc')})"
-        incomplete = "" if snap["coverage"]["complete"] else " INCOMPLETE"
-        reached = " CAP REACHED" if snap.get("budget_state") == "cap-reached" else ""
-        if not CAP_USD:
-            return (f"budget-tally: today's spend ({session_scope}) ≈ ${amt:.2f} "
-                    f"({label}{incomplete}{reached}; no cap known){note}")
-        pct_snap = amt / EFFECTIVE_CAP_USD if EFFECTIVE_CAP_USD else 0.0
-        prefix = (f"⚠️ WARNING — {pct_snap * 100:.0f}% of daily cap used: "
-                  if warn and pct_snap >= WARN_PCT else "budget-tally: ")
-        return (f"{prefix}today's spend ({session_scope}) ≈ ${amt:.2f} of ${CAP_USD:.0f} cap "
-                f"(~${CAP_USD - amt:.2f} left) — {label}{incomplete}{reached}{note}")
     kind = CONNECTION.get("kind") or ""
     if not CAP_USD:
         # No dollar cap applies to this connection (subscription windows, a Console key's
