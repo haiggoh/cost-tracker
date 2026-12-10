@@ -142,3 +142,84 @@ def test_no_hinted_rows_at_all_keeps_the_aggregate(tmp_path, monkeypatch, capsys
     assert bt.LAST_CAP_TOTAL == pytest.approx(42.0)
     total, pct, *_ = bt.compute()
     assert pct == pytest.approx(42.0 / bt.EFFECTIVE_CAP_USD)
+
+
+# --- 0.29.0 Task 4: desktop Code-tab and Cowork estimates count on the desktop key ---------
+
+import os as _os
+from datetime import datetime as _dt, timezone as _tz
+
+
+def _transcript(path, entrypoint, sid, mid, inp=1000, out=100):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rec = {"type": "assistant", "entrypoint": entrypoint, "sessionId": sid,
+           "timestamp": TODAY + "T10:00:00Z",
+           "message": {"id": mid, "model": "claude-sonnet-5-5",
+                       "usage": {"input_tokens": inp, "output_tokens": out}}}
+    path.write_text(json.dumps({"type": "user", "entrypoint": entrypoint, "sessionId": sid})
+                    + "\n" + json.dumps(rec) + "\n")
+    noon = _dt.fromisoformat(TODAY + "T12:00:00+00:00").timestamp()
+    _os.utime(path, (noon, noon))
+    return path
+
+
+def _three_surfaces(tmp_path, monkeypatch):
+    """One Code-tab, one Cowork and one SDK transcript, each with its own spend."""
+    cowork = tmp_path / "cowork"
+    monkeypatch.setenv("COST_TRACKER_COWORK_DIR", str(cowork))
+    code = _transcript(tmp_path / "projects" / "-Users-x-p" / "c0de0000.jsonl",
+                       "claude-desktop-3p", "c0de0000", "msg_bdrk_code", inp=1000)
+    cw = _transcript(cowork / "a" / "b" / "c" / ".claude" / "projects" / "session" / "c0c0.jsonl",
+                     "local-agent", "c0c0", "msg_bdrk_cowork", inp=2000)
+    sdk = _transcript(tmp_path / "projects" / "-Users-x-p" / "5d50000.jsonl",
+                      "sdk-cli", "5d50000", "msg_bdrk_sdk", inp=4000)
+    return code, cw, sdk
+
+
+def _usd(bt, path):
+    return bt._price(bt.tally([str(path)], day=TODAY)[0])[0]
+
+
+def test_desktop_estimate_lands_on_desktop_hint(tmp_path, monkeypatch):
+    bt = _load(tmp_path, monkeypatch)
+    code, cw, sdk = _three_surfaces(tmp_path, monkeypatch)
+    monkeypatch.setattr(bt, "desktop_key_hint", lambda: "6fWQ")
+    by_hint, unattributed = bt.estimate_by_key(bt.paths_for_day(TODAY), day=TODAY)
+    assert set(by_hint) == {"6fWQ"}
+    assert by_hint["6fWQ"] == pytest.approx(_usd(bt, code) + _usd(bt, cw), abs=1e-4)
+    assert unattributed == pytest.approx(_usd(bt, sdk), abs=1e-4)      # SDK: never guessed
+    assert _usd(bt, sdk) > 0 and _usd(bt, code) > 0 and _usd(bt, cw) > 0
+
+
+def test_estimate_split_invariant(tmp_path, monkeypatch):
+    bt = _load(tmp_path, monkeypatch)
+    _three_surfaces(tmp_path, monkeypatch)
+    monkeypatch.setattr(bt, "desktop_key_hint", lambda: "6fWQ")
+    e = bt.estimate_day(TODAY, set())
+    assert e["uncovered_usd"] > 0
+    assert (sum(e["uncovered_by_key"].values()) + e["uncovered_unattributed_usd"]
+            == pytest.approx(e["uncovered_usd"], abs=1e-4))
+
+
+def test_desktop_hint_unknown_all_unattributed(tmp_path, monkeypatch):
+    bt = _load(tmp_path, monkeypatch)
+    _three_surfaces(tmp_path, monkeypatch)
+    monkeypatch.setattr(bt, "desktop_key_hint", lambda: None)
+    e = bt.estimate_day(TODAY, set())
+    assert e["uncovered_by_key"] == {}
+    assert e["uncovered_unattributed_usd"] == pytest.approx(e["uncovered_usd"], abs=1e-4)
+
+
+def test_surface_of_reads_the_entrypoint(tmp_path, monkeypatch):
+    bt = _load(tmp_path, monkeypatch)
+    code, cw, sdk = _three_surfaces(tmp_path, monkeypatch)
+    assert (bt.surface_of(str(code)), bt.surface_of(str(cw)), bt.surface_of(str(sdk))) == \
+        ("desktop", "desktop", "other")
+
+
+def test_budget_tally_cap_total_includes_estimate_for_current_hint(tmp_path, monkeypatch):
+    bt = _load(tmp_path, monkeypatch, ledger=TWO_KEYS)
+    code, cw, _sdk = _three_surfaces(tmp_path, monkeypatch)
+    monkeypatch.setattr(bt, "desktop_key_hint", lambda: "abcd")      # desktop pays with abcd
+    bt.compute()
+    assert bt.LAST_CAP_TOTAL == pytest.approx(30.0 + _usd(bt, code) + _usd(bt, cw), abs=1e-4)

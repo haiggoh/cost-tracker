@@ -1840,6 +1840,10 @@ def estimate_unseen(days, covered_sids, fast=False):
             # Outside-process spend, per named source (see budget-tally SIDE_SPENDERS). Only the
             # part with no transcript (outside_usd) is new money; the rest labels uncovered_usd.
             out["outside_usd"] += e.get("outside_usd", 0.0)
+            # the desktop surfaces' slice, per paying key (budget-tally._estimate_split)
+            ubk = out["uncovered_by_key"] = dict(out.get("uncovered_by_key") or {})
+            for h, v in (e.get("uncovered_by_key") or {}).items():
+                ubk[h] = round(ubk.get(h, 0.0) + v, 4)
             by = out["by_source"] = dict(out["by_source"])
             for sid, v in (e.get("by_source") or {}).items():
                 acc = by.setdefault(sid, {"label": v["label"], "usd": 0.0, "basis": v["basis"],
@@ -1935,6 +1939,13 @@ def collect(period="today", since=None, fast=False, days=None, ndays=None,
 
     cloud_total = sum(s["period_usd"] for s in sessions.values())
     est = estimate_unseen(days, {sid for (sid, _d) in per_session_day}, fast=fast)
+    # 0.29.0: desktop Code-tab/Cowork transcripts have no ledger line, so their estimate is
+    # the only figure for the key they bill. It is COUNTED on that key (key_row_total) and the
+    # key gets a visible row even at a $0 ledger floor.
+    # shortcut: the desktop key is its CURRENT one; a mid-day switch books the day to it.
+    by_key_estimated = {h: v for h, v in (est.get("uncovered_by_key") or {}).items() if h}
+    for h in by_key_estimated:
+        by_key.setdefault(h, 0.0)
     local_sessions = [sid for sid, s in sessions.items() if s["axis"] == "local"]
     zero_sessions = [sid for sid, s in sessions.items() if s["axis"] == "zero"]
     reset_sessions = [sid for sid, s in sessions.items() if s["reset_anchored"]]
@@ -2074,6 +2085,7 @@ def collect(period="today", since=None, fast=False, days=None, ndays=None,
                      for sid, s in sorted(sessions.items())},
         "by_key": {h: round(v, 4) for h, v in sorted(by_key.items())},
         "by_key_inferred": {h: round(v, 4) for h, v in sorted(by_key_inferred.items())},
+        "by_key_estimated": {h: round(v, 4) for h, v in sorted(by_key_estimated.items())},
         "unattributed_usd": round(unattributed, 4),
         "key_caps": key_caps,
         "key_labels": key_labels,
@@ -2706,6 +2718,13 @@ def render_table(data, short_ids=True):
     return "\n".join(lines)
 
 
+def key_row_total(data, hint):
+    """A key's day figure at list price: its ledger slice + its transcript estimate (desktop
+    surfaces). EVERY per-key renderer and cap verdict reads this, so they cannot disagree."""
+    return ((data.get("by_key") or {}).get(hint, 0.0)
+            + (data.get("by_key_estimated") or {}).get(hint, 0.0))
+
+
 def render_key_rows(data, indent="  "):
     """Per-key rows shared by `report` and `keys` (0.26.0). Each figure is this machine's
     ledger on the GATEWAY axis (list x markup — the axis the cap and the refusal are on),
@@ -2717,10 +2736,11 @@ def render_key_rows(data, indent="  "):
     inferred_only = (data.get("by_key_inferred") or {})
     # a hint with ONLY inferred spend (Codex-only day, no gateway row for that key)
     # still gets a $0.00 gateway row — visible, never cap-compared
-    for h in inferred_only:
+    for h in list(inferred_only) + list(data.get("by_key_estimated") or {}):
         by_key.setdefault(h, 0.0)
     if not by_key:
         return []
+    by_key = {h: key_row_total(data, h) for h in by_key}
     caps = data.get("key_caps") or {}
     klabels = data.get("key_labels") or {}
     refused = data.get("key_refusals") or {}
@@ -2749,6 +2769,10 @@ def render_key_rows(data, indent="  "):
             else:
                 row += f"   gateway: refused at ${ref['cost_usd']:.2f} ({ref['at']})"
         rows.append(row)
+        est = (data.get("by_key_estimated") or {}).get(h, 0.0) * markup
+        if est > 0:
+            rows.append(f"{indent}    of which estimated ${est:.2f} (desktop transcripts, "
+                        "no ledger line)")
         inf = (data.get("by_key_inferred") or {}).get(h, 0.0) * markup
         if inf > 0:
             rows.append(f"{indent}    of which inferred ${inf:.2f}")
@@ -2840,7 +2864,8 @@ def render_statusline(data):
     # Per-key segment (spec decision 6): every key used today against its OWN cap,
     # biggest spend first. No hints at all -> the legacy single-figure path below
     # (non-gateway users are unchanged).
-    by_key = data.get("by_key") or {}
+    by_key = {h: key_row_total(data, h)
+              for h in set(data.get("by_key") or {}) | set(data.get("by_key_estimated") or {})}
     if by_key:
         markup = float(data.get("markup") or MARKUP_IDENTITY)
         caps = data.get("key_caps") or {}
@@ -3904,6 +3929,7 @@ def main(argv=None):
         out = {"registry": ki.load_registry(CONFIG_DIR),
                "by_key": data.get("by_key") or {},
                "by_key_inferred": data.get("by_key_inferred") or {},
+               "by_key_estimated": data.get("by_key_estimated") or {},
                "unattributed_usd": data.get("unattributed_usd"),
                "caps": data.get("key_caps") or {},
                "labels": data.get("key_labels") or {},

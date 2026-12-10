@@ -455,3 +455,79 @@ def test_statusline_invalid_keys_setting_is_visible_not_silent(tmp_path, monkeyp
 def test_short_labels_strip_only_a_shared_prefix(tmp_path, labels, expected):
     ct, _ = _load(tmp_path)
     assert ct.short_key_labels(labels) == expected
+
+
+# --- 0.29.0 Task 4: the estimated slice is COUNTED on its key, in every renderer -----------
+
+def _est_data(**over):
+    d = {"by_key": {"6fWQ": 2.0}, "by_key_estimated": {"6fWQ": 1.0}, "markup": 1.1,
+         "period_days_utc": ["d"], "key_caps": {"6fWQ": {"cap_usd": 40.0, "approx": False}},
+         "key_labels": {"6fWQ": "Joyia-Code3"}, "unattributed_usd": 0.0}
+    d.update(over)
+    return d
+
+
+def test_key_row_shows_estimated_slice(tmp_path):
+    ct, _ = _load(tmp_path)
+    rows = ct.render_key_rows(_est_data())
+    assert any("Joyia-Code3" in r and "$   3.30/$40" in r for r in rows), rows
+    assert any("of which estimated $1.10" in r for r in rows), rows
+
+
+def test_key_row_total_sums_ledger_and_estimate(tmp_path):
+    ct, _ = _load(tmp_path)
+    assert ct.key_row_total(_est_data(), "6fWQ") == pytest.approx(3.0)
+    assert ct.key_row_total({"by_key_estimated": {"zzzz": 1.5}}, "zzzz") == pytest.approx(1.5)
+
+
+def test_cap_reached_counts_estimated(tmp_path):
+    ct, _ = _load(tmp_path)
+    rows = ct.render_key_rows(_est_data(by_key={"6fWQ": 30.0}, by_key_estimated={"6fWQ": 11.0},
+                                        markup=1.0))
+    assert any("CAP REACHED" in r for r in rows), rows
+
+
+def test_statusline_per_key_matches_report_rows(tmp_path, monkeypatch):
+    import re
+    ct, _ = _load(tmp_path)
+    monkeypatch.setenv("COST_TRACKER_STATUSLINE_KEYS", "all")
+    _write_cap(ct, {"aaaa": A})
+    _write_ledger(tmp_path, {"s1": "2026-09-03 7.5 2.5 k=aaaa"})
+    data = ct.collect("today", fast=True)
+    data["by_key_estimated"] = {"aaaa": 1.25}
+    line = ct.render_statusline(data)
+    rows = ct.render_key_rows(data)
+    sl = float(re.search(r"Fake-A \$([0-9.]+)", line).group(1))
+    rk = float(re.search(r"Fake-A\s+\$\s*([0-9.]+)", "\n".join(rows)).group(1))
+    assert sl == rk == pytest.approx(round((5.0 + 1.25) * float(data["markup"]), 2))
+
+
+def test_collect_estimate_lands_on_desktop_key(tmp_path, monkeypatch):
+    """The whole seam: a Code-tab transcript with no ledger line -> collect() -> by_key row."""
+    ct, _ = _load(tmp_path)
+    proj = pathlib.Path(os.environ["COST_TRACKER_PROJECTS_DIR"]) / "-Users-x-p"
+    proj.mkdir(parents=True)
+    (proj / "d35k0000.jsonl").write_text("\n".join(json.dumps(r) for r in (
+        {"type": "user", "entrypoint": "claude-desktop-3p", "sessionId": "d35k0000"},
+        {"type": "assistant", "entrypoint": "claude-desktop-3p", "sessionId": "d35k0000",
+         "timestamp": "2026-09-03T10:00:00Z",
+         "message": {"id": "msg_bdrk_d", "model": "claude-sonnet-5-5",
+                     "usage": {"input_tokens": 100000, "output_tokens": 1000}}})) + "\n")
+    bt = ct._budget_tally()
+    monkeypatch.setattr(bt, "desktop_key_hint", lambda: "6fWQ")
+    data = ct.collect("today")
+    assert data["by_key_estimated"]["6fWQ"] == pytest.approx(data["estimated_uncovered_usd"])
+    assert data["by_key_estimated"]["6fWQ"] > 0
+    assert data["by_key"]["6fWQ"] == 0.0                 # visible row, ledger floor zero
+
+
+def test_keys_json_carries_the_estimated_slice(tmp_path, capsys, monkeypatch):
+    ct, _ = _load(tmp_path)
+    monkeypatch.setattr(ct, "estimate_unseen", lambda *a, **k: {
+        "uncovered_usd": 1.5, "uncovered_sessions": ["d"], "classifier_usd": 0.0,
+        "classifier_calls": 0, "outside_usd": 0.0, "by_source": {}, "total_usd": 1.5,
+        "source": "estimated", "uncovered_by_key": {"6fWQ": 1.5}})
+    assert ct.main(["keys", "--json"]) == 0
+    js = json.loads(capsys.readouterr().out)
+    assert js["by_key_estimated"] == {"6fWQ": 1.5}
+    assert js["by_key"]["6fWQ"] == 0.0

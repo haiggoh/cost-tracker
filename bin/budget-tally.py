@@ -178,6 +178,7 @@ CAP_IS_PER_KEY = bool(CAP_USD) and CONNECTION.get("cap_kind") == "daily-key" and
 # which case the aggregate is used — never a silent $0.
 LAST_BY_KEY = {}
 LAST_UNATTRIBUTED = 0.0
+LAST_EST_BY_KEY = {}        # {hint: usd} of the transcript estimate (desktop surfaces), 0.29.0
 # The figure the cap is measured against: this session's key slice on a per-key cap,
 # else the whole aggregate. Set by compute().
 LAST_CAP_TOTAL = None
@@ -1409,6 +1410,79 @@ def side_spend_note(by_source):
     return f"; side: {', '.join(parts)}" if parts else ""
 
 
+# ── Which key pays for an estimated transcript ─────────────────────────────────────────────
+# Desktop surfaces (Code tab, Cowork) write no ledger line, so their spend exists only as a
+# transcript estimate. They all bill the ONE key Claude Desktop is configured with, which
+# key_identity.probe_desktop() resolves. Anything else (SDK, a terminal session that never
+# rendered) has no known key and stays unattributed — never guessed onto one.
+DESKTOP_ENTRYPOINTS = ("claude-desktop-3p", "local-agent")
+_DESKTOP_HINT = []          # one-slot per-process cache: [hint or None]
+
+
+def surface_of(path):
+    """"desktop" when the transcript's first `entrypoint` (within 50 lines) is a desktop one."""
+    try:
+        with open(path, "r", errors="ignore") as f:
+            for i, line in enumerate(f):
+                if i >= 50:
+                    break
+                try:
+                    ep = json.loads(line).get("entrypoint")
+                except (ValueError, AttributeError):
+                    continue
+                if ep:
+                    return "desktop" if ep in DESKTOP_ENTRYPOINTS else "other"
+    except OSError:
+        pass
+    return "other"
+
+
+def desktop_key_hint():
+    """Last-4 hint of the key Claude Desktop bills with, or None. Never raises."""
+    if not _DESKTOP_HINT:
+        hint = None
+        try:
+            import importlib.util
+            from importlib.machinery import SourceFileLoader
+            here = os.path.dirname(os.path.realpath(__file__))
+            loader = SourceFileLoader("key_identity_bt", os.path.join(here, "key_identity.py"))
+            mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+            loader.exec_module(mod)
+            hint = (mod.probe_desktop() or {}).get("hint") or None
+        except Exception:
+            hint = None
+        _DESKTOP_HINT.append(hint)
+    return _DESKTOP_HINT[0]
+
+
+def _estimate_split(paths, day=None, skip_sids=None):
+    """(by_hint, unattributed_usd, unknown_models, priced_any) for `paths` — the ONE place an
+    uncovered estimate is priced, so the per-key split always sums to the total."""
+    groups = {"desktop": [], "other": []}
+    for p in paths:
+        groups[surface_of(p)].append(p)
+    hint = desktop_key_hint() if groups["desktop"] else None
+    by_hint, unattributed, unknown, priced_any = {}, 0.0, set(), False
+    for surface, ps in groups.items():
+        if not ps:
+            continue
+        usage, unk = tally(ps, day=day, skip_sids=skip_sids)
+        usd, priced, unpriced = _price(usage)
+        unknown |= unk | unpriced
+        priced_any = priced_any or priced
+        if surface == "desktop" and hint:
+            by_hint[hint] = round(by_hint.get(hint, 0.0) + usd, 4)
+        else:
+            unattributed += usd
+    return by_hint, round(unattributed, 4), unknown, priced_any
+
+
+def estimate_by_key(paths, day=None, skip_sids=None):
+    """(by_hint: {hint: usd}, unattributed_usd) of the transcript estimate for `paths`."""
+    by_hint, unattributed, _unk, _priced = _estimate_split(paths, day, skip_sids)
+    return by_hint, unattributed
+
+
 def estimate_day(day, covered_sids):
     """The spend the ledger cannot see for UTC `day`, split by cause. For cost-tracker.
 
@@ -1420,17 +1494,18 @@ def estimate_day(day, covered_sids):
     paths = paths_for_day(day)
     local = local_lane_sessions(day)
     uncovered = [p for p in paths if _session_id_of(p) not in covered_sids]
-    usage, unknown = tally(uncovered, day=day, skip_sids=local)
-    recon, _, unpriced = _price(usage)
+    by_hint, unattributed, unknown, _priced = _estimate_split(uncovered, day=day, skip_sids=local)
     cls_usd, n_calls = estimate_classifier_usd(paths, day=day, skip_sids=local)
     by_source = _outside_sources(day, uncovered, local)
     return {
-        "uncovered_usd": round(recon, 4),
+        "uncovered_usd": round(sum(by_hint.values()) + unattributed, 4),
+        "uncovered_by_key": by_hint,
+        "uncovered_unattributed_usd": unattributed,
         "uncovered_sessions": sorted({_session_id_of(p) for p in uncovered} - local),
         "classifier_usd": round(cls_usd, 4),
         "classifier_calls": n_calls,
         "classifier_usd_per_call": classifier_usd_per_call(),
-        "unknown_models": sorted(unknown | unpriced),
+        "unknown_models": sorted(unknown),
         "by_source": by_source,
         "outside_usd": outside_usd(by_source),
     }
@@ -1468,9 +1543,10 @@ def compute():
     # compute. Before this, a local session with no ledger entry for today reconstructed at
     # Opus rates ($20.80 of invented spend on 2026-09-26).
     local = local_lane_sessions()
-    usage, unknown_models = tally(uncovered, skip_sids=local)
-    recon_total, recon_priced, unpriced = _price(usage)
-    unknown_models |= unpriced
+    global LAST_EST_BY_KEY
+    LAST_EST_BY_KEY, est_unattributed, unknown_models, recon_priced = _estimate_split(
+        uncovered, skip_sids=local)
+    recon_total = sum(LAST_EST_BY_KEY.values()) + est_unattributed
     # The classifier estimate joins the reconstructed bucket: both are figures WE derived,
     # as opposed to the authoritative ledger, and format_line labels that split.
     cls_usd, _ = estimate_classifier_usd(paths, skip_sids=local)
@@ -1503,8 +1579,11 @@ def compute():
     # snapshot or no hinted rows at all, the aggregate keeps the old meaning.
     global LAST_CAP_TOTAL
     LAST_CAP_TOTAL = total
-    if CAP_IS_PER_KEY and LAST_SHARED_SNAP is None and LAST_BY_KEY:
-        LAST_CAP_TOTAL = LAST_BY_KEY.get(CURRENT_KEY_HINT, 0.0)
+    if CAP_IS_PER_KEY and LAST_SHARED_SNAP is None and (LAST_BY_KEY or LAST_EST_BY_KEY):
+        # the key's ledger slice PLUS its desktop transcript estimate (0.29.0): both are on
+        # the key the gateway caps
+        LAST_CAP_TOTAL = (LAST_BY_KEY.get(CURRENT_KEY_HINT, 0.0)
+                          + LAST_EST_BY_KEY.get(CURRENT_KEY_HINT, 0.0))
     pct = LAST_CAP_TOTAL / EFFECTIVE_CAP_USD if EFFECTIVE_CAP_USD else 0.0
     remaining = (EFFECTIVE_CAP_USD - LAST_CAP_TOTAL) if EFFECTIVE_CAP_USD else None
 
