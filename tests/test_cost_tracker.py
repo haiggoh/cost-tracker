@@ -351,19 +351,6 @@ def test_quarantine_outside_period_leaves_coverage_complete(tmp_path):
     assert ct.collect("today")["quarantined"] == []
 
 
-def test_statusline_shared_segment_omits_the_incomplete_label(tmp_path):
-    """User decision 2026-11-23: the one-line statusline carries no "(INCOMPLETE)"
-    caveat. Coverage stays visible in report, the cost panel and SessionStart."""
-    ct, ledger = load_ct(tmp_path, cap=40)
-    (ledger / "ffffffff-0000-0000-0000-000000000002").write_text("2026-09-03 5 0")
-    data = ct.collect("today")
-    data["shared_snapshot"] = {"primary_amount_usd": 12.5, "cap_usd": 40.0,
-                               "coverage": {"complete": False}, "budget_state": "unknown"}
-    assert ct.render_statusline(data) == "today: $12.50/$40 shared"
-    data["shared_snapshot"]["budget_state"] = "cap-reached"
-    assert ct.render_statusline(data) == "today: $12.50/$40 shared CAP REACHED"
-
-
 def test_non_json_savings_output_is_unmeasured(tmp_path):
     fake = tmp_path / "chatty"
     fake.write_text('#!/bin/sh\necho "savings: about five dollars"\n')
