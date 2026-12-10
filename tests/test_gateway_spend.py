@@ -173,9 +173,11 @@ def _serve_once(status, body):
 def test_route_denied_reaches_the_cache_as_a_named_reason(gs, monkeypatch):
     """Live: Joyia-Code2 got 403 'Virtual key is not allowed to call this route' — `curl -f`
     threw the body away, so the cache said 'unreachable' and the panel just lost its column."""
-    body = json.dumps({"error": {"message": "Virtual key is not allowed to call this route. "
-                                 "Only allowed to call routes: ['llm_api_routes']. Tried to call "
-                                 "route: /user/info", "type": "auth_error", "code": "403"}}).encode()
+    # the REAL shape (FastAPI `detail`, probed live) — an invented {"error": …} shape passed
+    # this test while the live gateway still read as 'not a /user/info answer'
+    body = json.dumps({"detail": "Virtual key is not allowed to call this route. Only allowed "
+                                 "to call routes: ['llm_api_routes']. Tried to call route: "
+                                 "/user/info"}).encode()
     srv = _serve_once(403, body)
     try:
         monkeypatch.setenv("COST_TRACKER_GATEWAY_SPEND_URL", f"http://127.0.0.1:{srv.server_port}/user/info")

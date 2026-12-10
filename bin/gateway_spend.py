@@ -150,7 +150,9 @@ def _why(doc):
     """The reason a fetch gave no keys, in words the panel can show."""
     if doc is None:
         return "unreachable"
-    err = doc.get("error") if isinstance(doc, dict) else None
+    # LiteLLM's auth layer answers {"detail": "<msg>"} (live 2026-12-10); its proxy errors
+    # use {"error": {"message": …}}
+    err = (doc.get("detail") or doc.get("error")) if isinstance(doc, dict) else None
     msg = (err.get("message") if isinstance(err, dict) else err) or ""
     if isinstance(msg, str) and "not allowed to call this route" in msg:
         return ROUTE_DENIED
