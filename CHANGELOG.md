@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.29.0] — 2026-12-10 — Every surface counted on its own key; cost panel works again
+
+- **Cost panel works again.** It read the old statusline shape and left `read()`/`update()`
+  unawaited, so it showed "no snapshot available" and never refreshed. It now reads the per-key
+  statusline data, awaits every atom, and never divides the all-keys total by one key's cap.
+- **Desktop Code-tab and Cowork spend counts on the desktop's own key.** Cowork host transcripts
+  (`Claude-3p/local-agent-mode-sessions`) are read; message ids are deduped across files (VM
+  re-adoption copies counted once); the desktop key is found through the helper-script
+  credential kind (the keyswitch state label), never a dormant static key. These rows are
+  labelled **estimated**, and the panel shows each estimated slice and any "no key known" share
+  inside the total, not stacked on top of it.
+- **Known limitation:** if the desktop key is switched mid-day, that day's whole desktop estimate
+  lands on the key that is current at read time.
+- **Authoritative per-key spend from the gateway** where the key may read it: `bin/gateway_spend.py`
+  reads LiteLLM's `/user/info` (cache-only readers, detached refresh). The cap verdict is
+  max(ledger floor, gateway). A key limited to `llm_api_routes` is refused there (403
+  `{"detail": …}`); the panel and `keys` then say "gateway figure unavailable: … — floor only"
+  instead of dropping the column silently.
+- **Codex:** spend on a REGISTERED key now counts as estimated on that key; an unregistered hint
+  stays inferred. The 2026-12-07 overshoot was not Codex: a replay shows Codex $0 that day, and
+  the cause was the untagged-prefix backfill moving spend between keys.
+- **Bare family alias** (`claude-sonnet`) prices as the newest known version.
+- **New `session-info` command + panel session block**: model, context, effort, session $,
+  lines and git branch, read from the transcript, matching what the status line prints. A field
+  the surface cannot supply is omitted and named ("not on this surface: …"), never shown as 0.
+- **Removed** the retired shared-scope snapshot (`budget-scopes`); per-key budgets replaced it.
+  `report --combined` (Codex) is unchanged.
+- The estimate cache moved to `estimate-cache-v2.json`, so an older installed copy cannot feed
+  this one a cache without per-key fields.
+
 ## [0.28.1] — 2026-12-09 — Archive retry never duplicates rows; undecodable history rows quarantined
 
 - **Fix:** if the trim appended the dropped head to the archive but the following `mv` of the
