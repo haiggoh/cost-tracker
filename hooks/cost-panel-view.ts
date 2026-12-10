@@ -21,6 +21,8 @@ export interface Statusline {
   by_key_inferred: Record<string, number>;
   /** desktop-transcript estimate per key, on top of by_key (absent before 0.29) */
   by_key_estimated?: Record<string, number>;
+  /** the gateway's OWN spend for today's window, already gateway $ (absent before 0.29) */
+  by_key_gateway?: Record<string, number>;
   key_caps: Record<string, KeyCap>;
   key_labels: Record<string, string>;
   key_refusals: Record<string, KeyRefusal>;
@@ -67,7 +69,9 @@ export function panelRows(reply: Reply): PanelRow[] {
     { text: `${usd(s.billed_usd)} total, all keys`, bold: true },
   ];
   const estimated = s.by_key_estimated ?? {};
-  const keys = new Set([...Object.keys(s.by_key), ...Object.keys(s.by_key_inferred), ...Object.keys(estimated)]);
+  const gateway = s.by_key_gateway ?? {};
+  const keys = new Set([...Object.keys(s.by_key), ...Object.keys(s.by_key_inferred), ...Object.keys(estimated),
+    ...Object.keys(gateway)]);
   if (keys.size) {
     rows.push({ text: "per key, gateway $ from this machine — a floor: other clients on the same key are not seen", dim: true });
     // = cost-tracker's key_row_total: ledger slice + transcript estimate, so panel, report and
@@ -79,9 +83,13 @@ export function panelRows(reply: Reply): PanelRow[] {
       const cap = s.key_caps[h];
       const ref = s.key_refusals[h];
       const premature = ref?.premature === true;
-      const reached = !premature && (ref !== undefined || (cap !== undefined && !cap.approx && shown >= cap.cap_usd));
+      const gw = gateway[h];
+      // the gateway's own figure decides; the floor still can when the gateway lags (= the CLI)
+      const judged = gw === undefined ? shown : Math.max(shown, gw);
+      const reached = !premature && (ref !== undefined || (cap !== undefined && !cap.approx && judged >= cap.cap_usd));
       let text = `  ${(s.key_labels[h] || h).padEnd(LABEL_WIDTH)} ${usd(shown)}`;
       if (cap) text += `/${cap.approx ? "≈" : ""}$${cap.cap_usd.toFixed(0)}`;
+      if (gw !== undefined) text += `  gateway ${usd(gw)}`;
       if (reached) text += " CAP REACHED";
       if (ref) {
         text += premature

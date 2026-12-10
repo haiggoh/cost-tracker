@@ -1963,6 +1963,17 @@ def collect(period="today", since=None, fast=False, days=None, ndays=None,
     by_key_estimated = {h: v for h, v in (est.get("uncovered_by_key") or {}).items() if h}
     for h in by_key_estimated:
         by_key.setdefault(h, 0.0)
+    # The gateway's OWN figure for today's window (already gateway $), read from its cache —
+    # never the network here. Only for today: the gateway reports the current window alone.
+    by_key_gateway = {}
+    if sorted(days) == [TODAY]:
+        try:
+            by_key_gateway = {h: v for h, v in _gateway_spend().key_spend(
+                today_reset_after=TODAY + "T23:59:59+00:00").items() if v > 0}
+        except Exception:
+            by_key_gateway = {}
+    for h in by_key_gateway:
+        by_key.setdefault(h, 0.0)
     local_sessions = [sid for sid, s in sessions.items() if s["axis"] == "local"]
     zero_sessions = [sid for sid, s in sessions.items() if s["axis"] == "zero"]
     reset_sessions = [sid for sid, s in sessions.items() if s["reset_anchored"]]
@@ -2103,6 +2114,7 @@ def collect(period="today", since=None, fast=False, days=None, ndays=None,
         "by_key": {h: round(v, 4) for h, v in sorted(by_key.items())},
         "by_key_inferred": {h: round(v, 4) for h, v in sorted(by_key_inferred.items())},
         "by_key_estimated": {h: round(v, 4) for h, v in sorted(by_key_estimated.items())},
+        "by_key_gateway": {h: round(v, 4) for h, v in sorted(by_key_gateway.items())},
         "unattributed_usd": round(unattributed, 4),
         "key_caps": key_caps,
         "key_labels": key_labels,
@@ -2753,7 +2765,8 @@ def render_key_rows(data, indent="  "):
     inferred_only = (data.get("by_key_inferred") or {})
     # a hint with ONLY inferred spend (Codex-only day, no gateway row for that key)
     # still gets a $0.00 gateway row — visible, never cap-compared
-    for h in list(inferred_only) + list(data.get("by_key_estimated") or {}):
+    gateway = data.get("by_key_gateway") or {}
+    for h in list(inferred_only) + list(data.get("by_key_estimated") or {}) + list(gateway):
         by_key.setdefault(h, 0.0)
     if not by_key:
         return []
@@ -2774,9 +2787,15 @@ def render_key_rows(data, indent="  "):
         ref = refused.get(h)
         # Premature refusals are not CAP REACHED; they show as early refusal with serving count
         ref_premature = bool(ref and ref.get("premature"))
+        gw = gateway.get(h)
+        # the gateway's own figure decides the verdict; the floor still can, when the
+        # gateway's answer lags this machine's newest ledger line
+        judged = max(shown, gw) if gw is not None else shown
         reached = (not ref_premature and (ref is not None or (ci and not ci.get("approx")
-                                      and shown >= float(ci["cap_usd"]))))
+                                      and judged >= float(ci["cap_usd"]))))
         row = f"{indent}  {klabels.get(h) or h:<18} ${shown:>7.2f}{cap_s}"
+        if gw is not None:
+            row += f"  gateway ${gw:.2f}"
         if reached:
             row += " CAP REACHED"
         if ref is not None:
@@ -3230,6 +3249,24 @@ def render_markup(cfg, resolved):
 
 
 _PP_MODULE = None
+_GS_MODULE = None
+
+
+def _gateway_spend():
+    """bin/gateway_spend.py, loaded by path (same shape as _proxy_prices())."""
+    global _GS_MODULE
+    if _GS_MODULE is None:
+        _GS_MODULE = sys.modules.get("gateway_spend")
+    if _GS_MODULE is None:
+        import importlib.util
+        from importlib.machinery import SourceFileLoader
+        here = os.path.dirname(os.path.realpath(__file__))
+        loader = SourceFileLoader("gateway_spend", os.path.join(here, "gateway_spend.py"))
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        sys.modules[loader.name] = mod
+        loader.exec_module(mod)
+        _GS_MODULE = mod
+    return _GS_MODULE
 
 
 def _proxy_prices():
@@ -4021,6 +4058,12 @@ def main(argv=None):
     data = collect(period, since, fast=getattr(args, "fast", False) and not getattr(args, "combined", False),
                    ndays=getattr(args, "ndays", None),
                    want_series=getattr(args, "breakdown", False))
+    # Detached and only when stale — so the panel's `statusline --fast --json`, which returns
+    # before the price refresh below, keeps the gateway figure current too.
+    try:
+        _gateway_spend().spawn_refresh(os.environ)
+    except Exception:
+        pass
 
     combined = None
     if getattr(args, "combined", False):

@@ -60,6 +60,7 @@ COPY_FILES = [
     "scripts/key_reconstruct.py",
     "scripts/toml_compat.py",
     "scripts/proxy_prices.py",
+    "scripts/gateway_spend.py",
     "scripts/shared_costs.py",
     "scripts/shared_snapshot.py",
     "skills/cost-tracker/SKILL.md",
@@ -67,7 +68,7 @@ COPY_FILES = [
 ]
 HOST_TO_PORTABLE = {f"scripts/{n}": f"bin/{n}" for n in
                      ("cost-tracker", "cost_connection.py", "budget-tally.py",
-                      "proxy_prices.py", "cost_tracker_menu.py", "shared_costs.py",
+                      "proxy_prices.py", "gateway_spend.py", "cost_tracker_menu.py", "shared_costs.py",
                       "shared_snapshot.py", "key_identity.py", "key_reconstruct.py",
                       "toml_compat.py")}
 # (old, new) literal pairs; "fence:" prefix = apply only inside ``` fenced blocks;

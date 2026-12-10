@@ -128,7 +128,7 @@
     "commands/cost-today.md": "db4e956d0fb0d5aa48819d52b1e64fa5a8c0600f9f10cde431c03b3b2e2c7f3d",
     "docs/history-and-incidents.md": "e7624dbf940eec702e8d46aa9b38c6eb2d6bf31de4fd55f382dbf542b742319a",
     "hooks/cost-panel-register.tsx": "aef7c70af3ae596a37a7f60af42833ddd69211721465678553bdef44931b5ca9",
-    "hooks/cost-panel-view.ts": "d304523b08c77dccd2bffc60d79eef2f66eb3feaf31f281654c26607d1aba3f5",
+    "hooks/cost-panel-view.ts": "7132d8ed782ab90218d3b03fba0685251e5d7ba59c6edf2580522961feb92bb3",
     "hooks/hooks.json": "344b8b900cd2f5ad8b5e0aab5e5e5d61b03d3b0eae98408975a78b5ad1d075f5",
     "hooks/session-end-reconcile.py": "91835e3a623f3be564786528a5c038e6c1abd9598fd0d1a116812ed74de3e174",
     "scripts/_vendor/tomli/LICENSE": "b80816b0d530b8accb4c2211783790984a6e3b61922c2b5ee92f3372ab2742fe",
@@ -139,9 +139,10 @@
     "scripts/_vendor/tomli/tomli/_types.py": "f864c6d9552a929c7032ace654ee05ef26ca75d21b027b801d77e65907138b74",
     "scripts/_vendor/tomli/tomli/py.typed": "f0f8f2675695a10a5156fb7bd66bafbaae6a13e8d315990af862c792175e6e67",
     "scripts/budget-tally.py": "15f87165a2bf4233a4871253c70d4785c2e209d12cca768dbdc8cd4cb236fdf1",
-    "scripts/cost-tracker": "e5d5e6f424d76125a863a64fcedbb43b617691a08bc33f7ebd4907f80fb4a620",
+    "scripts/cost-tracker": "ff41ebc53571879d1921ca45127be09210819fbce2fa5954191c841aa0ad110a",
     "scripts/cost_connection.py": "d702a0c4b4a47811746a7b007789aadebd69d9a2cfb939289d7bf1016fc31361",
     "scripts/cost_tracker_menu.py": "97dcceddc283bfee2a3a2f75570fa4b5d6a081ae16086961498e65b919512c95",
+    "scripts/gateway_spend.py": "423f2a6fb6475d1a44e709228ad9af20980d1360a231db35c6ecac7cd4bccb73",
     "scripts/key_identity.py": "81661e3fafe56900852f7b475d5944268fd068afd014ff6115c2b1d70cea4997",
     "scripts/key_reconstruct.py": "30af962214bce0337c1dbfd29a49b7eb12cbdd2186fe0abf0108c627ba989f45",
     "scripts/proxy_prices.py": "0feba1ff110474915dd462817e6537e781f901d0f25bf34fc87c0c5ff33f877c",
@@ -151,7 +152,7 @@
     "skills/cost-tracker/SKILL.md": "948b5b8427cce606ee690f2be6d823490573337ad155c0dc4ff7ee7a3a8aba3f"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "f173619c0fce669b92838b58f504d4d0c9db2b55",
+  "source_commit": "7bb9218ded85cd9ba5ca9c8b33affea0392d0b97",
   "source_repo": "haiggoh/cost-tracker",
   "transform_version": "1"
 }

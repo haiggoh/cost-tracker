@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""gateway_spend.py — the gateway's OWN per-key spend for today (authoritative, cached).
+
+A LiteLLM-shaped gateway answers `GET <ANTHROPIC_BASE_URL>/user/info` with every key of the
+caller's user and each key's `spend` in its CURRENT budget window (`litellm_budget_table`:
+`budget_duration` "24h", `budget_reset_at` the next 00:00 UTC) — probed live 2026-12-10.
+That is the figure the gateway compares to the cap, so it beats this machine's ledger, which
+is a floor (other clients on the same key never reach it).
+
+Readers never touch the network: `key_spend()` reads the cache, and `spawn_refresh()` runs
+`--refresh` detached when the cache is older than its TTL. Only `{last-4 hint: spend, cap,
+reset}` is cached — never a key, never the hashed token the route also returns.
+
+Usage:
+  gateway_spend.py --refresh [--force] [--json]   fetch now (unless fresh) and print
+  gateway_spend.py [--show] [--json]              print the cached entry for this gateway
+  gateway_spend.py --help
+
+Environment:
+  ANTHROPIC_BASE_URL                 gateway to ask (local and api.anthropic.com hosts are never asked)
+  ANTHROPIC_AUTH_TOKEN / ANTHROPIC_API_KEY   credential sent (via curl stdin, never argv)
+  COST_TRACKER_GATEWAY_SPEND_URL     route override; `off` = never probe
+  COST_TRACKER_GATEWAY_SPEND_TTL_S   refresh interval in seconds (default 60)
+  COST_TRACKER_CONFIG_DIR            cache location (default ~/.claude/cost-tracker)
+  COST_TRACKER_NO_SPAWN=1            never start the detached refresh
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+# shortcut: a cached figure older than this is dropped, not shown — it would understate a key
+# that kept spending; upgrade to an age label if users want the last-known figure instead.
+MAX_AGE_S = 600
+TIMEOUT_S = 3
+
+
+def config_dir():
+    return os.environ.get("COST_TRACKER_CONFIG_DIR", os.path.expanduser("~/.claude/cost-tracker"))
+
+
+def cache_path():
+    return os.path.join(config_dir(), "gateway-spend.json")
+
+
+def ttl_s():
+    raw = os.environ.get("COST_TRACKER_GATEWAY_SPEND_TTL_S")
+    if not raw:
+        return 60.0
+    try:
+        return float(raw)
+    except ValueError:
+        raise ValueError("COST_TRACKER_GATEWAY_SPEND_TTL_S is not a number: " + raw) from None
+
+
+def _proxy_prices():
+    import importlib.util
+    from importlib.machinery import SourceFileLoader
+    mod = sys.modules.get("proxy_prices")
+    if mod is None:
+        loader = SourceFileLoader("proxy_prices", os.path.join(HERE, "proxy_prices.py"))
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        sys.modules[loader.name] = mod
+        loader.exec_module(mod)
+    return mod
+
+
+def probe_target(env):
+    """(host, url) to ask, or (None, None). Same host rules as the price-table probe."""
+    override = env.get("COST_TRACKER_GATEWAY_SPEND_URL")
+    if override and override.lower() == "off":
+        return None, None
+    pp = _proxy_prices()
+    base = env.get("ANTHROPIC_BASE_URL", "")
+    host = pp.host_of(base)
+    if override:
+        return host or "override", override
+    if not host or host in pp.LOCAL_HOSTS or host in pp.ANTHROPIC_HOSTS:
+        return None, None
+    return host, base.rstrip("/") + "/user/info"
+
+
+def parse_user_info(doc):
+    """/user/info JSON -> {hint: {spend_usd, cap_usd, reset_at}} for keys with a 24h window,
+    or None when `doc` is not a /user/info answer. Hints are the last 4 of `key_name`
+    (`sk-...XXXX`), the same last-4 the ledger records."""
+    if not isinstance(doc, dict) or not isinstance(doc.get("keys"), list):
+        return None
+    out = {}
+    for k in doc["keys"]:
+        if not isinstance(k, dict):
+            continue
+        name = k.get("key_name") or ""
+        bt = k.get("litellm_budget_table") or {}
+        if (k.get("budget_duration") or bt.get("budget_duration")) != "24h":
+            continue                     # no daily window: its spend is not "today"
+        spend = k.get("spend")
+        if not name.startswith("sk-") or len(name) < 7 or not isinstance(spend, (int, float)):
+            continue
+        cap = k.get("max_budget") if k.get("max_budget") is not None else bt.get("max_budget")
+        out[name[-4:]] = {"spend_usd": round(float(spend), 4),
+                          "cap_usd": float(cap) if isinstance(cap, (int, float)) else None,
+                          "reset_at": k.get("budget_reset_at") or bt.get("budget_reset_at")}
+    return out
+
+
+def _fetch(url, env):
+    """Parsed JSON or None. The credential travels on curl's stdin (`-H @-`), never in argv."""
+    token = env.get("ANTHROPIC_AUTH_TOKEN") or env.get("ANTHROPIC_API_KEY") or ""
+    if not token:
+        return None
+    headers = f"Authorization: Bearer {token}\nx-api-key: {token}\n"
+    try:
+        r = subprocess.run(["curl", "-fsS", "--max-time", str(TIMEOUT_S), "-H", "@-", url],
+                           input=headers.encode(), capture_output=True, timeout=TIMEOUT_S + 2)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        return None
+
+
+def read_cache():
+    try:
+        with open(cache_path()) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_cache(cache):
+    os.makedirs(config_dir(), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=config_dir(), prefix=".gateway-spend.", suffix=".tmp")
+    with os.fdopen(fd, "w") as f:
+        json.dump(cache, f, indent=2, sort_keys=True)
+    os.replace(tmp, cache_path())
+
+
+def refresh(env=None, force=False):
+    """Fetch (unless fresh) and cache. Returns the entry for this gateway, or None when there
+    is no gateway to ask. A failed fetch keeps the old keys (they expire by MAX_AGE_S)."""
+    env = os.environ if env is None else env
+    host, url = probe_target(env)
+    if not host:
+        return None
+    cache = read_cache()
+    prev = cache.get(host)
+    old: dict = prev if isinstance(prev, dict) else {}
+    now = time.time()
+    if not force and old and now - float(old.get("checked_at", 0)) < ttl_s():
+        return old
+    doc = _fetch(url, env)
+    keys = parse_user_info(doc) if doc is not None else None
+    if keys is None:
+        entry: dict = dict(old)
+        entry["last_error"] = "unreachable" if doc is None else "not a /user/info answer"
+    else:
+        entry = {"keys": keys, "fetched_at": now}
+    entry["checked_at"] = now
+    cache[host] = entry
+    _write_cache(cache)
+    return entry
+
+
+def needs_refresh(env=None):
+    env = os.environ if env is None else env
+    host, _ = probe_target(env)
+    if not host:
+        return False
+    old = read_cache().get(host) or {}
+    return time.time() - float(old.get("checked_at", 0)) >= ttl_s()
+
+
+def spawn_refresh(env=None):
+    """Run --refresh detached, only when the cache is stale. Never waits on the network."""
+    env = os.environ if env is None else env
+    if os.environ.get("COST_TRACKER_NO_SPAWN") == "1" or not needs_refresh(env):
+        return
+    try:
+        subprocess.Popen([sys.executable, os.path.realpath(__file__), "--refresh"],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass
+
+
+def _ts(iso):
+    try:
+        return datetime.fromisoformat(str(iso).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def key_spend(env=None, now=None, today_reset_after=None):
+    """{hint: gateway $ spent in the window covering today} from the cache, or {} when there
+    is no fresh answer. A key's figure counts only when its window resets AFTER
+    `today_reset_after` (an ISO instant, e.g. today's 23:59:59 UTC) — else it is a past day."""
+    env = os.environ if env is None else env
+    now = time.time() if now is None else now
+    host, _ = probe_target(env)
+    entry = read_cache().get(host) if host else None
+    if not isinstance(entry, dict) or now - float(entry.get("fetched_at", 0)) > MAX_AGE_S:
+        return {}
+    floor = _ts(today_reset_after) if today_reset_after else None
+    out = {}
+    for h, k in (entry.get("keys") or {}).items():
+        reset = _ts(k.get("reset_at"))
+        if floor is not None and (reset is None or reset <= floor):
+            continue
+        out[h] = k["spend_usd"]
+    return out
+
+
+def main(argv):
+    if "--help" in argv or "-h" in argv:
+        print((__doc__ or "").strip())
+        return 0
+    known = {"--refresh", "--force", "--show", "--json"}
+    bad = [a for a in argv if a not in known]
+    if bad:
+        print(f"gateway_spend.py: unrecognised argument(s): {' '.join(bad)}", file=sys.stderr)
+        print("Try 'gateway_spend.py --help'.", file=sys.stderr)
+        return 2
+    host, _ = probe_target(os.environ)
+    entry: "dict | None" = (refresh(force="--force" in argv) if "--refresh" in argv
+                           else read_cache().get(host) if host else None)
+    if "--json" in argv:
+        print(json.dumps(entry, indent=2, sort_keys=True))
+    elif entry is None:
+        print("no gateway to ask for per-key spend on this connection")
+    else:
+        keys = entry.get("keys") or {}
+        print(f"gateway per-key spend ({len(keys)} key(s) with a daily window)"
+              + (f"; last probe: {entry['last_error']}" if entry.get("last_error") else ""))
+        for h, k in sorted(keys.items()):
+            print(f"  {h}  ${k['spend_usd']:.2f}" + (f" / ${k['cap_usd']:.0f}" if k.get("cap_usd") else ""))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

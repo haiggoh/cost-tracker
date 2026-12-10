@@ -1,0 +1,148 @@
+"""Authoritative per-key spend from the gateway (0.29, Task 10).
+
+The gateway's own `/user/info` lists every key of the caller's user with its spend in the
+CURRENT budget window (`litellm_budget_table.budget_duration` "24h", reset at 00:00 UTC) —
+probed live 2026-12-10, receipt in the plan workspace (route -> status -> field names only).
+The fixture below is a REDACTED shape: field names as observed, invented values, and a
+placeholder where the gateway returns each key's hashed token.
+"""
+import importlib.machinery
+import importlib.util
+import json
+import time
+
+import pytest
+
+from conftest import load_ct, ROOT
+
+
+def _load_gs():
+    loader = importlib.machinery.SourceFileLoader("gateway_spend_under_test",
+                                                  str(ROOT / "bin" / "gateway_spend.py"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def _entry(name, spend, duration: "str | None" = "24h", cap=40.0, reset="2026-12-11T00:00:00+00:00"):
+    return {"key_name": name, "key_alias": "alias", "token": "<redacted-hash>", "spend": spend,
+            "total_spend": 999.0, "max_budget": None, "budget_duration": None,
+            "litellm_budget_table": ({"max_budget": cap, "budget_duration": duration,
+                                      "budget_reset_at": reset} if duration else None)}
+
+
+USER_INFO = {"user_id": "u", "user_info": {}, "teams": [], "admin_mcp_permissions": [],
+             "keys": [_entry("sk-...3quw", 32.21), _entry("sk-...6fWQ", 5.05),
+                      _entry("sk-...WKHg", 7.0, duration=None)]}   # no daily window -> skipped
+
+
+@pytest.fixture
+def gs(tmp_path, monkeypatch):
+    monkeypatch.setenv("COST_TRACKER_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gw.example.test")
+    monkeypatch.setenv("COST_TRACKER_NO_SPAWN", "1")
+    return _load_gs()
+
+
+def test_parse_keeps_daily_window_keys_only_and_no_token(gs):
+    keys = gs.parse_user_info(USER_INFO)
+    assert keys == {"3quw": {"spend_usd": 32.21, "cap_usd": 40.0,
+                             "reset_at": "2026-12-11T00:00:00+00:00"},
+                    "6fWQ": {"spend_usd": 5.05, "cap_usd": 40.0,
+                             "reset_at": "2026-12-11T00:00:00+00:00"}}
+    assert "redacted" not in json.dumps(keys)
+
+
+def test_parse_rejects_non_user_info(gs):
+    assert gs.parse_user_info({"detail": "Not Found"}) is None
+    assert gs.parse_user_info(["x"]) is None
+
+
+def test_refresh_caches_spend_and_never_the_token(gs, monkeypatch):
+    monkeypatch.setattr(gs, "_fetch", lambda url, env: USER_INFO)
+    gs.refresh(force=True)
+    raw = open(gs.cache_path()).read()
+    assert "redacted" not in raw and "token" not in raw
+    now = time.time()
+    assert gs.key_spend(now=now, today_reset_after="2026-12-10T23:59:59+00:00") == {
+        "3quw": 32.21, "6fWQ": 5.05}
+
+
+def test_key_spend_drops_stale_or_past_window(gs, monkeypatch):
+    monkeypatch.setattr(gs, "_fetch", lambda url, env: USER_INFO)
+    gs.refresh(force=True)
+    later = time.time() + gs.MAX_AGE_S + 1
+    assert gs.key_spend(now=later, today_reset_after="2026-12-10T23:59:59+00:00") == {}
+    # a window that already reset before today's end is yesterday's figure
+    assert gs.key_spend(now=time.time(), today_reset_after="2026-12-11T00:00:01+00:00") == {}
+
+
+def test_gateway_unreachable_falls_back_to_floor(gs, monkeypatch):
+    monkeypatch.setenv("COST_TRACKER_GATEWAY_SPEND_URL", "http://127.0.0.1:9/user/info")
+    gs.refresh(force=True)                       # real curl to a closed port: fails fast
+    assert gs.key_spend(now=time.time(), today_reset_after="2026-12-10T23:59:59+00:00") == {}
+    assert "unreachable" in json.dumps(gs.read_cache())
+
+
+def test_off_never_probes(gs, monkeypatch):
+    monkeypatch.setenv("COST_TRACKER_GATEWAY_SPEND_URL", "off")
+    monkeypatch.setattr(gs, "_fetch", lambda url, env: pytest.fail("probed while off"))
+    assert gs.refresh(force=True) is None
+
+
+def test_spawn_seam_argv_is_accepted_by_main(gs, monkeypatch):
+    """The detached refresh's REAL argv, fed to the module's own main (spawn-seam rule)."""
+    seen = []
+    monkeypatch.delenv("COST_TRACKER_NO_SPAWN")
+    monkeypatch.setattr(gs.subprocess, "Popen", lambda argv, **kw: seen.append(argv))
+    gs.spawn_refresh()
+    assert seen and seen[0][1].endswith("gateway_spend.py")
+    monkeypatch.setenv("COST_TRACKER_GATEWAY_SPEND_URL", "off")
+    assert gs.main(seen[0][2:]) == 0
+
+
+def test_help_runs(gs, capsys):
+    assert gs.main(["--help"]) == 0
+    assert "COST_TRACKER_GATEWAY_SPEND_URL" in capsys.readouterr().out
+
+
+def _rows_data(**over):
+    d = {"by_key": {"3quw": 20.0}, "by_key_estimated": {}, "markup": 1.1,
+         "period_days_utc": ["d"], "key_caps": {"3quw": {"cap_usd": 40.0, "approx": False}},
+         "key_labels": {"3quw": "Joyia-Code4"}, "unattributed_usd": 0.0}
+    d.update(over)
+    return d
+
+
+def test_gateway_spend_overrides_floor_in_cap_verdict(tmp_path):
+    ct, _ = load_ct(tmp_path)
+    rows = ct.render_key_rows(_rows_data(by_key_gateway={"3quw": 40.5}))   # floor $22.00
+    row = next(r for r in rows if "Joyia-Code4" in r)
+    assert "CAP REACHED" in row and "gateway $40.50" in row, rows
+
+
+def test_floor_still_reaches_cap_when_gateway_lags(tmp_path):
+    ct, _ = load_ct(tmp_path)
+    rows = ct.render_key_rows(_rows_data(by_key={"3quw": 37.0}, by_key_gateway={"3quw": 39.0}))
+    assert any("CAP REACHED" in r for r in rows), rows      # floor $40.70 wins the verdict
+
+
+def test_no_gateway_figure_renders_as_before(tmp_path):
+    ct, _ = load_ct(tmp_path)
+    rows = ct.render_key_rows(_rows_data())
+    keyrows = rows[1:]                      # rows[0] is the header, which names the axis
+    assert not any("gateway $" in r for r in keyrows) and not any("CAP REACHED" in r for r in rows)
+
+
+def test_collect_carries_cached_gateway_spend(tmp_path, monkeypatch):
+    monkeypatch.setenv("COST_TRACKER_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gw.example.test")
+    monkeypatch.setenv("COST_TRACKER_NO_SPAWN", "1")
+    ct, _ = load_ct(tmp_path)
+    gs = ct._gateway_spend()
+    monkeypatch.setattr(gs, "_fetch", lambda url, env: USER_INFO)
+    gs.refresh(force=True)
+    data = ct.collect("today", fast=True)
+    assert data["by_key_gateway"] == {"3quw": 32.21, "6fWQ": 5.05}

@@ -72,6 +72,13 @@ test("M4: the /cost-panel command text describes the per-key source, not the ret
   assert.doesNotMatch(md, /shared[-_ ]snapshot|refresh-shared|budget-scopes|shared-scope snapshot for today/);
 });
 
+test("the gateway's own figure shows beside the floor and decides the cap verdict", () => {
+  const t = texts({ ...base, by_key: { YxHg: 20 }, by_key_gateway: { YxHg: 40.5, k4vA: 25.66 },
+    key_caps: { YxHg: { cap_usd: 40, approx: false } } }); // floor $22.00 < $40 <= gateway
+  assert.match(t, /YxHg\s+\$22\.00\/\$40  gateway \$40\.50 CAP REACHED/);
+  assert.match(t, /k4vA\s+\$0\.00  gateway \$25\.66/); // spent elsewhere: still a row
+});
+
 test("a JSON without by_key_estimated (pre-0.29 CLI) still renders", () => {
   const { by_key_estimated: _, ...old } = { ...base, by_key_estimated: {} };
   assert.match(texts(old as Statusline), /YxHg\s+\$11\.00/);
