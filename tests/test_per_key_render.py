@@ -555,3 +555,36 @@ def test_codex_on_unregistered_hint_stays_inferred(tmp_path):
     ct._merge_codex_into_keys(data, {"codex_key_hint": "n0rg", "codex_usd": 2.0})
     assert data["by_key_inferred"] == {"n0rg": 2.0}
     assert ct.key_row_total(data, "n0rg") == 0.0                        # never cap-counted
+
+
+# --- dogfood finding 2026-12-10: the estimate no key claims is PART of the total ---------------
+
+def _stub_estimate(monkeypatch, ct, uncovered, by_key):
+    monkeypatch.setattr(ct, "estimate_unseen", lambda *a, **k: {
+        "uncovered_usd": uncovered, "uncovered_sessions": ["d"], "classifier_usd": 0.0,
+        "classifier_calls": 0, "outside_usd": 0.0, "by_source": {}, "total_usd": uncovered,
+        "source": "estimated", **({} if by_key is None else {"uncovered_by_key": by_key})})
+
+
+def test_collect_no_key_estimate_is_uncovered_minus_keyed(tmp_path, monkeypatch):
+    ct, _ = _load(tmp_path)
+    _stub_estimate(monkeypatch, ct, 4.87, {"6fWQ": 4.42})
+    data = ct.collect("today")
+    assert data["estimated_no_key_usd"] == pytest.approx(0.45)
+    _stub_estimate(monkeypatch, ct, 4.42, {"6fWQ": 4.42})
+    assert ct.collect("today")["estimated_no_key_usd"] == pytest.approx(0.0)
+
+
+def test_collect_no_key_estimate_from_a_cache_without_a_key_split(tmp_path, monkeypatch):
+    """A cache written by <=0.28 has no uncovered_by_key: all of it is no-key, never dropped."""
+    ct, _ = _load(tmp_path)
+    _stub_estimate(monkeypatch, ct, 4.66, None)
+    assert ct.collect("today")["estimated_no_key_usd"] == pytest.approx(4.66)
+
+
+def test_key_rows_word_the_no_key_estimate_as_part_of_the_total(tmp_path):
+    ct, _ = _load(tmp_path)
+    rows = ct.render_key_rows(_est_data(estimated_no_key_usd=0.5))
+    assert any("of which no key known $0.55 (estimated)" in r for r in rows), rows
+    rows = ct.render_key_rows(_est_data(estimated_no_key_usd=0.0))
+    assert not any("no key known" in r for r in rows), rows

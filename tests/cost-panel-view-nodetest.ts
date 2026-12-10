@@ -87,10 +87,27 @@ test("a JSON without by_key_estimated (pre-0.29 CLI) still renders", () => {
   assert.match(texts(old as Statusline), /YxHg\s+\$11\.00/);
 });
 
-test("uncovered estimate and unattributed spend are shown, not hidden", () => {
-  const t = texts({ ...base, estimated_uncovered_usd: 0.55, unattributed_usd: 3 });
+test("dogfood 12-10: the estimate no key claims is worded as PART of the total, never an extra row", () => {
+  const rows = panelRows({ data: { ...base, estimated_uncovered_usd: 0.9, estimated_no_key_usd: 0.5, unattributed_usd: 3 } })
+    .map(r => r.text);
+  const iTotal = rows.findIndex(t => t.includes("total, all keys"));
+  assert.match(rows[iTotal + 1] ?? "", /^ {2}of which no key known \$0\.55 \(estimated\)$/);
+  const t = rows.join("\n");
   assert.match(t, /unattributed\s+\$3\.30/);
-  assert.match(t, /estimated, no ledger line: \$0\.55/);
+  assert.doesNotMatch(t, /no ledger line:/); // the old trailing row read as spend on top
+  assert.doesNotMatch(texts({ ...base, estimated_no_key_usd: 0 }), /no key known/);
+});
+
+test("a JSON without estimated_no_key_usd: the remainder is uncovered minus the keyed estimate", () => {
+  const t = texts({ ...base, estimated_uncovered_usd: 1.5, by_key_estimated: { "6fWQ": 1 } });
+  assert.match(t, /of which no key known \$0\.55 \(estimated\)/);
+});
+
+test("dogfood 12-10: every spending key has a gateway figure -> the total shows the gateway sum", () => {
+  const all = texts({ ...base, by_key_gateway: { YxHg: 40.5, "6fWQ": 1.7, k4vA: 25.66 } });
+  assert.match(all, /\$12\.50 total, all keys · gateway \$67\.86/);
+  const some = texts({ ...base, by_key_gateway: { YxHg: 40.5 } }); // 6fWQ spends with no gateway row
+  assert.doesNotMatch(some, /total, all keys · gateway/);
 });
 
 test("missing data renders the error, never a $0.00", () => {

@@ -2020,6 +2020,10 @@ def collect(period="today", since=None, fast=False, days=None, ndays=None,
         # Spend the ledger CANNOT see, estimated and kept on its own keys so `cloud_usd`
         # keeps its exact meaning (Claude Code's own list-price figure). See estimate_unseen.
         "estimated_uncovered_usd": est["uncovered_usd"],
+        # the part of that estimate no key claims (uncovered minus its per-key split): it is IN
+        # the total, never on top of it (dogfood 2026-12-10). A <=0.28 cache has no split.
+        "estimated_no_key_usd": round(max(0.0, est["uncovered_usd"] - sum(
+            v for h, v in (est.get("uncovered_by_key") or {}).items() if h)), 4),
         "estimated_uncovered_sessions": est["uncovered_sessions"],
         "estimated_classifier_usd": est["classifier_usd"],
         "estimated_classifier_calls": est["classifier_calls"],
@@ -2759,6 +2763,9 @@ def render_key_rows(data, indent="  "):
             rows.append(f"{indent}    of which inferred ${inf:.2f}")
     if data.get("unattributed_usd"):
         rows.append(f"{indent}  {'unattributed':<18} ${data['unattributed_usd'] * markup:>7.2f}")
+    no_key = float(data.get("estimated_no_key_usd") or 0.0) * markup
+    if no_key > 0.005:
+        rows.append(f"{indent}  of which no key known ${no_key:.2f} (estimated)")
     return rows
 
 
@@ -4040,6 +4047,7 @@ def main(argv=None):
                "by_key": data.get("by_key") or {},
                "by_key_inferred": data.get("by_key_inferred") or {},
                "by_key_estimated": data.get("by_key_estimated") or {},
+               "estimated_no_key_usd": data.get("estimated_no_key_usd") or 0.0,
                "unattributed_usd": data.get("unattributed_usd"),
                "caps": data.get("key_caps") or {},
                "labels": data.get("key_labels") or {},
