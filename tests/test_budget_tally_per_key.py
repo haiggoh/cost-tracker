@@ -223,3 +223,25 @@ def test_budget_tally_cap_total_includes_estimate_for_current_hint(tmp_path, mon
     monkeypatch.setattr(bt, "desktop_key_hint", lambda: "abcd")      # desktop pays with abcd
     bt.compute()
     assert bt.LAST_CAP_TOTAL == pytest.approx(30.0 + _usd(bt, code) + _usd(bt, cw), abs=1e-4)
+
+
+# --- 2026-12-11: a reconstructed line yields to a LIVE transcript ------------------------------
+# A desktop session that ended (SessionEnd wrote its line) and was resumed kept running: its line
+# is an old snapshot with no key. Preferring it put $0.00 on the desktop key in the hook line while
+# the status line priced the transcript on that key ($17.40 vs $33.36/$40 for Joyia-Code4).
+def test_reconstructed_line_yields_to_its_live_transcript(tmp_path, monkeypatch):
+    bt = _load(tmp_path, monkeypatch, ledger=TWO_KEYS)
+    code, cw, _sdk = _three_surfaces(tmp_path, monkeypatch)
+    monkeypatch.setattr(bt, "desktop_key_hint", lambda: "abcd")
+    monkeypatch.setattr(bt, "read_reconstructed_today", lambda: {"c0de0000": 0.0001})  # stale snapshot
+    total = bt.compute()[0]
+    assert bt.LAST_EST_BY_KEY["abcd"] == pytest.approx(_usd(bt, code) + _usd(bt, cw), abs=1e-4)
+    assert bt.LAST_CAP_TOTAL == pytest.approx(30.0 + _usd(bt, code) + _usd(bt, cw), abs=1e-4)
+    assert "c0de0000" not in bt.LAST_RECON_LINES          # never counted twice
+
+
+def test_reconstructed_line_still_counts_when_its_transcript_is_gone(tmp_path, monkeypatch):
+    bt = _load(tmp_path, monkeypatch, ledger=TWO_KEYS)
+    monkeypatch.setattr(bt, "read_reconstructed_today", lambda: {"9one0000": 2.5})
+    bt.compute()
+    assert bt.LAST_RECON_LINES == {"9one0000": 2.5}       # the line's reason to exist: deletion
