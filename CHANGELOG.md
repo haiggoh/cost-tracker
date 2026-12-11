@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.30.1] — 2026-12-11 — cost panel runs the sh door shim again
+
 ### Fixed
 - The cost panel read "cost-tracker statusline failed" on every surface since 0.30.0: the
   mod still ran `python3 bin/cost-tracker`, which became a POSIX sh shim in the floor pass
