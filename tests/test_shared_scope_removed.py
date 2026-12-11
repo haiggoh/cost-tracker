@@ -137,3 +137,54 @@ def test_report_combined_still_includes_codex(tmp_path, monkeypatch, capsys):
     assert result["codex_usd"] == pytest.approx(0.000467)
     assert result["combined_usd"] == pytest.approx(1.25 + result["codex_usd"])
     assert result["complete"]
+
+
+
+def test_report_combined_runs_the_real_collect(tmp_path, monkeypatch, capsys):
+    """Deferred minor (M5 R2): the test above mocks collect(); this one drives argv -> real
+    collect() -> shared_costs.combine -> stdout, so a broken collect on --combined goes RED."""
+    ct, _ = load_ct(tmp_path, today="2026-11-18")
+    shared = _shared_costs()
+    codex_home = tmp_path / "codex"
+    (codex_home / "sessions").mkdir(parents=True)
+    (codex_home / "config.toml").write_text(
+        'model_provider = "gateway"\n'
+        '[model_providers.gateway]\nbase_url = "https://example.test/v1"\n')
+    monkeypatch.setenv("COST_TRACKER_CODEX_HOME", str(codex_home))
+    (codex_home / "sessions" / "a.jsonl").write_text(
+        "".join(json.dumps(r) + "\n" for r in _codex_records()))
+    config = tmp_path / "config"
+    config.mkdir(exist_ok=True)
+    (config / "proxy-prices.json").write_text(
+        json.dumps({"example.test": dict(response_models=_prices(shared))}))
+    pathlib.Path(ct.HISTORY_PATH).write_text("")
+    assert ct.main(["report", "--combined", "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert "billed_usd" in out and out["period_days_utc"] == ["2026-11-18"]
+    assert out["shared"]["codex_usd"] == pytest.approx(0.000467)
+    assert out["shared"]["combined_usd"] == pytest.approx(out["billed_usd"] + 0.000467)
+
+# Deferred minor (M5 R1): the removal was pinned by exact names only, so a RENAMED reader or a
+# re-added --scope stayed green. Scan every shipped source for the retired model instead.
+RETIRED = ("shared_snapshot", "budget-scopes", "LAST_SHARED", "shared-snapshots", "_shared_refresh",
+           "_shared_snap")
+
+
+def test_no_retired_shared_scope_name_in_shipped_code():
+    hits = []
+    for p in sorted([*(ROOT / "bin").iterdir(), *(ROOT / "hooks").iterdir()]):
+        if not p.is_file() or p.suffix == ".pyc":
+            continue
+        for n, line in enumerate(p.read_text(errors="replace").splitlines(), 1):
+            if any(w in line for w in RETIRED):
+                hits.append(f"{p.relative_to(ROOT)}:{n}: {line.strip()}")
+    assert hits == []
+
+
+def test_report_scope_flag_stays_removed(tmp_path):
+    env = dict(os.environ, HOME=str(tmp_path), COST_TRACKER_CONFIG_DIR=str(tmp_path / "config"),
+               COST_TRACKER_LEDGER_DIR=str(tmp_path / "ledger"), COST_TRACKER_NO_SPAWN="1",
+               COST_TRACKER_HISTORY=str(tmp_path / "history.log"))
+    proc = subprocess.run(["sh", str(ROOT / "bin" / "cost-tracker"), "report", "--scope", "x"],
+                          capture_output=True, text=True, env=env, timeout=120)
+    assert proc.returncode == 2 and "--scope" in proc.stderr, proc.stderr

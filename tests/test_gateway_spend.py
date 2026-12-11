@@ -230,3 +230,26 @@ def test_collect_carries_the_gateway_reason(tmp_path, monkeypatch):
     monkeypatch.setattr(gs_mod, "key_spend", lambda **k: {})
     monkeypatch.setattr(gs_mod, "last_error", lambda env=None: gs_mod.ROUTE_DENIED)
     assert ct.collect("today", fast=True)["gateway_error"] == gs_mod.ROUTE_DENIED
+
+
+# --- deferred minors (M6 QC): every refusal is named for what it is, never echoed ----------------
+@pytest.mark.parametrize("detail", [
+    "Virtual key is not allowed to call this route. Only allowed: llm_api_routes",
+    "Key is not permitted to access /user/info",
+    "Forbidden: route requires admin permission",
+])
+def test_route_refusals_in_other_words_are_the_route_policy(gs, detail):
+    assert gs._why({"detail": detail}) == gs.ROUTE_DENIED
+
+
+def test_other_refusals_are_named_as_refusals_without_echoing_them(gs):
+    secretish = "Authentication Error, invalid token sk-TESTONLY-0000"
+    why = gs._why({"detail": secretish})
+    assert why == gs.REFUSED and "sk-" not in why
+    assert gs._why({"error": {"message": "budget exceeded"}}) == gs.REFUSED
+
+
+def test_a_new_200_shape_names_its_field_names_only(gs):
+    why = gs._why({"data": {"keys": []}, "user_id": "someone@example.test"})
+    assert why == "unexpected /user/info answer (fields: data, user_id)"
+    assert "someone" not in why
