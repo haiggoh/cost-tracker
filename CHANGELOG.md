@@ -96,7 +96,7 @@
   render rate), so a long-running session's first SURVIVING row can sit mid-lifetime. Its
   carry-in seed (the baseline) was skipped by pid-tagged rows, which restarted the stream at
   0 and booked the session's whole lifetime to the log's first day — 2026-12-05 showed
-  Joyia-Code4 $238.41 and Joyia-Code $110.54 (both over the $40 cap) before the fix,
+  Org-Code4 $238.41 and Org-Code $110.54 (both over the $40 cap) before the fix,
   $35.27 / $36.45 after. Legacy untagged rows already did this right.
 - **Fix:** gateway refusals inside subagent transcripts
   (`<proj>/<sid>/subagents/[workflows/<wf>/]agent-*.jsonl`) were never read; each is a
@@ -110,8 +110,8 @@
   inside that window proves the old key was still billing, so the delta is now anchored to
   the refusal's key (basis `refusal-gap`), exempt from the closed-key cap because the spend
   preceded the kill. With no refusal in the gap nothing changes (spec §5.3 resume cases).
-  Measured on 2026-12-08: Joyia-Code3 $20.13 → $39.40 list (×1.10 = $43.34 vs the gateway's
-  $43.36), Joyia-Code $50.71 → $31.43, and the false over-cap violation is gone.
+  Measured on 2026-12-08: Org-Code3 $20.13 → $39.40 list (×1.10 = $43.34 vs the gateway's
+  $43.36), Org-Code $50.71 → $31.43, and the false over-cap violation is gone.
 - History deltas (`deltas_out`) now carry `prev_ts`, the stream's previous row.
 
 ## [0.27.1] — 2026-12-08 — Fix-forward from the 0.27.0 review angles: sourced-resolver arg leak, Python 3.9 floor, margin axis, ts normalisation
@@ -240,8 +240,8 @@
   `<day> <cum> <base> k=old <phbase> k=new` — two `k=` tokens, quarantined (105 times
   2026-11-25..29). The token is stripped before the split. With that line now valid, a
   NON-local zero ledger line no longer overrides history's figure for the day either.
-- `k=HzPw` (Joyia-Code2) rows were reported as unattributed in 0.22.0; re-checked on the
-  2026-11-25 data, they resolve to Joyia-Code2 ($32.01) since an earlier release.
+- `k=HzPw` (Org-Code2) rows were reported as unattributed in 0.22.0; re-checked on the
+  2026-11-25 data, they resolve to Org-Code2 ($32.01) since an earlier release.
 ## [0.25.2] — 2026-11-29 — The budget warning measures a per-key cap against the session's own key; shell suites are hermetic to the lane
 
 - **Budget tally, per key.** The SessionStart/Stop warning summed every key's spend today and
@@ -272,7 +272,7 @@
 ## [0.25.0] — 2026-11-27 — The status line shows the current key, shortened; reconstructed days survive untagged ledger lines
 
 - **The status line shows only the key this session pays with** by default. `COST_TRACKER_STATUSLINE_KEYS=all` lists every key used today; `cost-tracker keys` and `/cost-today` show them on demand. An unknown current key (local lane, unprobeable app) falls back to all, and an invalid setting renders a visible warning instead of a silent default.
-- **Similar key labels are shortened on the status line.** A prefix shared by every label becomes `key` (`Joyia-Code4` / `Joyia-Code-M4m` / `Joyia-Code` → `key4` / `key-M4m` / `key`); bare hints and labels with nothing in common are unchanged.
+- **Similar key labels are shortened on the status line.** A prefix shared by every label becomes `key` (`Org-Code4` / `Org-Code-M4m` / `Org-Code` → `key4` / `key-M4m` / `key`); bare hints and labels with nothing in common are unchanged.
 - **A key at $0.00 is left out of the status line** unless it is the current key.
 - **Fixed: an untagged live ledger line no longer drops history's per-key split.** A ledger line written before per-key tagging won the merge and discarded the split — overlay corrections included — so the day read as all-unattributed (measured 2026-11-27: 8 sessions, $111.25 on 2026-11-24). Spend the ledger line shows beyond history's split stays unattributed.
 ## [0.24.0] — 2026-11-27 — Per-key attribution you can trust after a key switch, route-scoped caps, and hindsight reconstruction
@@ -302,7 +302,7 @@
 - Ledger rows carry the paying key's last-4 hint as a trailing `k=` token (append-only; old readers ignore it), probed read-only from each app's own config and paired with the gateway's base URL — an allowlist, never key shape, so a key under api.openai.com is never tagged as a gateway key. A session that rotates keys mid-day splits the day across both keys.
 - `cap.json` is contract 2: one learned cap per key hint, newest refusal per key wins (`Team=` never a per-key denominator); `cost-tracker cap --record "<pasted refusal>"` records a refusal you saw; a key with spend but no refusal shows the newest sibling cap marked `≈`; a pooled-budget regression (refusal cost far above a key's own ledger spend, or identical quoted costs) is flagged and per-key headroom stops being shown as real.
 - The statusline, report and the new `cost-tracker keys --json` show every key used today against its own cap (`today: Code4 $19.40/$40 · M4m $40.02/$40 CAP REACHED`), with an explicit `unattributed` line for legacy rows and unprobeable apps — never folded into any key's figure.
-- The legacy `joyia-shared` scope is retired by a visible, idempotent migration (rewritten `budget-scopes.json` + `migrations.log`).
+- The legacy team-shared scope is retired by a visible, idempotent migration (rewritten `budget-scopes.json` + `migrations.log`).
 - A full key printed in a refusal's parentheses is collapsed to the last-4 hint and redacted before it can be stored or printed. Key identity is the last-4 hint everywhere; no full key value is read beyond that slice, logged, or committed.
 
 ## [0.21.5] — 2026-11-23 — Restored-cloud resume no longer re-books yesterday; INCOMPLETE scoped to the period
@@ -904,7 +904,7 @@ missing is structural: `resolve_connection()` had branches for `gateway`, `subsc
 is `localhost`, so no branch matched and `out` kept its default `fee = 1.0` — the *current
 session's* endpoint was deciding the price of *other sessions'* gateway spend. The same
 fall-through also blocked the learned `cap.json` and the cached `proxy-prices.json` (which held
-a perfectly good `markup 1.1` for `llmgw.joyia.p7s1.io`).
+a perfectly good `markup 1.1` for the company gateway's host).
 
 - `bin/cost_connection.py`: a `local` branch. The fee comes from the freshest cached gateway
   price table **whatever host it was learned from** — the per-session ledger records no host
@@ -1282,11 +1282,11 @@ most of the classifier spend. After upgrading, rerun `cost-tracker calibrate --l
   `~/.local/bin/cost-tracker` to this checkout (a link owned by another tool is backed up and
   replaced). Running it with no arguments does the work; `--dry-run` previews; `--help`; an
   unknown flag exits 2.
-- It's also the recovery command after `joyia agent --setup` rewrites the status line.
+- It's also the recovery command after the gateway CLI's setup command rewrites the status line.
   `docs/RECOVERY.md` records the recipe and why the 2026-09-23 manual repair went wrong: the
   wrong target, sandbox write refusals mistaken for a locked file, and `/statusline`
   rebuilding the line from the shell prompt.
-- `tests/test_install.sh` (21 assertions) replays the post-`joyia agent --setup` state and
+- `tests/test_install.sh` (21 assertions) replays the state left by the gateway CLI's setup command and
   asserts that one bare run restores capture. Mutation-tested: skipping the link fails 2,
   skipping the wiring fails 4, a dereferencing backup fails 1.
 
@@ -1308,7 +1308,7 @@ most of the classifier spend. After upgrading, rerun `cost-tracker calibrate --l
 
 ### Fixed — `wire-statusline.sh` now checks and repairs the `settings.json` statusLine target
 
-- **The bug it misses no longer:** on 2026-09-23 a JoyIA overwrite and its revert left
+- **The bug it misses no longer:** on 2026-09-23 a gateway-CLI overwrite and its revert left
   `statusLine.command` calling `statusline-render.sh` directly. The line still rendered, so
   nothing looked broken, but capture had stopped and every today/saved figure read `$0`. The
   script said "already wired" because it only checked the `~/.claude/scripts` symlinks.
@@ -1438,7 +1438,7 @@ The renderer gracefully handles missing scripts or missing data — telemetry is
 
 - Resolver fallback: when `la-session-identity.sh` returns `unknown_fallback=true`, the renderer
   falls back to legacy `ANTHROPIC_BASE_URL` detection instead of displaying "unknown".
-- Cloud sessions remain unchanged (no telemetry, JoyIA mark preserved).
+- Cloud sessions remain unchanged (no telemetry, gateway mark preserved).
 
 ## [0.6.0] — 2026-09-18
 
@@ -1454,7 +1454,7 @@ work WOULD have cost instead:
 
 `X` is this session's own phantom cumulative (field 4 of its ledger line); `Y` combines every
 free session's phantom with dispatch savings, exposed as the new `local_phantom_usd` key on
-`report --json` and as a `local phantom` row in the table. The JoyIA mark is dropped on these
+`report --json` and as a `local phantom` row in the table. The gateway mark is dropped on these
 lanes too: it marks a paid-gateway session.
 
 The lane is decided by `ANTHROPIC_BASE_URL` (ports 8000–8010 local, 4141 free API) and
@@ -1717,7 +1717,7 @@ and that turn is persisted in the transcript:
 
 ```
 API Error: Request rejected (429) · Budget has been exceeded!
-Key=Joyia-Code-M4m (sk-...YxHg) Current cost: 40.11333501999997, Max budget: 40.0
+Key=<key-label> (sk-...<last4>) Current cost: 40.11333501999997, Max budget: 40.0
 ```
 
 - `cost-tracker cap` — the resolved cap plus the refusal it was read from: the value,
