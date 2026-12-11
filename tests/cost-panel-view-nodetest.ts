@@ -187,3 +187,36 @@ test("the /cost-panel command text describes layout B, not the retired rows", ()
   assert.doesNotMatch(md, /of which|not on this surface|shared[-_ ]snapshot|refresh-shared|budget-scopes/);
 });
 
+
+// --- compatibility (user 2026-12-11): (A) one key, (B) other gateways, (C) no keys + rolling windows
+test("(A) one key: no 'others' line, and no all-keys total that only repeats the key", () => {
+  const t = rowsOf({ ...base, current_key: "YxHg", billed_usd: 11, by_key: { YxHg: 10 }, by_key_inferred: {},
+    key_caps: { YxHg: { cap_usd: 40, approx: false } } });
+  assert.deepEqual(t, ["▸ YxHg $11.00/$40"]);
+});
+
+test("(B) another gateway: a bare key hint and no cap still make a key line", () => {
+  const t = rowsOf({ ...base, current_key: "abcd", key_short_labels: { abcd: "sk-...abcd" }, billed_usd: 2.2,
+    by_key: { abcd: 2 }, by_key_inferred: {}, key_caps: {} });
+  assert.deepEqual(t, ["▸ sk-...abcd $2.20"]);
+});
+
+test("(C) no keys + rolling windows: windows with reset times, the status line's $, never 'key unknown'", () => {
+  const now = Date.now() / 1000;
+  const t = rowsOf({ ...base, by_key: {}, by_key_inferred: {}, key_caps: {}, unattributed_usd: 3,
+    statusline_segment: "today: ≈$3.30 api-equiv",
+    rate_limits: { five_hour: { used_percentage: 42.4, resets_at: now + 3600 },
+                   seven_day: { used_percentage: 12, resets_at: now + 5 * 86400 } } });
+  assert.equal(t.length, 1, t.join("\n"));
+  assert.match(t[0], /^5h 42% \(resets \d\d:\d\d\) · 7d 12% \(resets [A-Z][a-z]{2} \d\d:\d\d\) · today: ≈\$3\.30 api-equiv$/);
+  assert.doesNotMatch(t[0], /key unknown|all keys|unattributed/);
+});
+
+test("(C) apps-gateway spend limit and the no-window fallback", () => {
+  const now = Date.now() / 1000;
+  const sl = rowsOf({ ...base, by_key: {}, by_key_inferred: {}, statusline_segment: "today: $5.00",
+    rate_limits: { spend_limit: { used_percentage: 62, resets_at: now + 3600 } } });
+  assert.match(sl[0], /^spend 62% \(resets \d\d:\d\d\) · today: \$5\.00$/);
+  assert.deepEqual(rowsOf({ ...base, by_key: {}, by_key_inferred: {}, statusline_segment: "today: $5.00" }),
+    ["today: $5.00"]);
+});

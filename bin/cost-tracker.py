@@ -47,6 +47,7 @@ Environment overrides (all optional):
 import argparse
 import glob
 import json
+import time
 import os
 import re
 import shlex
@@ -1701,6 +1702,38 @@ def _connection():
 
 
 STATUSLINE_PAYLOAD = None   # set by `statusline --payload -`: Claude Code's stdin JSON
+
+
+def _rate_limits_path():
+    return os.path.join(CONFIG_DIR, "rate-limits.json")
+
+
+def save_rate_limits(payload):
+    """Keep the payload's `rate_limits` (subscription 5h/7d, apps-gateway spend_limit; resets_at in
+    epoch seconds) for the panel, which never receives the payload. Best-effort; no windows -> keep."""
+    rl = (payload or {}).get("rate_limits") if isinstance(payload, dict) else None
+    if not isinstance(rl, dict) or not rl:
+        return
+    try:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        tmp = _rate_limits_path() + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"at": time.time(), "rate_limits": rl}, f)
+        os.replace(tmp, _rate_limits_path())
+    except OSError:
+        pass
+
+
+def read_rate_limits(now=None):
+    """The saved windows that have not reset yet ({} when none)."""
+    now = time.time() if now is None else now
+    try:
+        with open(_rate_limits_path()) as f:
+            rl = json.load(f).get("rate_limits") or {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return {w: v for w, v in rl.items()
+            if isinstance(v, dict) and isinstance(v.get("resets_at"), (int, float)) and v["resets_at"] > now}
 
 
 def connection(payload=None):
@@ -4083,6 +4116,7 @@ def main(argv=None):
         try:
             p = json.loads(sys.stdin.read() or "{}")
             STATUSLINE_PAYLOAD = p if isinstance(p, dict) else None
+            save_rate_limits(STATUSLINE_PAYLOAD)
         except (ValueError, OSError):
             STATUSLINE_PAYLOAD = None
 
@@ -4156,6 +4190,13 @@ def main(argv=None):
                 | set(data.get("by_key_gateway") or {})
             data["key_short_labels"] = short_key_labels({h: labels.get(h) or ki.hint_display(h)
                                                          for h in hints})
+            # (C) rolling windows for subscription / apps-gateway users, and the status line's own
+            # segment for setups with no per-key data — the panel shows those instead of keys
+            data["rate_limits"] = read_rate_limits()
+            try:
+                data["statusline_segment"] = render_statusline(data)
+            except (KeyError, TypeError, ValueError):
+                data["statusline_segment"] = None
         print(json.dumps(data, indent=2, sort_keys=True))
         return 2 if combined and not combined["complete"] else 0
     if cmd == "statusline":

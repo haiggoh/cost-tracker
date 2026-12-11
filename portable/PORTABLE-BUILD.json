@@ -128,7 +128,7 @@
     "commands/cost-today.md": "36018b49f7f931f95f830e42cf7ee5088db379ea6b9e0f61d2a3cb1ff5f9d211",
     "docs/history-and-incidents.md": "e7624dbf940eec702e8d46aa9b38c6eb2d6bf31de4fd55f382dbf542b742319a",
     "hooks/cost-panel-register.tsx": "4f611a1ce2f9ab3cb09d25a94bd248ed5b49a1f41e75bbf0dedb5585de22f7f0",
-    "hooks/cost-panel-view.ts": "ea070ca846035f9554d1b245e6ac4d21343922599f99b9deb2078f31fbe2d25b",
+    "hooks/cost-panel-view.ts": "61ef545ccf072a87752427f32b6a6135a1c53494fb61660efc2cad3c723a2a13",
     "hooks/hooks.json": "24fb673ea740fc30095e44f5beaacfe44f7ab084f235d3ced058c0503075903c",
     "hooks/session-end-reconcile.py": "91835e3a623f3be564786528a5c038e6c1abd9598fd0d1a116812ed74de3e174",
     "lib/door/door-kit.json": "67b231cde9e59d1f5219b0bc2b3ace1dc0ec6d63da8a98b1dda3db528537d42a",
@@ -144,7 +144,7 @@
     "scripts/_vendor/tomli/tomli/py.typed": "f0f8f2675695a10a5156fb7bd66bafbaae6a13e8d315990af862c792175e6e67",
     "scripts/budget-tally.py": "690c6873b0f017e4ec87aa67550cd3f8a987e35b477e7d9ca415699136d05b84",
     "scripts/cost-tracker": "072bb23528e71f221680754dd6e3c845a9750449f9329a481a2e1c7fd5c3cbd5",
-    "scripts/cost-tracker.py": "f2d6671e3489cd818d6f010a685ff8d8c9b416dc1f0e0a9c8f9e4d4e483391f4",
+    "scripts/cost-tracker.py": "071367c7d87a660eb7491d5863c350f47a372faa0e9559b36c25e0fc519e2c35",
     "scripts/cost_connection.py": "d702a0c4b4a47811746a7b007789aadebd69d9a2cfb939289d7bf1016fc31361",
     "scripts/cost_tracker_menu.py": "97dcceddc283bfee2a3a2f75570fa4b5d6a081ae16086961498e65b919512c95",
     "scripts/ct-door": "72a7502481073137ebb9f1518437e99fd702905611dd4e76d3272673ec0b449d",
@@ -157,7 +157,7 @@
     "skills/cost-tracker/SKILL.md": "9b15ef9f2198ec1618995a832031af390d32062d51ba432ce9469aa0db09f133"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "acdc096321d2fabff50ab7b05592a05866a28a22",
+  "source_commit": "ce02cc5c6237dc03bed1dca660e33c3ddee443d0",
   "source_repo": "haiggoh/cost-tracker",
   "transform_version": "1"
 }

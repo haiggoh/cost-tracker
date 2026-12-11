@@ -15,6 +15,12 @@
   the full breakdown.
 - `statusline --json` now carries `current_key` and `key_short_labels`, from the same helpers
   the status line uses, so the panel and the status line name the key the same way.
+- **Works without keys or daily caps.** A claude.ai subscription (5h/7d windows) or a Claude apps
+  gateway with a spend limit gets `5h 42% (resets 17:00) · 7d 12% (resets Mon 09:00)` and the
+  status line's own dollar segment, never "key unknown" or an all-keys daily total. Each status-line
+  render saves the payload's `rate_limits` (`rate-limits.json`; `resets_at` is epoch seconds), and
+  `statusline --json` returns the windows that have not reset yet, plus `statusline_segment`. With
+  a single key, the all-keys total is left out when it would only repeat that key's figure.
 - **Fix:** the status line printed `unattributed` at list price while every other figure on it,
   and `keys`, use gateway $. The same remainder read $13.85 there and $15.23 in the panel.
 

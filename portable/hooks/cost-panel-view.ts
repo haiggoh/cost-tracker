@@ -40,6 +40,11 @@ export interface Statusline {
   current_key?: string | null;
   /** the status line's own short labels (key-M4m …), so both surfaces name a key alike */
   key_short_labels?: Record<string, string>;
+  /** rolling windows from the last status-line payload, unexpired only (subscription 5h/7d,
+   *  apps-gateway spend_limit); resets_at in epoch seconds */
+  rate_limits?: Record<string, { used_percentage?: number; resets_at: number }>;
+  /** the status line's own segment, shown when there is no per-key data */
+  statusline_segment?: string | null;
 }
 
 /** argv after the cost-tracker entry point; the mod appends `--session <id>`. */
@@ -121,6 +126,16 @@ export function sessionRows(i: SessionInfo): PanelRow[] {
   return [line1, line2].filter(Boolean).map((text): PanelRow => ({ text }));
 }
 
+const WINDOW_NAMES: Record<string, string> = { five_hour: "5h", seven_day: "7d", spend_limit: "spend" };
+const two = (n: number) => String(n).padStart(2, "0");
+
+/** A reset time as the person reads it: HH:MM today, "Mon HH:MM" on a later day (local time). */
+export function resetLabel(epochS: number, now = new Date()): string {
+  const d = new Date(epochS * 1000);
+  const hm = `${two(d.getHours())}:${two(d.getMinutes())}`;
+  return d.toDateString() === now.toDateString() ? hm : `${d.toLocaleDateString("en-US", { weekday: "short" })} ${hm}`;
+}
+
 /** data -> display rows (layout B, user 2026-12-11): the session's two status-line rows, the key
  *  THIS session pays with exactly as the status line shows it plus today's all-keys total, and one
  *  line for every other key. Pure; exported for tests. */
@@ -139,6 +154,14 @@ export function panelRows(reply: Reply): PanelRow[] {
   const gwSum = Object.values(gateway).reduce((a, v) => a + v, 0);
   // caps are per key, so the all-keys total is never divided by one of them
   const total = `today ${usd(s.billed_usd)} all keys${gwComplete ? ` · gateway ${usd(gwSum)}` : ""}`;
+  // (C) no per-key data at all (claude.ai subscription, plain API key): rolling windows + the
+  // status line's own $ segment — no key, no daily all-keys framing
+  if (!keys.size && !s.current_key) {
+    const windows = Object.entries(s.rate_limits ?? {}).filter(([w]) => w in WINDOW_NAMES).map(([w, v]) =>
+      `${WINDOW_NAMES[w]}${v.used_percentage === undefined ? "" : ` ${pct(v.used_percentage)}`} (resets ${resetLabel(v.resets_at)})`);
+    const text = join([...windows, s.statusline_segment || `today ${usd(s.billed_usd)}`]);
+    return [...(reply.session ? sessionRows(reply.session) : []), { text }];
+  }
   const cur = s.current_key || null;
   let head: PanelRow = { text: `key unknown · ${total}` };
   if (cur) {
@@ -158,7 +181,9 @@ export function panelRows(reply: Reply): PanelRow[] {
       inferred > 0 ? ` (≈${usd(inferred)} inferred)` : "",
       reached ? " CAP REACHED" : premature ? " early refusal" : "",
     ];
-    head = { text: `${parts.join("")} · ${total}`, bold: reached };
+    // (A) one key and nothing else: the all-keys total would only repeat the key's figure
+    const repeats = keys.size === 1 && Math.abs(s.billed_usd - shown) < HALF_CENT;
+    head = { text: repeats ? parts.join("") : `${parts.join("")} · ${total}`, bold: reached };
   }
   // CAP REACHED is only said of the key known to be in use (user 2026-11-29): figures only here
   const others = [...keys].filter(h => h !== cur && spend(h) > HALF_CENT)
