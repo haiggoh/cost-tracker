@@ -13,6 +13,10 @@
   resolves it to its key, the same way the desktop probe reads `state-desktop`. A token in
   the environment still wins. An unknown or ambiguous label is still left unattributed.
   Only renders from now on are tagged; earlier rows stay unattributed.
+- A corrupted (non-UTF-8) `state-cli` no longer crashes the probe with an uncaught
+  `UnicodeDecodeError`: unreadable state fails soft to unattributed, and only an invalid
+  explicit `KEYSWITCH_CONFIG_DIR` still fails loudly (independent dispatch review,
+  2026-12-11).
 
 ## [0.30.3] — 2026-12-11 — Cost panel in four rows, status-line style
 

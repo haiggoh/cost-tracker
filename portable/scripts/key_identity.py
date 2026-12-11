@@ -232,7 +232,7 @@ def _keyswitch_hint(profile, env, keyswitch_dir=None):
             ks = pathlib.Path.home() / ".config" / "joyia-keyswitch"
     try:
         label = (ks / ("state-" + profile)).read_text().split("\n", 1)[0].strip()
-    except OSError:
+    except (OSError, ValueError):  # ValueError covers UnicodeDecodeError on a corrupted state file
         return None
     if not label:
         return None

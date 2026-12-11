@@ -185,6 +185,21 @@ def test_probe_claude_cli_keyswitch_needs_marker_gateway_and_unique_label(tmp_pa
     assert ki.probe_claude_cli(_ks_session(tmp_path, ANTHROPIC_AUTH_TOKEN=K1))["hint"] == "aaaa"
 
 
+def test_probe_claude_cli_keyswitch_corrupt_state_file_fails_soft(tmp_path):
+    """2026-12-11 (dispatch review): a corrupted (non-UTF-8) state-cli raised
+    UnicodeDecodeError, which `except OSError` does not catch. Corrupt DATA is
+    unprobeable -> None (render never breaks); only an invalid EXPLICIT
+    KEYSWITCH_CONFIG_DIR raises, and that path is pinned separately below."""
+    ki = load_ki()
+    ki.joyia_labels = lambda joyia_home=None, env=None: {"k4vA": "Joyia-Code"}
+    ks = tmp_path / "keyswitch"
+    ks.mkdir(exist_ok=True)
+    (ks / "state-cli").write_bytes(b"\xff\xfe\x00\x01 not utf-8")
+    env = _env(tmp_path, ANTHROPIC_BASE_URL="https://" + GW, JOYIA_KEYSWITCH_SESSION="1",
+               KEYSWITCH_CONFIG_DIR=str(ks))
+    assert ki.probe_claude_cli(env) is None
+
+
 # --- probe_codex --------------------------------------------------------------
 
 def _codex_home(tmp_path, base_url, env_key="FAKE_JOYIA_KEY", auth=None):
