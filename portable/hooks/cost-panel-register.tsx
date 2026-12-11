@@ -6,7 +6,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import {
-  glanceRow, panelRows, parseSessionInfo, parseStatusline, SESSION_INFO_ARGV, STATUSLINE_ARGV,
+  CLI_RUNNER, glanceRow, panelRows, parseSessionInfo, parseStatusline, SESSION_INFO_ARGV, STATUSLINE_ARGV,
   type Reply, type SessionInfo,
 } from './cost-panel-view'
 
@@ -22,7 +22,7 @@ const lastRefresh = atom({ plugin: 'cost-tracker', key: 'cost-panel-last-refresh
 // The CLI lives in bin/ (marketplace layout) or scripts/ (portable layout): first one that exits 0.
 const runCli = async ($: EngineInterface, argv: readonly string[]): Promise<string | null> => {
   const runs = await Promise.all(LAYOUT_DIRS.map(dir =>
-    $.process.run(['python3', `${$.plugin.root}/${dir}/cost-tracker`, ...argv]).catch(() => null)))
+    $.process.run([CLI_RUNNER, `${$.plugin.root}/${dir}/cost-tracker`, ...argv]).catch(() => null)))
   return runs.find(r => r !== null && r.exitCode === 0)?.stdout ?? null
 }
 

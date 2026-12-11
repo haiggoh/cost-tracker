@@ -4,6 +4,10 @@
 // per-key producer the status line reads (the shared-scope snapshot the panel used
 // before 0.29 was retired 2026-11-24 with the per-key budget model).
 
+/** Interpreter for bin/cost-tracker, a POSIX sh door shim since 0.30.0 — shared so the mod and
+ *  the spawn-seam test cannot drift (0.30.0 shipped the mod still on python3: SyntaxError). */
+export const CLI_RUNNER = "sh";
+
 /** argv after the cost-tracker entry point; the mod and the spawn-seam test both use it. */
 export const STATUSLINE_ARGV = ["statusline", "--fast", "--json"] as const;
 
