@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.30.4] — 2026-12-11 — key-switch terminal sessions are attributed to their key
+
 ### Fixed
 - Terminal sessions started through the key-switch helper showed up as "unattributed"
   ($13.54 of one day's spend). The helper's launcher strips `ANTHROPIC_AUTH_TOKEN` /
