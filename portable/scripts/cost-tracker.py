@@ -2942,7 +2942,7 @@ def render_statusline(data):
         # the unattributed remainder is part of the day's real spend — the budget
         # line must not silently drop it (it is never added to any key's figure)
         if data.get("unattributed_usd"):
-            seg += f" · unattributed ${data['unattributed_usd']:.2f}"
+            seg += f" · unattributed ${data['unattributed_usd'] * markup:.2f}"   # list -> gateway $, as keys
         if saved is not None:
             seg += f" · local saved ${saved:.2f}"
         return seg
@@ -4147,6 +4147,15 @@ def main(argv=None):
         print(shared.render_table(combined))
         print()
     if getattr(args, "json", False):
+        if cmd == "statusline":
+            # the panel leads with the key the status line shows, under the status line's own label
+            data["current_key"] = _current_key_hint()
+            ki = _key_identity()
+            labels = data.get("key_labels") or {}
+            hints = set(data.get("by_key") or {}) | set(data.get("by_key_estimated") or {}) \
+                | set(data.get("by_key_gateway") or {})
+            data["key_short_labels"] = short_key_labels({h: labels.get(h) or ki.hint_display(h)
+                                                         for h in hints})
         print(json.dumps(data, indent=2, sort_keys=True))
         return 2 if combined and not combined["complete"] else 0
     if cmd == "statusline":

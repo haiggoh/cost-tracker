@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [0.30.3] — 2026-12-11 — Cost panel in four rows, status-line style
+
+- **Cost panel: 15 rows down to at most 4, status-line style** (user's layout choice). The rows
+  are: this session (model, effort, ctx, session $); dir · branch · +/−; `▸` the key this
+  session pays with, exactly as the status line shows it (gateway $ against its own cap, the
+  estimate and inferred parts inline, CAP REACHED), then today's all-keys total; and one
+  `others:` line with every other key and the unattributed remainder. Removed the prose rows:
+  the floor explainer, the "gateway figure unavailable" reason, "of which no key known" (still
+  inside the total), "not on this surface", the separate date header and the per-key
+  "of which" sub-rows. The pane asks for 4 rows, so nothing scrolls. `cost-tracker keys` keeps
+  the full breakdown.
+- `statusline --json` now carries `current_key` and `key_short_labels`, from the same helpers
+  the status line uses, so the panel and the status line name the key the same way.
+- **Fix:** the status line printed `unattributed` at list price while every other figure on it,
+  and `keys`, use gateway $. The same remainder read $13.85 there and $15.23 in the panel.
+
 ## [0.30.2] — 2026-12-11 — cost panel runs the sh door shim again
 
 ### Fixed

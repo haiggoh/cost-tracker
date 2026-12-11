@@ -12,7 +12,7 @@ import {
 
 const PANE = 'cost-panel'
 const REFRESH_MS = 30_000 // only while the pane is mounted; one in-flight max
-const PANE_ROWS = 14
+const PANE_ROWS = 4 // layout B: session, repo, current key, others — no scrolling
 const LAYOUT_DIRS = ['bin', 'scripts'] as const // marketplace vs portable layout
 
 const snap = atom({ plugin: 'cost-tracker', key: 'cost-panel-snapshot' } as const, null as Reply | null)

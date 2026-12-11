@@ -30,84 +30,73 @@ const base: Statusline = {
 
 const texts = (s: Statusline | null, error?: string) => panelRows({ data: s, error }).map(r => r.text).join("\n");
 
-test("per-key rows: gateway $ = ledger x markup, own cap, approx cap marked, inferred subset", () => {
-  const t = texts(base);
-  assert.match(t, /today 2026-12-10 \(UTC\)/);
-  assert.match(t, /\$12\.50 total, all keys/); // billed_usd is already gateway $, not re-marked-up
-  assert.doesNotMatch(t, /\$12\.50 \//); // the all-keys total is never divided by one key's cap
-  assert.match(t, /YxHg\s+\$11\.00\/\$40/); // 10 x 1.1
-  assert.match(t, /6fWQ\s+\$1\.65\/≈\$40/);
-  assert.match(t, /of which inferred \$2\.20/); // Codex, 2 x 1.1
-  assert.match(t, /floor/); // other clients on the same key are not seen
+const session: SessionInfo = {
+  model: "claude-opus-5-5", effort: "high", ctx_tokens: 385846, ctx_pct: null,
+  rate_5h_pct: null, rate_7d_pct: null, ended_at: "10:24:36", session_usd: 1.5,
+  dir: "/w/ct-panel-perkey", branch: "fix/a", worktree: "ct-panel-perkey",
+  lines_added: 12, lines_removed: 3, source: "transcript",
+};
+
+// --- layout B (user 2026-12-11): at most 4 rows — session, repo, the current key as the status
+// line shows it, and one line for every other key. No prose rows.
+const cur: Statusline = {
+  ...base, current_key: "YxHg",
+  key_labels: { YxHg: "Org-Code-M4m", "6fWQ": "Org-Code3" },
+  key_short_labels: { YxHg: "key-M4m", "6fWQ": "key3" },
+};
+const rowsOf = (s: Statusline, sess?: SessionInfo) => panelRows({ data: s, session: sess }).map(r => r.text);
+
+test("layout B: at most 4 rows, and none of the old prose rows", () => {
+  const noisy = { ...cur, gateway_error: "unreachable", estimated_no_key_usd: 0.5, by_key_estimated: { YxHg: 1 } };
+  const rows = rowsOf(noisy, session);
+  assert.ok(rows.length <= 4, rows.join("\n"));
+  assert.doesNotMatch(rows.join("\n"),
+    /floor|no ledger line|not on this surface|unavailable|of which|\(UTC\)|desktop transcripts|ended/);
 });
 
-test("a key at or over its exact cap is CAP REACHED; a refused key shows the gateway figure", () => {
-  const s: Statusline = { ...base, by_key: { YxHg: 40 },
-    key_refusals: { YxHg: { cost_usd: 40.11, at: "2026-12-10T09:00:00Z" } } };
-  const t = texts(s);
-  assert.match(t, /CAP REACHED/);
-  assert.match(t, /refused at \$40\.11/);
+test("the current key line reads like the status line, then the all-keys total", () => {
+  const t = rowsOf({ ...cur, by_key_estimated: { YxHg: 1.2 } });
+  // (10 + 1.2) x 1.1 = 12.32; inferred 2 x 1.1; the all-keys total is never divided by a cap
+  assert.equal(t[0], "▸ key-M4m $12.32/$40 (≈$1.32 est.) (≈$2.20 inferred) · today $12.50 all keys");
+  assert.doesNotMatch(t.join("\n"), /\$12\.50 \//);
 });
 
-test("no Cowork-not-counted row: Cowork transcripts are read since 0.29", () => {
-  assert.doesNotMatch(texts(base), /Cowork/);
+test("the others line: every other key and unattributed, biggest first, no cap verdicts", () => {
+  const t = rowsOf({ ...cur, by_key: { YxHg: 10, "6fWQ": 15, d35k: 3 }, unattributed_usd: 3,
+    key_caps: { "6fWQ": { cap_usd: 16, approx: false } } });
+  // 6fWQ is at $16.50 of $16, but CAP REACHED is only said of the key in use (user 2026-11-29)
+  assert.equal(t[1], "  others: key3 $16.50 · d35k $3.30 · unattributed $3.30");
 });
 
-test("estimated slice renders on the key row and counts in its total", () => {
-  const t = texts({ ...base, by_key_estimated: { "6fWQ": 1.2, d35k: 0.5 } });
-  assert.match(t, /6fWQ\s+\$2\.97\/≈\$40/); // (1.5 ledger + 1.2 estimate) x 1.1
-  assert.match(t, /of which estimated \$1\.32/);
-  assert.match(t, /d35k\s+\$0\.55/); // an estimate-only key still gets its row
+test("CAP REACHED on the current key comes from max(floor, gateway)", () => {
+  const t = rowsOf({ ...cur, by_key: { YxHg: 20 }, by_key_inferred: {}, by_key_gateway: { YxHg: 40.5 } }); // floor $22.00
+  assert.match(t[0], /^▸ key-M4m \$22\.00\/\$40 CAP REACHED · today/);
+  assert.equal(panelRows({ data: { ...cur, by_key: { YxHg: 20 }, by_key_gateway: { YxHg: 40.5 } } })[0].bold, true);
 });
 
-test("M4: the estimate alone can tip a key over its exact cap; a sub-half-cent slice gets no row", () => {
-  const t = texts({ ...base, by_key: { "6fWQ": 10, YxHg: 1 }, by_key_estimated: { "6fWQ": 5, YxHg: 0.004 },
-    key_caps: { "6fWQ": { cap_usd: 16, approx: false } } }); // ledger $11 < $16 <= (10+5) x 1.1
-  assert.match(t, /6fWQ\s+\$16\.50\/\$16 CAP REACHED/);
-  assert.doesNotMatch(t, /of which estimated \$0\.00/);
+test("every spending key has a gateway figure -> the total carries the gateway sum", () => {
+  const all = rowsOf({ ...cur, by_key_gateway: { YxHg: 40.5, "6fWQ": 1.7 } });
+  assert.match(all[0], / · today \$12\.50 all keys · gateway \$42\.20$/);
+  assert.doesNotMatch(rowsOf({ ...cur, by_key_gateway: { YxHg: 40.5 } })[0], /gateway \$/);
 });
 
-test("M4: the /cost-panel command text describes the per-key source, not the retired shared scope", () => {
-  const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-  const md = readFileSync(join(root, "commands", "cost-panel.md"), "utf8");
-  assert.match(md, /statusline --fast --json/);
-  assert.match(md, /of which estimated/);
-  assert.doesNotMatch(md, /shared[-_ ]snapshot|refresh-shared|budget-scopes|shared-scope snapshot for today/);
+test("the current key shows even at $0.00; a sub-half-cent other key is left out", () => {
+  const t = rowsOf({ ...cur, current_key: "zzzz", by_key: { YxHg: 10, "6fWQ": 0.001 } });
+  assert.match(t[0], /^▸ zzzz \$0\.00 · today/);
+  assert.equal(t[1], "  others: key-M4m $11.00");
 });
 
-test("the gateway's own figure shows beside the floor and decides the cap verdict", () => {
-  const t = texts({ ...base, by_key: { YxHg: 20 }, by_key_gateway: { YxHg: 40.5, k4vA: 25.66 },
-    key_caps: { YxHg: { cap_usd: 40, approx: false } } }); // floor $22.00 < $40 <= gateway
-  assert.match(t, /YxHg\s+\$22\.00\/\$40  gateway \$40\.50 CAP REACHED/);
-  assert.match(t, /k4vA\s+\$0\.00  gateway \$25\.66/); // spent elsewhere: still a row
+test("unknown current key: 'key unknown', every key on one line, no verdict", () => {
+  const t = rowsOf({ ...cur, current_key: null, by_key: { YxHg: 40, "6fWQ": 1.5 } }); // $44 > cap, but unknown
+  assert.equal(t[0], "key unknown · today $12.50 all keys");
+  assert.equal(t[1], "  keys: key-M4m $44.00 · key3 $1.65");
+  assert.doesNotMatch(t.join("\n"), /CAP REACHED/);
 });
 
-test("a JSON without by_key_estimated (pre-0.29 CLI) still renders", () => {
-  const { by_key_estimated: _, ...old } = { ...base, by_key_estimated: {} };
-  assert.match(texts(old as Statusline), /YxHg\s+\$11\.00/);
-});
-
-test("dogfood 12-10: the estimate no key claims is worded as PART of the total, never an extra row", () => {
-  const rows = panelRows({ data: { ...base, estimated_uncovered_usd: 0.9, estimated_no_key_usd: 0.5, unattributed_usd: 3 } })
-    .map(r => r.text);
-  const iTotal = rows.findIndex(t => t.includes("total, all keys"));
-  assert.match(rows[iTotal + 1] ?? "", /^ {2}of which no key known \$0\.55 \(estimated\)$/);
-  const t = rows.join("\n");
-  assert.match(t, /unattributed\s+\$3\.30/);
-  assert.doesNotMatch(t, /no ledger line:/); // the old trailing row read as spend on top
-  assert.doesNotMatch(texts({ ...base, estimated_no_key_usd: 0 }), /no key known/);
-});
-
-test("a JSON without estimated_no_key_usd: the remainder is uncovered minus the keyed estimate", () => {
-  const t = texts({ ...base, estimated_uncovered_usd: 1.5, by_key_estimated: { "6fWQ": 1 } });
-  assert.match(t, /of which no key known \$0\.55 \(estimated\)/);
-});
-
-test("dogfood 12-10: every spending key has a gateway figure -> the total shows the gateway sum", () => {
-  const all = texts({ ...base, by_key_gateway: { YxHg: 40.5, "6fWQ": 1.7, k4vA: 25.66 } });
-  assert.match(all, /\$12\.50 total, all keys · gateway \$67\.86/);
-  const some = texts({ ...base, by_key_gateway: { YxHg: 40.5 } }); // dddd spends with no gateway row
-  assert.doesNotMatch(some, /total, all keys · gateway/);
+test("a pre-0.30 JSON (no current_key, no short labels) still renders", () => {
+  const t = rowsOf(base);
+  assert.equal(t[0], "key unknown · today $12.50 all keys");
+  assert.match(t[1], /YxHg \$11\.00/);
 });
 
 test("missing data renders the error, never a $0.00", () => {
@@ -140,47 +129,12 @@ test("spawn seam: the real CLI, given the mod's exact argv and no stdin, yields 
   const parsed = parseStatusline(ran.stdout);
   assert.equal(parsed.error, undefined, ran.stdout.slice(0, 200));
   assert.equal(parsed.data?.today_utc, "2026-12-10");
-});
-
-// --- session block (Task 9): status-line parity from the session's own transcript ---------
-const session: SessionInfo = {
-  model: "claude-opus-5-5", effort: "high", ctx_tokens: 385846, ctx_pct: null,
-  rate_5h_pct: null, rate_7d_pct: null, ended_at: "10:24:36", session_usd: 1.5,
-  dir: "/w/ct-panel-perkey", branch: "fix/a", worktree: "ct-panel-perkey",
-  lines_added: 12, lines_removed: 3, source: "transcript",
-};
-
-test("session block renders above key rows and omits null fields", () => {
-  const rows = panelRows({ data: base, session }).map(r => r.text);
-  const iModel = rows.findIndex(t => t.startsWith("claude-opus-5-5 high"));
-  const iKey = rows.findIndex(t => t.includes("YxHg"));
-  assert.ok(iModel >= 0 && iModel < iKey, rows.join("\n"));
-  const t = rows.join("\n");
-  assert.match(t, /claude-opus-5-5 high · ctx 385846/);
-  assert.match(t, /session \$1\.50 · ended 10:24:36/);
-  assert.match(t, /ct-panel-perkey · fix\/a · ct-panel-perkey · \+12\/-3/);
-  assert.doesNotMatch(t, /null|undefined|NaN|5h \d|7d \d|ctx \d+ \d+%/);
-  // the fields this surface cannot supply are NAMED, never shown as 0 (acceptance 6)
-  assert.match(t, /not on this surface: ctx %, 5h %, 7d %/);
-});
-
-// M5 QC (GLM 5.3 Flash): a null session $ or line count must be omitted, never "$0.00" / "+0/-0" (D10)
-test("session block omits a null session $ and null line counts", () => {
-  const t = panelRows({ data: base, session: { ...session, session_usd: null, lines_added: null, lines_removed: null } })
-    .map(r => r.text).join("\n");
-  assert.match(t, /ended 10:24:36/);
-  assert.doesNotMatch(t, /session \$|\+0\/-0/);
-});
-
-test("session block: known ctx % and rate windows render like the status line", () => {
-  const t = panelRows({ data: base, session: { ...session, ctx_pct: 38.6, rate_5h_pct: 12, rate_7d_pct: 40 } })
-    .map(r => r.text).join("\n");
-  assert.match(t, /ctx 385846 39% · 5h 12% · 7d 40%/);
-  assert.doesNotMatch(t, /not on this surface/);
+  // layout B reads these two from the CLI (one source for the label, as the status line)
+  assert.ok(parsed.data && "current_key" in parsed.data && "key_short_labels" in parsed.data, ran.stdout.slice(0, 300));
 });
 
 test("no session info: no session block; parseSessionInfo rejects non-payloads", () => {
-  assert.doesNotMatch(texts(base), /claude-opus|not on this surface/);
+  assert.doesNotMatch(texts(base), /claude-opus/);
   assert.equal(parseSessionInfo(JSON.stringify(session))?.model, "claude-opus-5-5");
   assert.equal(parseSessionInfo("cost-tracker: session-info found no transcript"), null);
   assert.equal(parseSessionInfo(JSON.stringify({ model: "x" })), null); // no source field
@@ -209,9 +163,27 @@ test("spawn seam: the real session-info CLI, given the mod's argv + --session, y
   assert.equal(info?.session_usd, 0.25);
 });
 
-test("dogfood 12-10: a missing gateway column says why, never silently", () => {
-  const t = texts({ ...base, gateway_error: "this key may not read /user/info (gateway route policy)" });
-  assert.match(t, /gateway figure unavailable: this key may not read \/user\/info \(gateway route policy\) — floor only/);
-  // figures present: no excuse row, even if an older probe failed
-  assert.doesNotMatch(texts({ ...base, by_key_gateway: { YxHg: 1 }, gateway_error: "unreachable" }), /unavailable/);
+test("session lines: model, effort, ctx, session $ — then dir · branch · +/-; nulls left out", () => {
+  const t = rowsOf(cur, session);
+  assert.equal(t[0], "claude-opus-5-5 high · ctx 385846 · session $1.50");
+  assert.equal(t[1], "ct-panel-perkey · fix/a · +12/-3"); // a worktree named like the dir is not repeated
+  const bare = rowsOf(cur, { ...session, session_usd: null, lines_added: null, lines_removed: null, effort: null });
+  assert.equal(bare[0], "claude-opus-5-5 · ctx 385846");
+  assert.equal(bare[1], "ct-panel-perkey · fix/a");
+  assert.doesNotMatch(bare.join("\n"), /null|undefined|NaN|\$0\.00 ·|\+0\/-0/);
 });
+
+test("session lines: known ctx % and rate windows render like the status line", () => {
+  const t = rowsOf(cur, { ...session, ctx_pct: 38.6, rate_5h_pct: 12, rate_7d_pct: 40, worktree: "wt-x" });
+  assert.equal(t[0], "claude-opus-5-5 high · ctx 385846 39% · 5h 12% · 7d 40% · session $1.50");
+  assert.equal(t[1], "ct-panel-perkey · fix/a · wt-x · +12/-3");
+});
+
+test("the /cost-panel command text describes layout B, not the retired rows", () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+  const md = readFileSync(join(root, "commands", "cost-panel.md"), "utf8");
+  assert.match(md, /statusline --fast --json/);
+  assert.match(md, /others/);
+  assert.doesNotMatch(md, /of which|not on this surface|shared[-_ ]snapshot|refresh-shared|budget-scopes/);
+});
+

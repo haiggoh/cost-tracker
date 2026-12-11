@@ -9,21 +9,19 @@ otherwise, a widget in the desktop app).
 Lead your reply with `💸 cost-panel:` — the mark says which plugin produced the pane.
 
 The pane reads `cost-tracker statusline --fast --json`, the same per-key producer the status
-line reads — no MCP server, no shared-scope snapshot. On top, the status line's own fields for
-THIS session from `cost-tracker session-info --session <id>` (model, effort, ctx, session $,
-ended time, dir · branch · worktree · +added/−removed); fields the surface cannot supply are
-named on a "not on this surface" row, never shown as 0. Then today's date (UTC); the all-keys
-total in gateway $ (never divided by a single key's cap), with the gateway's own sum beside it
-when every spending key has a gateway figure; under it "of which no key known $X (estimated)"
-— spend inside the total that no key claims; then one row per key — label (or
-last-4 hint), gateway $ = (ledger slice + desktop-transcript estimate) × markup, its own cap
-("≈" when approximate), CAP REACHED, gateway refusal or early-refusal note. Sub-rows:
-"of which estimated $X (desktop transcripts, no ledger line)" for Code-tab and Cowork spend,
-"of which inferred $X" for spend attributed by an untagged key prefix.
+line reads — no MCP server. It is at most four rows, status-line style:
 
-Per-key figures are a floor — other clients on the same key are not seen from this machine.
-When the gateway gives no figures, a row says why (e.g. this key may not read `/user/info`).
-Then unattributed spend. Unreadable CLI output shows an error line, never $0.00.
+1. this session from `cost-tracker session-info --session <id>`: model, effort, ctx, 5h/7d, session $
+2. dir · branch · worktree · +added/−removed
+3. `▸` the key THIS session pays with, exactly as the status line shows it — gateway $ = (ledger
+   slice + desktop-transcript estimate) × markup against its own cap, `(≈$X est.)`,
+   `(≈$X inferred)`, CAP REACHED — then today's all-keys total (never divided by one key's cap;
+   the gateway's own sum beside it when every spending key has one)
+4. `others:` every other key and the unattributed remainder, biggest first, figures only
+
+A field the surface cannot supply is left out, never shown as 0; an unknown current key reads
+`key unknown` and gets no cap verdict. Unreadable CLI output shows an error line, never $0.00.
+`cost-tracker keys` keeps the full per-key breakdown.
 
 Refresh is single-flight (one in flight), at most every 30 s, only while the pane is
 mounted; a closed pane runs nothing.

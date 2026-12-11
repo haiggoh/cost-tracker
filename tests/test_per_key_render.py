@@ -634,3 +634,30 @@ def test_estimate_cache_from_another_ledger_is_never_served(tmp_path, monkeypatc
     monkeypatch.setattr(ct, "_spawn_estimate_refresh", lambda: spawned.append(1))
     out = ct.estimate_unseen([ct.TODAY], {"s1"}, fast=True)  # the live statusline reads
     assert out["uncovered_usd"] == 0.0 and out["source"] == "pending" and spawned, out
+
+
+# --- compact panel (layout B, user 2026-12-11): the panel leads with the key the status line shows
+def test_statusline_unattributed_is_on_the_gateway_axis(tmp_path, monkeypatch):
+    """keys/report print unattributed x markup; the status line printed it raw (list $), so the
+    same remainder read $13.85 there and $15.23 in the panel (2026-12-11)."""
+    monkeypatch.setenv("COST_TRACKER_STATUSLINE_KEYS", "all")
+    ct, _ = _load(tmp_path)
+    data = {"by_key": {"aaaa": 10.0}, "by_key_estimated": {}, "markup": 1.1, "period_days_utc": ["d"],
+            "key_caps": {}, "key_labels": {}, "unattributed_usd": 2.0, "local_saved_usd": 0.0,
+            "cap_usd": None, "period": "today"}
+    assert "unattributed $2.20" in ct.render_statusline(data)
+
+
+def test_statusline_json_names_the_current_key_and_its_short_label(tmp_path, monkeypatch, capsys):
+    ct, _ = _load(tmp_path)
+    monkeypatch.setenv("COST_TRACKER_NO_SPAWN", "1")
+    monkeypatch.setattr(ct, "_current_key_hint", lambda: "m4mm")
+    monkeypatch.setattr(ct, "collect", lambda *a, **k: {
+        "by_key": {"m4mm": 1.0, "cd33": 2.0}, "by_key_estimated": {}, "by_key_gateway": {},
+        "key_labels": {"m4mm": "Org-Code-M4m", "cd33": "Org-Code3"}, "period_days_utc": ["d"],
+        "quarantined": [], "reset_anchored_sessions": []})
+    assert ct.main(["statusline", "--fast", "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["current_key"] == "m4mm"
+    assert out["key_short_labels"] == ct.short_key_labels(out["key_labels"])   # the status line's own
+    assert out["key_short_labels"]["m4mm"] == "key-M4m"
