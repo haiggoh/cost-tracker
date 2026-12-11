@@ -18,6 +18,12 @@
   explicit `KEYSWITCH_CONFIG_DIR` still fails loudly (independent dispatch review,
   2026-12-11).
 
+### Tests
+- The rolling-window nodetests anchored `resets_at` at `now + 3600`, which crosses
+  midnight in the day's last hour and flips the reset label to day-prefixed (red ship
+  gate 2026-12-11 23:35 CET). Anchored at local noon instead; the asserted labels are
+  unchanged.
+
 ## [0.30.3] — 2026-12-11 — Cost panel in four rows, status-line style
 
 - **Cost panel: 15 rows down to at most 4, status-line style** (user's layout choice). The rows

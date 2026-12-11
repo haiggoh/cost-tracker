@@ -202,20 +202,22 @@ test("(B) another gateway: a bare key hint and no cap still make a key line", ()
 });
 
 test("(C) no keys + rolling windows: windows with reset times, the status line's $, never 'key unknown'", () => {
-  const now = Date.now() / 1000;
+  // noon TODAY (local) as the same-day anchor: `now + 3600` crossed midnight in the
+  // last hour of the day and flipped the label to day-prefixed (red gate 2026-12-11 23:35)
+  const noon = new Date(); noon.setHours(12, 0, 0, 0); const today = noon.getTime() / 1000;
   const t = rowsOf({ ...base, by_key: {}, by_key_inferred: {}, key_caps: {}, unattributed_usd: 3,
     statusline_segment: "today: ≈$3.30 api-equiv",
-    rate_limits: { five_hour: { used_percentage: 42.4, resets_at: now + 3600 },
-                   seven_day: { used_percentage: 12, resets_at: now + 5 * 86400 } } });
+    rate_limits: { five_hour: { used_percentage: 42.4, resets_at: today },
+                   seven_day: { used_percentage: 12, resets_at: today + 5 * 86400 } } });
   assert.equal(t.length, 1, t.join("\n"));
   assert.match(t[0], /^5h 42% \(resets \d\d:\d\d\) · 7d 12% \(resets [A-Z][a-z]{2} \d\d:\d\d\) · today: ≈\$3\.30 api-equiv$/);
   assert.doesNotMatch(t[0], /key unknown|all keys|unattributed/);
 });
 
 test("(C) apps-gateway spend limit and the no-window fallback", () => {
-  const now = Date.now() / 1000;
+  const noon = new Date(); noon.setHours(12, 0, 0, 0); const today = noon.getTime() / 1000;
   const sl = rowsOf({ ...base, by_key: {}, by_key_inferred: {}, statusline_segment: "today: $5.00",
-    rate_limits: { spend_limit: { used_percentage: 62, resets_at: now + 3600 } } });
+    rate_limits: { spend_limit: { used_percentage: 62, resets_at: today } } });
   assert.match(sl[0], /^spend 62% \(resets \d\d:\d\d\) · today: \$5\.00$/);
   assert.deepEqual(rowsOf({ ...base, by_key: {}, by_key_inferred: {}, statusline_segment: "today: $5.00" }),
     ["today: $5.00"]);
