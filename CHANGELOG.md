@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+- The cost panel read "cost-tracker statusline failed" on every surface since 0.30.0: the
+  mod still ran `python3 bin/cost-tracker`, which became a POSIX sh shim in the floor pass
+  (`SyntaxError: unmatched ')'`). The mod now runs it with `sh`, from a `CLI_RUNNER`
+  constant the mod and the real-spawn seam test share, so the interpreter can no longer
+  drift between them; the mod test asserts every run uses it.
+
 ## [0.30.0] — 2026-12-10 — floor pass: every entry point is a door through the rtc door kit
 
 ### Changed

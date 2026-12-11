@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  glanceRow, panelRows, parseSessionInfo, parseStatusline, SESSION_INFO_ARGV, STATUSLINE_ARGV,
+  CLI_RUNNER, glanceRow, panelRows, parseSessionInfo, parseStatusline, SESSION_INFO_ARGV, STATUSLINE_ARGV,
   type SessionInfo, type Statusline,
 } from "../hooks/cost-panel-view.ts";
 
@@ -131,7 +131,7 @@ test("widget glance line: amount/cap, no button", () => {
 test("spawn seam: the real CLI, given the mod's exact argv and no stdin, yields parseable per-key data", () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), "..");
   const home = mkdtempSync(join(tmpdir(), "ct-panel-"));
-  const ran = spawnSync("sh", [join(root, "bin", "cost-tracker"), ...STATUSLINE_ARGV], {
+  const ran = spawnSync(CLI_RUNNER, [join(root, "bin", "cost-tracker"), ...STATUSLINE_ARGV], {
     input: "",
     encoding: "utf8",
     env: { PATH: process.env.PATH ?? "", HOME: home, COST_TRACKER_TODAY: "2026-12-10" },
@@ -197,7 +197,7 @@ test("spawn seam: the real session-info CLI, given the mod's argv + --session, y
     { type: "cost-state", totalCostUSD: 0.25, totalLinesAdded: 4, totalLinesRemoved: 1 },
   ];
   writeFileSync(join(proj, "sid-seam.jsonl"), `${recs.map((r) => JSON.stringify(r)).join("\n")}\n`);
-  const ran = spawnSync("sh", [join(root, "bin", "cost-tracker"), ...SESSION_INFO_ARGV, "--session", "sid-seam"], {
+  const ran = spawnSync(CLI_RUNNER, [join(root, "bin", "cost-tracker"), ...SESSION_INFO_ARGV, "--session", "sid-seam"], {
     input: "",
     encoding: "utf8",
     env: { PATH: process.env.PATH ?? "", HOME: home, COST_TRACKER_COWORK_DIR: home },

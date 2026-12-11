@@ -12,6 +12,7 @@
    fixtures: amounts are the fixture data; /opened/ matches 'cost panel opened…', rejects '' */
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
+import { CLI_RUNNER } from '../../hooks/cost-panel-view'
 
 const EXIT2 = 2
 const EXIT1 = 1
@@ -112,6 +113,8 @@ test('/cost-panel opens the pane and reads per-key data via statusline --fast --
   const runs = statuslineRuns(rec)
   expect(runs.length).toBeGreaterThan(0)
   expect(runs[0].slice(-3)).toEqual(['statusline', '--fast', '--json'])
+  // argv[0] is the shared runner the node seam test spawns for real (0.30.0 shipped python3 on an sh shim)
+  expect(rec.runs.every(a => a[0] === CLI_RUNNER)).toBe(true)
   expect(rec.runs.some(a => a.some(x => x.includes('mcp')))).toBe(false)
   expect(rec.runs.some(a => a.some(x => x.endsWith('shared_snapshot.py')))).toBe(false) // retired model
 })
