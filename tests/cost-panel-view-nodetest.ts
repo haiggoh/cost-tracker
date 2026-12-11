@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -179,12 +179,17 @@ test("session lines: known ctx % and rate windows render like the status line", 
   assert.equal(t[1], "ct-panel-perkey · fix/a · wt-x · +12/-3");
 });
 
-test("the /cost-panel command text describes layout B, not the retired rows", () => {
+test("the pane toggles via the mod's native command, not a prose command file (2026-12-11)", () => {
+  // /cost-tracker:cost-panel resolved to commands/cost-panel.md — prose sent to the
+  // model, so it failed at the budget wall while the bare /cost-panel (the engine
+  // command the mod registers at session.start) toggles the pane with no inference.
+  // The prose duplicate stays removed; this pins both halves of that.
   const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-  const md = readFileSync(join(root, "commands", "cost-panel.md"), "utf8");
-  assert.match(md, /statusline --fast --json/);
-  assert.match(md, /others/);
-  assert.doesNotMatch(md, /of which|not on this surface|shared[-_ ]snapshot|refresh-shared|budget-scopes/);
+  assert.ok(!existsSync(join(root, "commands", "cost-panel.md")),
+    "commands/cost-panel.md must stay removed: it made /cost-tracker:cost-panel prose");
+  const reg = readFileSync(join(root, "hooks", "cost-panel-register.tsx"), "utf8");
+  assert.match(reg, /command\.register\(\{\s*name: 'cost-panel'/);
+  assert.match(reg, /command\.run', \{ command: 'cost-panel' \}/);
 });
 
 

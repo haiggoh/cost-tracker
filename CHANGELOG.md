@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.30.5] — 2026-12-12 — cost panel: one native command, the prose namespaced duplicate removed
+
+### Changed
+- `commands/cost-panel.md` is removed. In the desktop app the bare `/cost-panel` is a
+  native engine command the pane mod registers at `session.start` (no inference), while
+  the namespaced `/cost-tracker:cost-panel` resolved to that command file — prose sent to
+  the model, so it failed with the budget exhausted even though the pane itself needs no
+  inference. The two were independent (the file was never part of the portable build,
+  README documented only `/cost-panel`), so the prose duplicate is gone and
+  `/cost-panel` is the single entry point. A nodetest pins both halves: the file stays
+  absent and the register keeps the `command.register`/`command.run` wiring.
+
 ## [0.30.4] — 2026-12-11 — key-switch terminal sessions are attributed to their key
 
 ### Fixed
