@@ -116,6 +116,14 @@ if command -v jq >/dev/null 2>&1; then
   FIELDS=$(printf '%s' "$INPUT" | jq -r '
     def s: if . == null then "" else (.|tostring) end;
     def pct: if . == null then "" else (.|tostring|tonumber|round|tostring) end;
+    # a rate window as shown: "91%", plus "(resets 17:00)" at/above 75% (the budget-tally warn
+    # default); a reset more than 18 h away carries its weekday. resets_at = epoch seconds.
+    def win: if (.used_percentage // null) == null then "" else
+      ((.used_percentage|round|tostring) + "%"
+       + (if .used_percentage >= 75 and (.resets_at|type) == "number"
+          then " (resets " + (.resets_at | if . - now > 64800 then strflocaltime("%a %H:%M")
+                                            else strflocaltime("%H:%M") end) + ")"
+          else "" end)) end;
     [ (.model.display_name // .model.id // "Claude")
     , (.effort.level                // null      | s)
     , (.workspace.current_dir       // .cwd // "" )
@@ -124,8 +132,8 @@ if command -v jq >/dev/null 2>&1; then
     , (.cost.total_cost_usd         // null      | s)
     , (.cost.total_lines_added      // 0         | s)
     , (.cost.total_lines_removed    // 0         | s)
-    , (.rate_limits.five_hour.used_percentage // null | pct)
-    , (.rate_limits.seven_day.used_percentage // null | pct)
+    , (.rate_limits.five_hour // {} | win)
+    , (.rate_limits.seven_day // {} | win)
     , (.session_id                  // ""       | s)
     , (.transcript_path             // ""       | s)
     ] | join("")
@@ -605,8 +613,8 @@ except Exception:
     fi
 fi
 
-[ -n "$FIVEH" ]  && LINE1="${LINE1}${SEP}${MAGENTA}5h ${FIVEH}%${RESET}"
-[ -n "$SEVEND" ] && LINE1="${LINE1}${SEP}${MAGENTA}7d ${SEVEND}%${RESET}"
+[ -n "$FIVEH" ]  && LINE1="${LINE1}${SEP}${MAGENTA}5h ${FIVEH}${RESET}"
+[ -n "$SEVEND" ] && LINE1="${LINE1}${SEP}${MAGENTA}7d ${SEVEND}${RESET}"
 
 # --- the SPEND line ----------------------------------------------------------------
 # Three session types, each with their own SPEND line format:

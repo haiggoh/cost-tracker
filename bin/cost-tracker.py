@@ -1725,15 +1725,11 @@ def save_rate_limits(payload):
 
 
 def read_rate_limits(now=None):
-    """The saved windows that have not reset yet ({} when none)."""
-    now = time.time() if now is None else now
+    """The saved windows that have not reset yet ({} when none) — budget-tally owns the reader."""
     try:
-        with open(_rate_limits_path()) as f:
-            rl = json.load(f).get("rate_limits") or {}
-    except (OSError, ValueError, AttributeError):
+        return _budget_tally().saved_windows(now)
+    except Exception:
         return {}
-    return {w: v for w, v in rl.items()
-            if isinstance(v, dict) and isinstance(v.get("resets_at"), (int, float)) and v["resets_at"] > now}
 
 
 def connection(payload=None):

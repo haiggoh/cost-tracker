@@ -21,6 +21,14 @@
   render saves the payload's `rate_limits` (`rate-limits.json`; `resets_at` is epoch seconds), and
   `statusline --json` returns the windows that have not reset yet, plus `statusline_segment`. With
   a single key, the all-keys total is left out when it would only repeat that key's figure.
+- **The hooks and the status line understand rolling windows too.** The SessionStart line for a
+  subscription reads `budget-tally: 5h 91% (resets 17:00) · 7d 40% (resets Mon 09:00) — today's
+  spend ≈ $X API-equivalent, not billed`. The Stop hook now warns when a window crosses 75/90/100%
+  (`⚠️ WARNING — 5h window 91% used · resets 17:00`). Before, a subscription had no dollar cap, so
+  this warning could never fire. Each warning fires once per window and band, not once per UTC
+  day, because a 5-hour window renews several times a day. On the status line, a window at or
+  above 75% now shows when it resets (`5h 91% (resets 17:00)`). Setups with a daily cap (one or
+  many gateway keys) are unchanged.
 - **Fix:** the status line printed `unattributed` at list price while every other figure on it,
   and `keys`, use gateway $. The same remainder read $13.85 there and $15.23 in the panel.
 
