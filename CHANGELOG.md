@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [0.30.1] — 2026-12-11 — Gateway refusals named for what they are; QC deferred minors closed
+
+- **Fix:** when the gateway will not give a per-key figure, the panel and `keys` now say why
+  more precisely. A refusal that names the route or `/user/info` is the route policy, even
+  in other wording. Any other refusal, such as an auth error, reads "the gateway refused
+  /user/info"; its own text is never shown, because an auth error can quote a key. A
+  response in an unknown format lists only its top-level field names. Before this, all of
+  these read "not a /user/info answer".
+- **Tests:** these close the deferred minors from the 0.29 QC milestones. The retired
+  shared-scope model is pinned by scanning `bin/` and `hooks/`, and `report --scope` stays
+  rejected. `report --combined` is tested through the real `collect()`. `session-info` is
+  tested to use the newest cost-state and effort record.
+
 ## [0.30.0] — 2026-12-10 — floor pass: every entry point is a door through the rtc door kit
 
 ### Changed
