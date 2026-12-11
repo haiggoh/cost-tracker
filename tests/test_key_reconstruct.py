@@ -155,9 +155,9 @@ def test_cli_help_and_bad_flag():
 
 
 # --- key-switch render gap (waypoint cost-tracker-key-switch-gap, 2026-12-08) ---------
-# Session 5c371501 billed 6fWQ, stopped rendering at 01:51Z, was refused on 6fWQ at
-# 09:07Z, then resumed on k4vA: the resumed process's FIRST row (09:18Z) carried the whole
-# unseen +19.27, booked to k4vA. The gateway confirmed 6fWQ = $43.36 (= the refusal). A
+# Session 5c371501 billed dddd, stopped rendering at 01:51Z, was refused on dddd at
+# 09:07Z, then resumed on eeee: the resumed process's FIRST row (09:18Z) carried the whole
+# unseen +19.27, booked to eeee. The gateway confirmed dddd = $43.36 (= the refusal). A
 # delta covers (prev_ts, ts]; a same-session refusal inside that window proves the old
 # key was still billing, so the delta is the refusal's key.
 

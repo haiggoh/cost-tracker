@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Tests for install.sh. Everything runs against a TEMP HOME.
 #
-# The central case replays what `joyia agent --setup` leaves behind (statusLine =
-# `sh ~/.claude/joyia-statusline.sh`, a regenerated joyia-statusline.sh) and asserts a
+# The central case replays what `<gateway-cli> agent --setup` leaves behind (statusLine =
+# `sh ~/.claude/<gateway>-statusline.sh`, a regenerated <gateway>-statusline.sh) and asserts a
 # single bare run of install.sh restores capture — the recipe that took two sessions
 # by hand on 2026-09-23.
 set -uo pipefail
@@ -40,7 +40,7 @@ for f in cost-ledger-capture.sh statusline-render.sh budget-tally.py cost-tracke
     cp "$PLUGIN/bin/$f" "$CT/bin/"
 done
 cp "$PLUGIN/install/shim-template.sh" "$PLUGIN/install/wire-statusline.sh" "$CT/install/"
-# --- the post-`joyia agent --setup` state ------------------------------------
+# --- the post-`<gateway-cli> agent --setup` state ------------------------------------
 printf '#!/bin/sh\ncat >/dev/null; echo JOYIA_RENDER\n' > "$H/.claude/joyia-statusline.sh"
 printf '%s\n' '{"model":"sonnet[1m]","statusLine":{"type":"command","command":"sh '"$H"'/.claude/joyia-statusline.sh","padding":0}}' \
     > "$H/.claude/settings.json"
@@ -82,7 +82,7 @@ is "cost-tracker on PATH is the resolved installed copy" \
 BK="$(ls -d "$H/.claude/backups"/cost-tracker-path-* 2>/dev/null | head -1)"
 is "the foreign PATH link is backed up as a link" "$(readlink "$BK/cost-tracker" 2>/dev/null)" "$TMP/other/cost-tracker"
 
-# the status line now CAPTURES, which is the thing the joyia state broke
+# the status line now CAPTURES, which is the thing the gateway state broke
 #
 # The lane is PINNED. cost-ledger-capture.sh derives its lane from the environment it inherits
 # (correctly — it runs inside Claude Code's own process, so the endpoint is authoritative), which

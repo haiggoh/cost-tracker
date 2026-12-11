@@ -2,7 +2,7 @@
 base URL of the config it was found in — never by key shape.
 
 The load-bearing test here is the URL-pairing gotcha (seen live 2026-11-24):
-joyia's config.json held a gateway key under ai.openai.api_key paired with
+the gateway CLI's config.json held a gateway key under ai.openai.api_key paired with
 api.openai.com — pairing by key shape would wrongly tag it as a gateway key.
 
 All secrets in this file are FAKE ("sk-fake-..."). No real key value is ever
@@ -252,7 +252,7 @@ def test_probe_desktop_label_unknown_is_none(tmp_path):
     }))
     ks = tmp_path / "keyswitch"
     ks.mkdir()
-    (ks / "state-desktop").write_text("Joyia-Code9\n")  # no joyia key is named this
+    (ks / "state-desktop").write_text("Joyia-Code9\n")  # no gateway key is named this
     ki.joyia_labels = lambda joyia_home=None, env=None: {"6fWQ": "Joyia-Code3"}
     assert ki.probe_desktop(config_library=lib, env=_env(tmp_path), keyswitch_dir=ks) is None
 
@@ -315,7 +315,7 @@ def test_keyswitch_dir_override_invalid_raises(tmp_path):
         )
 
 
-# --- joyia label store (last-4 only) ------------------------------------------
+# --- gateway label store (last-4 only) ------------------------------------------
 
 def _joyia_db(tmp_path):
     db = tmp_path / ".joyia" / "joyia.db"

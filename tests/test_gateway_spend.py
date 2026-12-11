@@ -182,7 +182,7 @@ def _serve_once(status, body):
 
 
 def test_route_denied_reaches_the_cache_as_a_named_reason(gs, monkeypatch):
-    """Live: Joyia-Code2 got 403 'Virtual key is not allowed to call this route' — `curl -f`
+    """Live: Org-Code2 got 403 'Virtual key is not allowed to call this route' — `curl -f`
     threw the body away, so the cache said 'unreachable' and the panel just lost its column."""
     # the REAL shape (FastAPI `detail`, probed live) — an invented {"error": …} shape passed
     # this test while the live gateway still read as 'not a /user/info answer'

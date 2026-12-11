@@ -77,7 +77,7 @@ def test_newest_refusal_per_key_wins(tmp_path):
 
 
 def test_contract1_cap_json_migrates_on_read(tmp_path):
-    """The real 0.21.5 cap.json has a single contract-1 `key` slot (M4m ...YxHg).
+    """The real 0.21.5 cap.json has a single contract-1 `key` slot (M4m ...aaaa).
     read_config must lift it into `keys` without rewriting the file yet."""
     ct, _ = _load(tmp_path)
     cfg_path = pathlib.Path(ct.CONFIG_PATH)

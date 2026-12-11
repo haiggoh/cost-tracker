@@ -37,7 +37,7 @@ Basis strings (stored per entry): `"refusal"`, `"tag"`, `"tag-after-kill->concur
 
 ## Review Focus
 
-1. A refusal for key K from an EARLIER day while K spends today → must not flag a shared budget (today's 3quw: refused 2026-11-25 at 40.01, spends $24 today).
+1. A refusal for key K from an EARLIER day while K spends today → must not flag a shared budget (today's cccc: refused 2026-11-25 at 40.01, spends $24 today).
 2. A resumed session whose new process restores the old cumulative (restore-to-point) → no phantom delta booked to the new key.
 3. `key-corrections.json` absent, empty, or malformed → reader behaves exactly as today (malformed = loud line in `doctor`, entries ignored, never a crash on the statusline path).
 4. Two keys both alive and both concurrent at t → stays unattributed, not first-wins.
@@ -132,8 +132,8 @@ Basis strings (stored per entry): `"refusal"`, `"tag"`, `"tag-after-kill->concur
 
 ### Task 5: Reconstruct 2026-11-24..2026-11-26 on the real machine (receipts)
 
-- [ ] **Step 1:** `cost-tracker cap --learn` from the worktree's bin → `cap.json` now contract 2 with `keys` for YxHg, 3quw, HzPw, 6fWQ, k4vA, each with its OWN quoted Max budget (receipt: `cost-tracker cap`). The registry's `routes` fill in on the next render of each key; for the five keys above, all seen only on the joyia route, seed `routes` once from the capture probe of this session (same host) — a key whose route cannot be shown stays route-less.
-- [ ] **Step 2:** `bin/cost-tracker keys --reconstruct --since 2026-11-24` (dry-run). **Known-bad discriminant:** 11-25 currently shows YxHg $67.18 against its own gateway kill at $41.35 and HzPw $0 despite a kill at 07:00 — the dry-run must show YxHg ≤ 1.05 × its learned cap and HzPw > $0, else STOP and debug, do not write.
+- [ ] **Step 1:** `cost-tracker cap --learn` from the worktree's bin → `cap.json` now contract 2 with `keys` for aaaa, cccc, bbbb, dddd, eeee, each with its OWN quoted Max budget (receipt: `cost-tracker cap`). The registry's `routes` fill in on the next render of each key; for the five keys above, all seen only on the gateway CLI route, seed `routes` once from the capture probe of this session (same host) — a key whose route cannot be shown stays route-less.
+- [ ] **Step 2:** `bin/cost-tracker keys --reconstruct --since 2026-11-24` (dry-run). **Known-bad discriminant:** 11-25 currently shows aaaa $67.18 against its own gateway kill at $41.35 and bbbb $0 despite a kill at 07:00 — the dry-run must show aaaa ≤ 1.05 × its learned cap and bbbb > $0, else STOP and debug, do not write.
 - [ ] **Step 3:** Show the user the before→after table and violations; write only on their OK (`--write`).
 - [ ] **Step 4:** Receipts: `cost-tracker keys`, `cost-tracker statusline` → per-key `/$40` denominators present, no "shared budget suspected"; quote output.
 

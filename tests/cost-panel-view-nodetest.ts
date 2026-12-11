@@ -106,7 +106,7 @@ test("a JSON without estimated_no_key_usd: the remainder is uncovered minus the 
 test("dogfood 12-10: every spending key has a gateway figure -> the total shows the gateway sum", () => {
   const all = texts({ ...base, by_key_gateway: { YxHg: 40.5, "6fWQ": 1.7, k4vA: 25.66 } });
   assert.match(all, /\$12\.50 total, all keys · gateway \$67\.86/);
-  const some = texts({ ...base, by_key_gateway: { YxHg: 40.5 } }); // 6fWQ spends with no gateway row
+  const some = texts({ ...base, by_key_gateway: { YxHg: 40.5 } }); // dddd spends with no gateway row
   assert.doesNotMatch(some, /total, all keys · gateway/);
 });
 

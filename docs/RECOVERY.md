@@ -17,18 +17,18 @@ yet, run it from the repo directory — any directory works, not just
 
 ## When you need it
 
-`joyia agent --setup` (and any tool like it) does two things:
+`<gateway-cli> agent --setup` (and any tool like it) does two things:
 
-1. It writes `statusLine = {"type":"command","command":"sh ~/.claude/joyia-statusline.sh","padding":0}`
+1. It writes `statusLine = {"type":"command","command":"sh ~/.claude/<gateway>-statusline.sh","padding":0}`
    into `~/.claude/settings.json`.
-2. It installs its own `~/.claude/joyia-statusline.sh` renderer.
+2. It installs its own `~/.claude/<gateway>-statusline.sh` renderer.
 
 After that the status line still shows a model and a `$` figure, so nothing *looks*
 broken. Capture has stopped, though: `~/.claude/cost-ledger/` stops updating, and every
 `today:` / `saved` figure reads `$0`. The quick tell is that the newest file in
 `~/.claude/cost-ledger/` is older than your current session.
 
-`install.sh` doesn't edit `joyia-statusline.sh`. It only changes the pointer to it.
+`install.sh` doesn't edit `<gateway>-statusline.sh`. It only changes the pointer to it.
 
 ## Why doing it by hand went wrong on 2026-09-23
 

@@ -5,7 +5,7 @@ that pair each app's live config with the gateway base URL it actually uses.
 Rules (spec 2026-11-24):
 - A key's identity is its last 4 chars (the gateway's own refusal format
   `sk-...xxxx`). No full key value is ever read into memory beyond the last-4
-  slice, printed, logged or stored. On ~/.joyia/joyia.db only
+  slice, printed, logged or stored. On ~/.<gateway>/<gateway>.db only
   `substr(key,-4)` is ever selected.
 - A key counts toward a GATEWAY budget only when paired with that gateway's
   base URL in the probed config. Pair by URL, never by key shape (gotcha seen
@@ -216,7 +216,7 @@ def _desktop_entry_probe(doc, env, keyswitch_dir):
     if not is_gateway_host(host, env=env):
         return None
     if doc.get("inferenceCredentialKind") == "helper-script":
-        # shortcut: the label is the CURRENT key; a mid-day switch books the whole day to it — upgrade when joyia-keyswitch logs switches.
+        # shortcut: the label is the CURRENT key; a mid-day switch books the whole day to it — upgrade when the key-switch helper logs switches.
         evars = os.environ if env is None else env
         ks = pathlib.Path(keyswitch_dir).expanduser() if keyswitch_dir else None
         if ks is None:
@@ -295,7 +295,7 @@ def _joyia_home(joyia_home=None, env=None):
 
 
 def joyia_labels(joyia_home=None, env=None):
-    """{hint: name} from joyia's native key store — read-only, last-4 only."""
+    """{hint: name} from the gateway CLI's native key store — read-only, last-4 only."""
     home = _joyia_home(joyia_home, env)
     db = home / "joyia.db"
     if not db.is_file():
@@ -391,7 +391,7 @@ def register(data, hint, app, now=None, host=None):
 
 
 def resolve_labels(hints, cap_cfg=None, config_dir=None, joyia=None):
-    """Display label per hint. Order (spec decision 4): joyia's native key
+    """Display label per hint. Order (spec decision 4): the gateway CLI's native key
     store → the refusal's Key= label → key-labels.json → the bare hint."""
     jl = joyia if joyia is not None else {}
     refusal = {}

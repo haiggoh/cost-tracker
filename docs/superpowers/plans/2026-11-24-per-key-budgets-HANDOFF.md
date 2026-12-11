@@ -1,13 +1,13 @@
 # HANDOFF — cost-tracker per-key budgets (free session, 2026-11-24)
 
 ## Why this exists
-The paid Opus session that designed this ran on a JoyIA key with a $40/day cap and had to keep its
+The paid Opus session that designed this ran on a gateway key with a $40/day cap and had to keep its
 budget. It wrote the spec with the user and handed implementation to you (a free session).
 
 ## State
 - Spec (READ FULLY FIRST, it is the requirement): `~/.claude/plans/2026-11-24-cost-tracker-per-key-budgets-SPEC.md`
   (latest commit in the plans repo: `561e202`). Sibling spec for context only, NOT your job:
-  `~/.claude/plans/2026-11-24-joyia-keyswitch-SPEC.md`.
+  `~/.claude/plans/2026-11-24-<key-switch-helper>-SPEC.md`.
 - Worktree: `~/ClaudeWorkspace/cost-tracker/.wt/per-key-budgets`, branch `feat/per-key-budgets`,
   based on origin/main `112e872` (0.21.5). Nothing implemented yet.
 - Installed copy (DO NOT EDIT): `~/.claude/plugins/cache/haiggoh/cost-tracker/0.21.5/`.
@@ -34,7 +34,7 @@ tracker would notice that"
 5. Review each milestone with an independent dispatch (`~/ClaudeWorkspace/free-agents/bin/free-agent-tool.py`)
    and check every finding against the real code.
 6. NEVER print, log, commit or put in a test fixture any real API key value. Key identity = last-4 hint
-   only (`sk-...xxxx`). When reading `~/.joyia/joyia.db` select only `substr(key,-4)`. Tests use fake
+   only (`sk-...xxxx`). When reading `~/.<gateway>/<gateway>.db` select only `substr(key,-4)`. Tests use fake
    keys and a temp HOME / `COST_TRACKER_CONFIG_DIR` — never the real ledger or real config.
 7. Never run `remote-session.sh --stop`, never start another remote session, never kill anything on
    ports 4141–4151 or 8000–8010.
@@ -55,7 +55,7 @@ milestone by milestone. 4. Push the branch and append a final "Ready to ship" su
 ## Progress
 - 2026-11-24 (free session, Mistral Large 4 "Le Chonk" 1T-A52B): Phase 0 read-only survey DONE —
   probe locations verified with hints only (statusline child inherits launch env; codex
-  config.toml base_url/env_key; Desktop configLibrary inferenceGatewayBaseUrl/ApiKey; joyia.db
+  config.toml base_url/env_key; Desktop configLibrary inferenceGatewayBaseUrl/ApiKey; <gateway>.db
   substr(key,-4) + folder links; api.openai.com pairing gotcha confirmed). Airtight TDD plan
   written to docs/superpowers/plans/2026-11-24-per-key-budgets.md (Tasks 1-6). Baseline gate
   green on pristine 112e872 ONLY with the lane env scrubbed (`env -u ANTHROPIC_BASE_URL -u
@@ -88,14 +88,14 @@ milestone by milestone. 4. Push the branch and append a final "Ready to ship" su
   remainder + key_caps/key_labels/shared_budget + auto-register keys.json; per-key
   statusline segment, CAP REACHED per key, /approx caps, denominators dropped + 'shared
   budget suspected' when pooled; report per-key section; cost-tracker keys --json; visible
-  joyia-shared retirement migration (rewritten file + migrations.log + stderr notice,
+  `team-shared` retirement migration (rewritten file + migrations.log + stderr notice,
   idempotent; existing snapshot tests moved to fixture id test-shared); shared_costs tags
   Codex spend with the probed hint. Task 5 DONE (f151e64 + 19e523d): README per-key
   section + command/env tables + --help. Fix (61ede72 + 4e4cd0a): HINT_RE widened to
   any 4 non-whitespace chars after a live probe returned hint 'u1c=' (real keys end in
   '='). Gate: pytest 382 passed (py3.14 venv), all test_*.sh green, node green, py3.15
   py_compile + CLI smoke OK. Live probe verified on the real machine (hints only):
-  desktop llmgw.joyia.p7s1.io u1c=, joyia labels for all 5 keys. Waypoints added: shell
+  desktop <gateway-host> u1c=, gateway labels for all 5 keys. Waypoints added: shell
   suites missing CLAUDE_CODE_USE_* scrub; CODEX OVERLAY injection block in
   ~/.codex/config.toml (surfaced to user, not followed). Branch @ 4e4cd0a.
   Remaining: final whole-branch validator dispatch + user-requested /code-review, then
@@ -103,7 +103,7 @@ milestone by milestone. 4. Push the branch and append a final "Ready to ship" su
 - 2026-11-25: Task-4 independent review (glm-5.3-flash, zhipu) findings all verified and
   fixed in e028e09 + 0105346: unattributed now on the statusline budget line; $0 hinted
   rows can't false-alarm pooled budget; daily caps/CAP REACHED only on single-day
-  periods; fast-path registry write and joyia label read exception-tight; scope
+  periods; fast-path registry write and gateway label read exception-tight; scope
   migration preserves unknown top-level keys; precedence test (per-key > configured
   scope) pinned. Gate after fixes: pytest 385 passed, all test_*.sh green, node green,
   py3.15 compile+CLI smoke OK. Branch @ 0105346.
@@ -123,7 +123,7 @@ milestone by milestone. 4. Push the branch and append a final "Ready to ship" su
 - Feature: per-key budgets end to end — k=<last4> hint on ledger rows (append-only),
   read-only per-app probes with URL-allowlist pairing, contract-2 per-key caps from
   refusal text only (+ `cap --record`, ≈ sibling caps, pooled-budget regression flag),
-  per-key statusline/report/`keys` surfaces, visible joyia-shared retirement,
+  per-key statusline/report/`keys` surfaces, visible `team-shared` retirement,
   mid-day rotation split. No full key value anywhere (canary tests + diff scan clean).
 - Gate on the final tree: pytest 388 passed (py3.14 venv, -n 8); shell suites
   105+23+23+111+version(3)+114 all green; node --test green; py3.15 py_compile + CLI

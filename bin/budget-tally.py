@@ -672,7 +672,7 @@ def read_ledger_today():
     records since 0.14.0 — up to two further fields (phantom, phantom baseline) that
     this reader ignores. cum_cost_usd
     is the session's latest cumulative .cost.total_cost_usd — Claude Code's own
-    ground-truth number (same as the built-in cost tracker / joyia statusline). baseline
+    ground-truth number (same as the built-in cost tracker / gateway statusline). baseline
     is the cumulative CARRIED INTO <utc_date> (the cumulative at the last render on the
     prior UTC day). A session's spend attributable to <utc_date> is therefore
     (cum - baseline). budget-tally only READS this; capture is done entirely by the

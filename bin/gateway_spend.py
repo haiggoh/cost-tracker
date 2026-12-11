@@ -37,7 +37,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 # that kept spending; upgrade to an age label if users want the last-known figure instead.
 MAX_AGE_S = 600
 TIMEOUT_S = 3
-# a virtual key limited to llm_api_routes gets 403 on /user/info (live 2026-12-10, Joyia-Code2)
+# a virtual key limited to llm_api_routes gets 403 on /user/info (live 2026-12-10, Org-Code2)
 ROUTE_DENIED = "this key may not read /user/info (gateway route policy)"
 REFUSED = "the gateway refused /user/info"
 # a route refusal names the route or the path; "forbidden"/"not allowed" alone are auth errors

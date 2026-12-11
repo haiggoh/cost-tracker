@@ -2,7 +2,7 @@
 
 1. History trim: a session's first SURVIVING row sits mid-lifetime (cum 208.94, baseline
    199.12, p= tagged). The carry-in seed must be continued, so the day is cum - baseline —
-   not the whole lifetime (4cbbcaf1 booked $208.94 to 3quw on the log's first day).
+   not the whole lifetime (4cbbcaf1 booked $208.94 to cccc on the log's first day).
 2. Refusals written inside subagent transcripts (<proj>/<sid>/subagents/[workflows/<wf>/]
    agent-*.jsonl) are real gateway refusals of the PARENT session and must be found.
 """

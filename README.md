@@ -127,11 +127,11 @@ against its own cap — numbers from different keys are never mixed.
   today, the gateway's own `Current cost` is printed beside it and is the cap verdict.
   A gap between the two is missing data, never a sign of a shared budget (the old
   "keys appear to share one budget" flag is gone).
-- **The status line shows the current key by default** (`COST_TRACKER_STATUSLINE_KEYS=all` for every key used today; when the current key cannot be resolved it says `key unknown` and lists every key's figure with no cap and no `CAP REACHED`). A prefix shared by all key labels is shortened to `key` there (`Joyia-Code4` / `Joyia-Code-M4m` → `key4` / `key-M4m`); a key at $0.00 is left out unless it is the current one.
-- **Labels are display sugar**, resolved in order: joyia's native key store
-  (`joyia keys list` / read-only `ai_keys` last-4), the refusal's `Key=` label, an
+- **The status line shows the current key by default** (`COST_TRACKER_STATUSLINE_KEYS=all` for every key used today; when the current key cannot be resolved it says `key unknown` and lists every key's figure with no cap and no `CAP REACHED`). A prefix shared by all key labels is shortened to `key` there (`Org-Code4` / `Org-Code-M4m` → `key4` / `key-M4m`); a key at $0.00 is left out unless it is the current one.
+- **Labels are display sugar**, resolved in order: the gateway CLI's native key store
+  (`<gateway-cli> keys list` / read-only `ai_keys` last-4), the refusal's `Key=` label, an
   optional `key-labels.json` in the config dir; no label → the bare hint.
-- The legacy `joyia-shared` scope is retired by a visible migration (the
+- The legacy `team-shared` scope is retired by a visible migration (the
   `budget-scopes.json` rewrite is on disk, logged in `migrations.log`).
 
 - **Hindsight re-attribution (0.24.0)**: `cost-tracker keys --reconstruct --since
@@ -292,7 +292,7 @@ bash install.sh             # wire the statusLine + put cost-tracker on PATH (ba
 bash install.sh --help
 ```
 
-`install.sh` is also the **repair** command: after `joyia agent --setup` or anything else
+`install.sh` is also the **repair** command: after `<gateway-cli> agent --setup` or anything else
 rewrites your status line, re-run it. See [docs/RECOVERY.md](docs/RECOVERY.md).
 The statusLine step on its own is `install/wire-statusline.sh` (same flags).
 
@@ -322,7 +322,7 @@ pytest tests/                            # 91 tests, incl. a 33-case fixture mat
 bash tests/test_budget_ledger.sh         # 23 tests for the capture chain
 bash tests/test_statusline_render.sh     # 34 tests for the renderer contract
 bash tests/test_wire_statusline.sh       # 44 tests for wiring, backup, rollback
-bash tests/test_install.sh               # 21 tests incl. the joyia-overwrite replay
+bash tests/test_install.sh               # 21 tests incl. the gateway-CLI-overwrite replay
 bash tests/test_version_consistency.sh   # manifest / changelog / roadmap agree
 # pytest covers three suites: 55 reporting + 12 cap-learning + 24 calibration
 ```
@@ -445,7 +445,7 @@ spend never inflates the gateway-axis figure the cap is compared against.
 | `COST_TRACKER_STATUSLINE` | `1` — set `0` to keep the `today:` segment out of the status line |
 | `COST_TRACKER_STATUSLINE_KEYS` | `current` — per-key segment shows only the key this session pays with; `all` lists every key used today (`cost-tracker keys` shows them on demand). Any other value renders a visible warning |
 | `COST_TRACKER_CODEX_HOME` | `~/.codex` — Codex home probed for the per-app key |
-| `COST_TRACKER_JOYIA_HOME` | `~/.joyia` — joyia key store read (last-4 only) for labels |
+| `COST_TRACKER_JOYIA_HOME` | `~/.<gateway>` — gateway key store read (last-4 only) for labels |
 | `COST_TRACKER_KEY_CORRECTIONS` | `<config dir>/key-corrections.json` — the hindsight per-key overlay; set but missing → every command except `statusline` exits 2 |
 | `COST_TRACKER_DESKTOP_CONFIG_LIBRARY` | `~/Library/Application Support/Claude-3p/configLibrary` — Desktop 3P probe |
 | `COST_TRACKER_PYTHON` | unset — explicit Python for cost-tracker code (must be executable and >= 3.9, else the statusline segment aborts with a visible notice naming the variable); otherwise the first of Homebrew `python3`, `python3.15`…`python3.9`, `python3` on PATH that reports >= 3.9 |

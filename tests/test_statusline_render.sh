@@ -252,7 +252,7 @@ has  "--help explains what the script does" "$H" 'render the Claude Code status 
 has  "--help lists the lines it prints" "$H" 'today: $<spent>/$<cap>'
 has  "--help documents the env var" "$H" 'COST_TRACKER_STATUSLINE=0'
 # It must not RENDER. The help text legitimately shows the layout, so the tell cannot be
-# the literal "JoyIA" — it is a rendered VALUE: a real run of this script always emits a
+# the literal gateway mark — it is a rendered VALUE: a real run of this script always emits a
 # concrete dollar figure or the session cost, which a layout template never does.
 # The discriminator is a DIGIT after a dollar sign: help shows placeholders ($<cost>),
 # a real render always shows a number. Checking for "session $" cannot work — the layout

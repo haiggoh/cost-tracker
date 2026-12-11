@@ -4,7 +4,7 @@ llmgw will not tell us the daily cap (/key/info is 403 for a virtual key scoped 
 llm_api_routes) but it states it plainly the moment it refuses:
 
     API Error: Request rejected (429) · Budget has been exceeded!
-    Key=Joyia-Code-M4m (sk-...YxHg) Current cost: 40.11333501999997, Max budget: 40.0
+    Key=<key-label> (sk-...<last4>) Current cost: 40.11333501999997, Max budget: 40.0
 
 The refusal is persisted into the transcript, so the cap is readable after the fact.
 The load-bearing test here is test_prose_quoting_the_message_is_not_a_source: the first

@@ -262,7 +262,7 @@
   `<day> <cum> <base> k=old <phbase> k=new` — two `k=` tokens, quarantined (105 times
   2026-11-25..29). The token is stripped before the split. With that line now valid, a
   NON-local zero ledger line no longer overrides history's figure for the day either.
-- `k=HzPw` (Org-Code2) rows were reported as unattributed in 0.22.0; re-checked on the
+- `k=bbbb` (Org-Code2) rows were reported as unattributed in 0.22.0; re-checked on the
   2026-11-25 data, they resolve to Org-Code2 ($32.01) since an earlier release.
 ## [0.25.2] — 2026-11-29 — The budget warning measures a per-key cap against the session's own key; shell suites are hermetic to the lane
 

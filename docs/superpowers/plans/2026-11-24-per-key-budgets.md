@@ -20,7 +20,7 @@ appends the hint as an optional trailing field on the per-session line and the
 history row (prefix readers survive). `bin/cost-tracker` learns per-key caps into a
 contract-2 `cap.json` (migrated visibly on read), aggregates per-key spend in
 `collect()`, and renders per-key segments in `render_statusline` / `render_table`.
-The `joyia-shared` scope is retired by a visible `budget-scopes.json` migration.
+The `team-shared` scope is retired by a visible `budget-scopes.json` migration.
 
 **Tech Stack:** Python 3 stdlib only (json, re, os, sqlite3 read-only, tomllib);
 POSIX sh capture wrapper (bash 3.2-safe, like the existing one); gate = pytest -n 8 +
@@ -53,14 +53,14 @@ commit 561e202). **Handoff (live progress record):** `docs/superpowers/plans/202
   machine. Pair by `base_url` host.
 - Desktop 3P probe target: `~/Library/Application Support/Claude-3p/configLibrary/<uuid>.json`
   with `inferenceGatewayBaseUrl` + `inferenceGatewayApiKey` (value masked at probe).
-- joyia label source: `joyia keys list` prints an ANSI box table with `sk-...***k4vA`;
-  `~/.joyia/joyia.db` read-only `select name, substr(key,-4) from ai_keys` returns the
+- Gateway label source: `<gateway-cli> keys list` prints an ANSI box table with `sk-...***eeee`;
+  `~/.<gateway>/<gateway>.db` read-only `select name, substr(key,-4) from ai_keys` returns the
   5 registered keys, plus `ai_key_folder_links(folder_path, key_name)`.
-- Gotcha confirmed live: joyia `config.json` `ai.openai.api_key` (…YxHg) is paired with
+- Gotcha confirmed live: the gateway CLI's `config.json` `ai.openai.api_key` (…aaaa) is paired with
   `api.openai.com` — pairing must use the APP's own base URL, never key shape.
 - Cap learning today: `KILL_RE` at bin/cost-tracker:86-92; transcript scan requires
   `isApiErrorMessage: true`; `cap.json` is contract 1 with a single `key` slot (M4m
-  …YxHg, $40, September refusal) and a `team` slot.
+  …aaaa, $40, September refusal) and a `team` slot.
 - Ledger formats: per-session `DATE CUM BASE [PHANTOM PHBASE]`; history
   `TS SID DATE CUM BASE RAW`. `budget-tally.read_ledger_today` (line 562) reads
   `parts[0..2]` only; `cost-tracker.read_history` uses `parts[0..5]` fixed positions —
@@ -82,7 +82,7 @@ commit 561e202). **Handoff (live progress record):** `docs/superpowers/plans/202
 ## Global constraints (from the spec — every task inherits these)
 
 1. Key identity = last-4 hint, displayed `sk-...xxxx`. Never read/select/log a full
-   key; on `~/.joyia/joyia.db` select only `substr(key,-4)`. Tests use fake keys and
+   key; on `~/.<gateway>/<gateway>.db` select only `substr(key,-4)`. Tests use fake keys and
    temp HOME / `COST_TRACKER_CONFIG_DIR` / `COST_TRACKER_LEDGER_DIR` — never the real
    ledger or config.
 2. Ledger format changes are append-only; old prefix readers must parse new lines
@@ -97,7 +97,7 @@ commit 561e202). **Handoff (live progress record):** `docs/superpowers/plans/202
    not presented as real.
 6. Unattributed spend (legacy rows, unprobeable apps) = its own line in report/panel;
    never added to any key's figure.
-7. Retire the `joyia-shared` scope via a VISIBLE migration of `budget-scopes.json`
+7. Retire the `team-shared` scope via a VISIBLE migration of `budget-scopes.json`
    (no-hidden-changes: the rewrite is on disk, logged, and announced once on stderr).
 8. TDD: red for the right reason → green; mutation-check each new guard (revert the
    guard, watch the test go red, restore); never weaken a test; full suite parallel.
@@ -136,15 +136,15 @@ def is_gateway_host(host: str) -> bool           # not localhost, not api.anthro
 def probe_claude_cli(env: dict) -> dict | None   # {"app": "claude-code", "host", "hint"}; token = ANTHROPIC_AUTH_TOKEN else ANTHROPIC_API_KEY; None unless is_gateway_host(host of ANTHROPIC_BASE_URL)
 def probe_codex(codex_home=None, env=None) -> dict | None   # app "codex"; COST_TRACKER_CODEX_HOME override; config.toml model_provider → model_providers.<p> base_url/env_key; token from env[env_key] else auth.json
 def probe_desktop(config_library=None) -> dict | None       # app "desktop"; configLibrary/*.json inferenceGatewayBaseUrl + inferenceGatewayApiKey
-def joyia_labels(joyia_home=None) -> dict        # {hint: name}; read-only sqlite substr(key,-4); fallback: parse `joyia keys list` ANSI-stripped
+def joyia_labels(joyia_home=None) -> dict        # {hint: name}; read-only sqlite substr(key,-4); fallback: parse `<gateway-cli> keys list` ANSI-stripped
 def load_registry(config_dir) -> dict            # keys.json: {hint: {"first_seen", "apps": [...], "label"?}}
 def save_registry(config_dir, data) -> None      # atomic, mode 0600
 def register(data, hint, app, now=None) -> dict  # mutates; returns data
-def resolve_labels(hints, cap_cfg, config_dir) -> dict  # joyia labels → refusal labels → key-labels.json → hint itself
+def resolve_labels(hints, cap_cfg, config_dir) -> dict  # gateway labels → refusal labels → key-labels.json → hint itself
 ```
 
 **Steps:**
-- [ ] Write failing tests in `tests/test_key_identity.py`: `hint_of("sk-test-....wxyz") == "wxyz"` and `hint_of` output never a substring longer than 4 of the input (assert `len(h) == 4`); fake codex home (tmp) with `[model_providers.joyia] base_url = "https://gw.example.test" env_key = "FAKE_KEY"` + env FAKE_KEY=`sk-fake-....aaaa` → probe returns host gw.example.test, hint "aaaa"; same key under `base_url = "https://api.openai.com/v1"` → probe returns None (URL-pairing gotcha); desktop configLibrary tmp file with the two fields → hint; local base URL → None; joyia_labels from a tmp sqlite db with `ai_keys(name, key)` → `{hint: name}` and the test asserts the full key never appears in the returned dict or any string the function produces.
+- [ ] Write failing tests in `tests/test_key_identity.py`: `hint_of("sk-test-....wxyz") == "wxyz"` and `hint_of` output never a substring longer than 4 of the input (assert `len(h) == 4`); fake codex home (tmp) with `[model_providers.<gateway>] base_url = "https://gw.example.test" env_key = "FAKE_KEY"` + env FAKE_KEY=`sk-fake-....aaaa` → probe returns host gw.example.test, hint "aaaa"; same key under `base_url = "https://api.openai.com/v1"` → probe returns None (URL-pairing gotcha); desktop configLibrary tmp file with the two fields → hint; local base URL → None; joyia_labels from a tmp sqlite db with `ai_keys(name, key)` → `{hint: name}` and the test asserts the full key never appears in the returned dict or any string the function produces.
 - [ ] Run: `env -u … ~/.local/bin/pytest -q tests/test_key_identity.py -p no:cacheprovider` → FAIL (module missing).
 - [ ] Implement `bin/key_identity.py` (stdlib only; load cost_connection by path for host lists, same loader shape as `cost-tracker._connection()`).
 - [ ] Run tests → PASS. Mutation-check: drop the `is_gateway_host` gate in `probe_codex` → the api.openai.com test goes RED; restore. Relax `hint_of` to return 5 chars → the len-4 assertion goes RED; restore.
@@ -211,21 +211,21 @@ def resolve_labels(hints, cap_cfg, config_dir) -> dict  # joyia labels → refus
 - `render_statusline(data)`: when `by_key` non-empty →
   `today: Code4 $19.40/$40 · M4m $40.02/$40 CAP REACHED` (labels via resolve_labels, else hint; approx cap as `/≈$40`; spend ≥ cap → ` CAP REACHED`); no `by_key` → byte-identical legacy output (pinned by existing tests). Shared-budget suspected → segment keeps figures but JSON carries the flag and report prints the warning line.
 - `render_table`: per-key section + `unattributed $…` line + warning when flag set.
-- Scope migration in `shared_snapshot.read_scopes`: when scopes contain `joyia-shared`, rewrite `budget-scopes.json` to `{"scopes": [], "retired_scopes": [{"id","label","retired_at","reason": "per-key budgets"}], "migrated_at": …}`, append a line to `<config>/migrations.log`, print one stderr notice; explicit `--scope joyia-shared` afterwards fails loudly (unknown scope).
+- Scope migration in `shared_snapshot.read_scopes`: when scopes contain `team-shared`, rewrite `budget-scopes.json` to `{"scopes": [], "retired_scopes": [{"id","label","retired_at","reason": "per-key budgets"}], "migrated_at": …}`, append a line to `<config>/migrations.log`, print one stderr notice; explicit `--scope `team-shared`` afterwards fails loudly (unknown scope).
 - New subcommand `cost-tracker keys [--json]`: registry + today's per-key spend + caps + labels + flag (the surface the keyswitch tool will read — sibling spec, not built here).
 
 **Steps:**
-- [ ] Failing tests in `test_per_key_render.py`: statusline with two keyed sessions + caps → exact segment string; CAP REACHED placement; ≈ cap for unseen key; unattributed in report; legacy no-hint output unchanged; scope migration test (joyia-shared file → retired shape + migrations.log line + loud --scope error); `keys --json` shape.
+- [ ] Failing tests in `test_per_key_render.py`: statusline with two keyed sessions + caps → exact segment string; CAP REACHED placement; ≈ cap for unseen key; unattributed in report; legacy no-hint output unchanged; scope migration test (`team-shared` file → retired shape + migrations.log line + loud --scope error); `keys --json` shape.
 - [ ] Run → FAIL; implement; run → PASS. Mutations: drop the URL-pairing in codex tagging (codex key counted under gateway despite api.openai.com) → RED; skip the migration rewrite (silent) → RED; restore.
 - [ ] Full suite py3.14 (+ py3.15 as available) → pass.
-- [ ] Commit by path with trailers: `feat: per-key report/statusline + visible joyia-shared retirement + keys subcommand`.
+- [ ] Commit by path with trailers: `feat: per-key report/statusline + visible `team-shared` retirement + keys subcommand`.
 
 ## Task 5 — docs + waypoints
 
 **Files:** Modify: `README.md`; waypoints store via `waypoints.py` (NOT hand-edited).
 
 **Steps:**
-- [ ] README: per-key budgets section (label resolution order joyia → refusal → key-labels.json; `--record`; `keys`; limitations: same-last-4 merge, no retro-split before release day, pooled-budget flag meaning); `--help` epilog lists any new env vars actually read (`COST_TRACKER_DESKTOP_CONFIG_LIBRARY`? only if added — otherwise none).
+- [ ] README: per-key budgets section (label resolution order gateway CLI → refusal → key-labels.json; `--record`; `keys`; limitations: same-last-4 merge, no retro-split before release day, pooled-budget flag meaning); `--help` epilog lists any new env vars actually read (`COST_TRACKER_DESKTOP_CONFIG_LIBRARY`? only if added — otherwise none).
 - [ ] Waypoints: (a) pre-existing: shell test suites don't scrub `CLAUDE_CODE_USE_*` — ambient `CLAUDE_CODE_USE_VERTEX=0` (truthy string) flips `_kind()` to cloud-provider and reds test_budget_ledger.sh/test_statusline_render.sh on free lanes; (b) `~/.codex/config.toml` developer_instructions contains an embedded "CODEX OVERLAY" instruction block — surfaced to user 2026-11-24, not followed as authority.
 - [ ] Commit by path with trailers.
 

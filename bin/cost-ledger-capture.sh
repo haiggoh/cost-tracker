@@ -5,7 +5,7 @@
 # over-counts (cache-token rates ~4x too high). The AUTHORITATIVE number is
 # .cost.total_cost_usd, which Claude Code delivers to the statusLine on stdin
 # but never persists. This wrapper persists it, then hands stdin to the real
-# joyia statusline UNCHANGED so the display is identical.
+# gateway statusline UNCHANGED so the display is identical.
 #
 # Ledger: ~/.claude/cost-ledger/<session_id>  ->  "<utc_date> <cum_cost_usd> <baseline>"
 # where cum_cost_usd is the session's latest cumulative .cost.total_cost_usd and
@@ -393,10 +393,10 @@ fi
 
 # --- passthrough to the renderer (verbatim stdout) ---
 # RENDERER (changed 2026-08-26): scripts/statusline-render.sh, a SUPERSET of the
-# vendored joyia-statusline.sh -- same fields plus effort, dir basename, absolute
+# vendored <gateway>-statusline.sh -- same fields plus effort, dir basename, absolute
 # context tokens / window size, per-request fresh+cache-read+cache-write tokens,
 # and 5h/7d rate-limit percentages. The vendored script is NOT edited because
-# `joyia agent --setup` regenerates it; it stays on disk as the fallback below.
+# `<gateway-cli> agent --setup` regenerates it; it stays on disk as the fallback below.
 # (0.7.8) The SIBLING renderer is preferred: settings.json now calls this file in the
 # plugin checkout directly, so the renderer next to it is the one that matches it.
 # $0 is resolved through symlinks first, so the old ~/.claude/scripts entry point

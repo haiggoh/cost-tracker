@@ -86,7 +86,7 @@ TODAY = os.environ.get("COST_TRACKER_TODAY") or datetime.now(timezone.utc).date(
 # llm_api_routes) but it SHOUTS it the moment the cap is hit:
 #
 #   API Error: Request rejected (429) · Budget has been exceeded!
-#   Key=Joyia-Code-M4m (sk-...YxHg) Current cost: 40.11333501999997, Max budget: 40.0
+#   Key=<key-label> (sk-...<last4>) Current cost: 40.11333501999997, Max budget: 40.0
 #
 # That message is persisted into the transcript as an assistant turn, so the cap is
 # READABLE after all — just from the refusal rather than from an API. The most recent
@@ -2802,7 +2802,7 @@ def _current_key_hint():
 def short_key_labels(labels):
     """{hint: label} with a prefix SHARED by every real label replaced by "key", so
     near-identical names stay tellable apart in little space (user, 2026-11-27):
-    Joyia-Code4 / Joyia-Code-M4m / Joyia-Code -> key4 / key-M4m / key. Bare hints
+    Org-Code4 / Org-Code-M4m / Org-Code -> key4 / key-M4m / key. Bare hints
     (sk-...xxxx) are left alone; one label, nothing shared, or a collision -> unchanged."""
     prefix_shown = _key_identity().DISPLAY_PREFIX
     real = {h: lab for h, lab in labels.items() if lab and not lab.startswith(prefix_shown)}
