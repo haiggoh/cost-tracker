@@ -40,7 +40,8 @@ TIMEOUT_S = 3
 # a virtual key limited to llm_api_routes gets 403 on /user/info (live 2026-12-10, Joyia-Code2)
 ROUTE_DENIED = "this key may not read /user/info (gateway route policy)"
 REFUSED = "the gateway refused /user/info"
-ROUTE_WORDS = ("route", "not allowed", "not permitted", "permission", "forbidden")
+# a route refusal names the route or the path; "forbidden"/"not allowed" alone are auth errors
+ROUTE_WORDS = ("route", "/user/info")
 
 
 def config_dir():

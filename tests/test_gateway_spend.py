@@ -242,6 +242,13 @@ def test_route_refusals_in_other_words_are_the_route_policy(gs, detail):
     assert gs._why({"detail": detail}) == gs.ROUTE_DENIED
 
 
+@pytest.mark.parametrize("detail", ["Forbidden", "Forbidden: invalid API key",
+                                    "Permission denied: key expired", "Key not allowed: revoked"])
+def test_auth_refusals_are_not_the_route_policy(gs, detail):
+    # cross-check (Gemini 3.8 Flash): 'forbidden'/'permission' matched plain auth errors
+    assert gs._why({"detail": detail}) == gs.REFUSED
+
+
 def test_other_refusals_are_named_as_refusals_without_echoing_them(gs):
     secretish = "Authentication Error, invalid token sk-TESTONLY-0000"
     why = gs._why({"detail": secretish})
