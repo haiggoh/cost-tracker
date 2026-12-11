@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.30.3] — 2026-12-11 — key-switch terminal sessions are attributed to their key
+
+### Fixed
+- Terminal sessions started through the key-switch helper showed up as "unattributed"
+  ($13.54 of one day's spend). The helper's launcher strips `ANTHROPIC_AUTH_TOKEN` /
+  `ANTHROPIC_API_KEY` and serves the key through `apiKeyHelper`, so the status-line key
+  probe found no token and wrote no `k=` tag. In a key-switch session
+  (`JOYIA_KEYSWITCH_SESSION=1`) the probe now reads the helper's `state-cli` label and
+  resolves it to its key, the same way the desktop probe reads `state-desktop`. A token in
+  the environment still wins. An unknown or ambiguous label is still left unattributed.
+  Only renders from now on are tagged; earlier rows stay unattributed.
+
 ## [0.30.2] — 2026-12-11 — cost panel runs the sh door shim again
 
 ### Fixed

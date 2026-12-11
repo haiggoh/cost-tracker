@@ -151,6 +151,40 @@ def test_probe_claude_cli_never_tags_a_non_gateway_url(tmp_path):
     assert ki.probe_claude_cli(_env(tmp_path)) is None
 
 
+def _ks_session(tmp_path, label="Joyia-Code", **extra):
+    """A joyia-keyswitch launch: token env STRIPPED, key via apiKeyHelper `<helper> cli`,
+    the session marker + config dir in env (keyswitch/launch.py launch_env)."""
+    ks = tmp_path / "keyswitch"
+    ks.mkdir(exist_ok=True)
+    (ks / "state-cli").write_text(label + "\n")
+    return _env(tmp_path, ANTHROPIC_BASE_URL="https://" + GW, JOYIA_KEYSWITCH_SESSION="1",
+                KEYSWITCH_CONFIG_DIR=str(ks), **extra)
+
+
+def test_probe_claude_cli_keyswitch_session_uses_state_cli_label(tmp_path):
+    """2026-12-11: keyswitch-launched terminal sessions carried no k= and read as
+    unattributed ($13.54 that day) — the token lives in the apiKeyHelper, not in env."""
+    ki = load_ki()
+    ki.joyia_labels = lambda joyia_home=None, env=None: {"6fWQ": "Joyia-Code3", "k4vA": "Joyia-Code"}
+    out = ki.probe_claude_cli(_ks_session(tmp_path))
+    assert out == {"app": "claude-code", "host": GW, "hint": "k4vA", "basis": "keyswitch-state"}
+
+
+def test_probe_claude_cli_keyswitch_needs_marker_gateway_and_unique_label(tmp_path):
+    ki = load_ki()
+    ki.joyia_labels = lambda joyia_home=None, env=None: {"6fWQ": "Joyia-Code3", "k4vA": "Joyia-Code",
+                                                         "zzzz": "Joyia-Dup", "yyyy": "Joyia-Dup"}
+    env = _ks_session(tmp_path)
+    env.pop("JOYIA_KEYSWITCH_SESSION")
+    assert ki.probe_claude_cli(env) is None                       # no marker: not a keyswitch launch
+    assert ki.probe_claude_cli(_ks_session(tmp_path, label="Joyia-Code9")) is None  # unknown label
+    assert ki.probe_claude_cli(_ks_session(tmp_path, label="Joyia-Dup")) is None    # ambiguous
+    assert ki.probe_claude_cli(dict(_ks_session(tmp_path),
+                                    ANTHROPIC_BASE_URL="https://api.openai.com/v1")) is None
+    # a real token env still wins over the state file
+    assert ki.probe_claude_cli(_ks_session(tmp_path, ANTHROPIC_AUTH_TOKEN=K1))["hint"] == "aaaa"
+
+
 # --- probe_codex --------------------------------------------------------------
 
 def _codex_home(tmp_path, base_url, env_key="FAKE_JOYIA_KEY", auth=None):

@@ -563,6 +563,21 @@ is "D6: and it is the live key's" "$(printf '%s\n' "$@" | grep '^k=')" "k=abcd"
 is "D6: no local->cloud zero-carry is logged for a cloud->cloud resume" \
   "$(grep -c "$SIDK local->cloud-zero" "$TMP/.claude/cost-ledger-transitions.log" 2>/dev/null)" "0"
 
+# --- D7 (2026-12-11): a key-switch-helper launch strips the token env and serves the key
+# via apiKeyHelper; the render must still tag the key from the helper's state-cli label
+# (those sessions read as "unattributed" before). Fake key store: one row, last-4 "kvsw".
+KSDIR="$TMP/keyswitch"; mkdir -p "$KSDIR"; printf 'Fake-Code\n' > "$KSDIR/state-cli"
+KSJOY="$TMP/joyia-home"; mkdir -p "$KSJOY"
+python3 -c "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute('CREATE TABLE ai_keys(name TEXT, key TEXT)'); c.execute(\"INSERT INTO ai_keys VALUES ('Fake-Code','sk-fake-00000000kvsw')\"); c.commit()" "$KSJOY/joyia.db"
+SIDK7="17171717-1717-1717-1717-171717171717"
+printf '{"session_id":"%s","cost":{"total_cost_usd":3.5}}' "$SIDK7" \
+  | env -u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_API_KEY HOME="$TMP" COST_TRACKER_CONFIG_DIR="$KEYCFG" \
+    ANTHROPIC_BASE_URL="https://gw-key.example.test/v1" JOYIA_KEYSWITCH_SESSION=1 \
+    KEYSWITCH_CONFIG_DIR="$KSDIR" COST_TRACKER_JOYIA_HOME="$KSJOY" sh "$WRAPPER" > /dev/null
+# shellcheck disable=SC2046  # word splitting IS the record parser (as in A1)
+set -- $(cat "$TMP/.claude/cost-ledger/$SIDK7")
+is "D7: key-switch session (no token env) is tagged from state-cli" "${4:-MISSING}" "k=kvsw"
+
 echo "E. sourced resolver must not see the caller's positional args (regression, 2026-12-08)"
 # The wrapper does `set -- <fields>` while reading a prior ledger row; with ct-python.sh
 # sourced next to it, the resolver's old top-level arg case saw $1 and `exit 2`ed the

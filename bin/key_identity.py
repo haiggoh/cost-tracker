@@ -147,9 +147,16 @@ def probe_claude_cli(env):
     # already holds it), but no named local ever carries more than the last 4.
     tok = env.get("ANTHROPIC_AUTH_TOKEN") or env.get("ANTHROPIC_API_KEY") or ""
     hint = hint_of(tok)
-    if not hint:
-        return None
-    return {"app": "claude-code", "host": host, "hint": hint}
+    if hint:
+        return {"app": "claude-code", "host": host, "hint": hint}
+    # key-switch helper launches strip the token env and serve the key via apiKeyHelper
+    # `<helper> cli`; its state-cli label names the current key.
+    # shortcut: assumes the default `cli` profile, read the session's --settings helper args if a custom profile appears.
+    if env.get("JOYIA_KEYSWITCH_SESSION") == "1":
+        hint = _keyswitch_hint("cli", env)
+        if hint:
+            return {"app": "claude-code", "host": host, "hint": hint, "basis": "keyswitch-state"}
+    return None
 
 
 def _codex_config(root):
@@ -210,6 +217,29 @@ def _desktop_library(env=None):
             / "Claude-3p" / "configLibrary")
 
 
+def _keyswitch_hint(profile, env, keyswitch_dir=None):
+    """The key-switch helper's current label for <profile> (state-<profile>) -> its unique key
+    hint, else None. KEYSWITCH_CONFIG_DIR set but not a directory fails loudly."""
+    evars = os.environ if env is None else env
+    ks = pathlib.Path(keyswitch_dir).expanduser() if keyswitch_dir else None
+    if ks is None:
+        override = evars.get("KEYSWITCH_CONFIG_DIR")
+        if override:
+            ks = pathlib.Path(override).expanduser()
+            if not ks.is_dir():
+                raise ValueError("KEYSWITCH_CONFIG_DIR is not a directory: %s" % ks)
+        else:
+            ks = pathlib.Path.home() / ".config" / "joyia-keyswitch"
+    try:
+        label = (ks / ("state-" + profile)).read_text().split("\n", 1)[0].strip()
+    except OSError:
+        return None
+    if not label:
+        return None
+    matches = [h for h, name in joyia_labels(env=env).items() if name == label]
+    return matches[0] if len(matches) == 1 else None
+
+
 def _desktop_entry_probe(doc, env, keyswitch_dir):
     """One configLibrary entry -> probe dict, or None."""
     host = _host(doc.get("inferenceGatewayBaseUrl") or "")
@@ -217,29 +247,13 @@ def _desktop_entry_probe(doc, env, keyswitch_dir):
         return None
     if doc.get("inferenceCredentialKind") == "helper-script":
         # shortcut: the label is the CURRENT key; a mid-day switch books the whole day to it — upgrade when the key-switch helper logs switches.
-        evars = os.environ if env is None else env
-        ks = pathlib.Path(keyswitch_dir).expanduser() if keyswitch_dir else None
-        if ks is None:
-            override = evars.get("KEYSWITCH_CONFIG_DIR")
-            if override:
-                ks = pathlib.Path(override).expanduser()
-                if not ks.is_dir():
-                    raise ValueError("KEYSWITCH_CONFIG_DIR is not a directory: %s" % ks)
-            else:
-                ks = pathlib.Path.home() / ".config" / "joyia-keyswitch"
         args = doc.get("inferenceCredentialHelperArgs")
         if not (isinstance(args, list) and args and isinstance(args[0], str) and args[0]):
             return None
-        try:
-            label = (ks / ("state-" + args[0])).read_text().split("\n", 1)[0].strip()
-        except OSError:
+        hint = _keyswitch_hint(args[0], env, keyswitch_dir)
+        if hint is None:
             return None
-        if not label:
-            return None
-        matches = [h for h, name in joyia_labels(env=env).items() if name == label]
-        if len(matches) != 1:
-            return None
-        return {"app": "desktop", "host": host, "hint": matches[0],
+        return {"app": "desktop", "host": host, "hint": hint,
                 "basis": "keyswitch-state"}
     key = doc.get("inferenceGatewayApiKey")
     if isinstance(key, str):
