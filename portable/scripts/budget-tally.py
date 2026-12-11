@@ -69,6 +69,7 @@ Test overrides (all optional):
 """
 import glob
 import json
+import time
 import re
 import os
 import sys
@@ -1745,9 +1746,82 @@ def spawn_proxy_price_refresh():
         pass
 
 
+WINDOW_NAMES = {"five_hour": "5h", "seven_day": "7d", "spend_limit": "spend"}
+
+
+def saved_windows(now=None):
+    """The rolling windows the last status-line payload carried (claude.ai subscription 5h/7d,
+    apps-gateway spend_limit; resets_at = epoch seconds), minus any that already reset. Saved
+    by cost-tracker's status-line render in <config>/rate-limits.json; {} when none."""
+    now = time.time() if now is None else now
+    try:
+        with open(os.path.join(CONFIG_DIR, "rate-limits.json")) as f:
+            rl = json.load(f).get("rate_limits") or {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return {w: v for w, v in rl.items() if w in WINDOW_NAMES and isinstance(v, dict)
+            and isinstance(v.get("resets_at"), (int, float)) and v["resets_at"] > now}
+
+
+def _reset_label(epoch_s, now=None):
+    now = time.time() if now is None else now
+    fmt = "%a %H:%M" if epoch_s - now > 18 * 3600 else "%H:%M"
+    return time.strftime(fmt, time.localtime(epoch_s))
+
+
+def windows_text(windows):
+    parts = []
+    for w, v in windows.items():
+        p = v.get("used_percentage")
+        parts.append(f"{WINDOW_NAMES[w]}{'' if p is None else f' {round(p)}%'} "
+                     f"(resets {_reset_label(v['resets_at'])})")
+    return " · ".join(parts)
+
+
+def window_check():
+    """Stop-hook warning for rolling windows: once per window INSTANCE (its resets_at) and band,
+    since a 5-hour window renews many times a day — a per-UTC-day stamp would miss them."""
+    windows = saved_windows()
+    path = os.path.join(CONFIG_DIR, "window-bands.json")
+    try:
+        with open(path) as f:
+            fired = json.load(f)
+        fired = fired if isinstance(fired, dict) else {}
+    except (OSError, ValueError):
+        fired = {}
+    msgs, changed = [], False
+    for w, v in windows.items():
+        pct = (v.get("used_percentage") or 0) / 100
+        reached = [b for b in BANDS if pct >= b]
+        key = f"{w}@{int(v['resets_at'])}"
+        if reached and max(reached) not in fired.get(key, []):
+            msgs.append(f"{WINDOW_NAMES[w]} window {round(v['used_percentage'])}% used · "
+                        f"resets {_reset_label(v['resets_at'])}")
+            fired[key] = sorted(set(fired.get(key, [])) | set(reached))
+            changed = True
+    if msgs:
+        print(json.dumps({"systemMessage": "⚠️ WARNING — " + "; ".join(msgs)}))
+    if changed:
+        now = time.time()
+        fired = {k: b for k, b in fired.items() if float(k.rsplit("@", 1)[1]) > now - 86400}
+        try:
+            os.makedirs(CONFIG_DIR, exist_ok=True)
+            with open(path, "w") as f:
+                json.dump(fired, f)
+        except OSError:
+            pass
+
+
 def main_session_start():
     spawn_proxy_price_refresh()
     total, pct, remaining, unknown_models, priced_any, current_session_total, ledger_total, recon_total = compute()
+    windows = saved_windows() if CAP_USD is None else {}
+    if windows:
+        # (C) no daily dollar cap: the limit is the rolling window and its reset time
+        print(f"budget-tally: {windows_text(windows)} — today's spend ≈ ${total * MARKUP:.2f} "
+              "API-equivalent, not billed")
+        spawn_price_sync(SEEN_MODELS)
+        return
     if not priced_any:
         spawn_price_sync(SEEN_MODELS)
         return  # nothing billable found for today yet — stay silent
@@ -1770,6 +1844,9 @@ def main_check():
     missed 75% still alerts at 90%/100%. A free session stays silent and records NO band, so a
     cloud session later the same day still gets its warning."""
     if is_free_session():
+        return
+    if CAP_USD is None and saved_windows():
+        window_check()      # (C) a subscription has no daily dollar cap to warn against
         return
     total, pct, remaining, unknown_models, priced_any, current_session_total, ledger_total, recon_total = compute()
     if not priced_any:

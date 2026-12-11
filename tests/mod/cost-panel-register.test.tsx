@@ -31,6 +31,8 @@ const STATUS = {
   key_refusals: {},
   unattributed_usd: 0,
   estimated_uncovered_usd: 0,
+  current_key: 'YxHg',
+  key_short_labels: { YxHg: 'YxHg' },
 }
 
 const SESSION = {
@@ -110,6 +112,8 @@ test('/cost-panel opens the pane and reads per-key data via statusline --fast --
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
   await runPanel($ as never)
   expect(rec.opens.map(o => o.id)).toContain('cost-panel')
+  // layout B is at most 4 rows: the pane asks for exactly that, no scrolling
+  expect(rec.opens.filter(o => o.id === 'cost-panel').every(o => o.rows === 4)).toBe(true)
   const runs = statuslineRuns(rec)
   expect(runs.length).toBeGreaterThan(0)
   expect(runs[0].slice(-3)).toEqual(['statusline', '--fast', '--json'])
@@ -128,7 +132,7 @@ test('the loaded data reaches the screen: per-key row, not "no snapshot availabl
   expect(screen).toContain('YxHg')
   expect(screen).not.toContain('no snapshot available')
   expect(screen).not.toContain('loading')
-  expect(screen).toContain('of which estimated $1.32') // the desktop estimate reaches the screen
+  expect(screen).toContain('▸ YxHg $12.32/$40 (≈$1.32 est.)') // layout B: the current key, estimate inline
   expect(screen).not.toContain('Cowork') // retired 'not counted' row
 })
 

@@ -2,8 +2,6 @@
 
 ## [Unreleased]
 
-## [0.30.3] — 2026-12-11 — key-switch terminal sessions are attributed to their key
-
 ### Fixed
 - Terminal sessions started through the key-switch helper showed up as "unattributed"
   ($13.54 of one day's spend). The helper's launcher strips `ANTHROPIC_AUTH_TOKEN` /
@@ -13,6 +11,36 @@
   resolves it to its key, the same way the desktop probe reads `state-desktop`. A token in
   the environment still wins. An unknown or ambiguous label is still left unattributed.
   Only renders from now on are tagged; earlier rows stay unattributed.
+
+## [0.30.3] — 2026-12-11 — Cost panel in four rows, status-line style
+
+- **Cost panel: 15 rows down to at most 4, status-line style** (user's layout choice). The rows
+  are: this session (model, effort, ctx, session $); dir · branch · +/−; `▸` the key this
+  session pays with, exactly as the status line shows it (gateway $ against its own cap, the
+  estimate and inferred parts inline, CAP REACHED), then today's all-keys total; and one
+  `others:` line with every other key and the unattributed remainder. Removed the prose rows:
+  the floor explainer, the "gateway figure unavailable" reason, "of which no key known" (still
+  inside the total), "not on this surface", the separate date header and the per-key
+  "of which" sub-rows. The pane asks for 4 rows, so nothing scrolls. `cost-tracker keys` keeps
+  the full breakdown.
+- `statusline --json` now carries `current_key` and `key_short_labels`, from the same helpers
+  the status line uses, so the panel and the status line name the key the same way.
+- **Works without keys or daily caps.** A claude.ai subscription (5h/7d windows) or a Claude apps
+  gateway with a spend limit gets `5h 42% (resets 17:00) · 7d 12% (resets Mon 09:00)` and the
+  status line's own dollar segment, never "key unknown" or an all-keys daily total. Each status-line
+  render saves the payload's `rate_limits` (`rate-limits.json`; `resets_at` is epoch seconds), and
+  `statusline --json` returns the windows that have not reset yet, plus `statusline_segment`. With
+  a single key, the all-keys total is left out when it would only repeat that key's figure.
+- **The hooks and the status line understand rolling windows too.** The SessionStart line for a
+  subscription reads `budget-tally: 5h 91% (resets 17:00) · 7d 40% (resets Mon 09:00) — today's
+  spend ≈ $X API-equivalent, not billed`. The Stop hook now warns when a window crosses 75/90/100%
+  (`⚠️ WARNING — 5h window 91% used · resets 17:00`). Before, a subscription had no dollar cap, so
+  this warning could never fire. Each warning fires once per window and band, not once per UTC
+  day, because a 5-hour window renews several times a day. On the status line, a window at or
+  above 75% now shows when it resets (`5h 91% (resets 17:00)`). Setups with a daily cap (one or
+  many gateway keys) are unchanged.
+- **Fix:** the status line printed `unattributed` at list price while every other figure on it,
+  and `keys`, use gateway $. The same remainder read $13.85 there and $15.23 in the panel.
 
 ## [0.30.2] — 2026-12-11 — cost panel runs the sh door shim again
 

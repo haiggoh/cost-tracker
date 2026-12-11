@@ -47,6 +47,7 @@ Environment overrides (all optional):
 import argparse
 import glob
 import json
+import time
 import os
 import re
 import shlex
@@ -1703,6 +1704,34 @@ def _connection():
 STATUSLINE_PAYLOAD = None   # set by `statusline --payload -`: Claude Code's stdin JSON
 
 
+def _rate_limits_path():
+    return os.path.join(CONFIG_DIR, "rate-limits.json")
+
+
+def save_rate_limits(payload):
+    """Keep the payload's `rate_limits` (subscription 5h/7d, apps-gateway spend_limit; resets_at in
+    epoch seconds) for the panel, which never receives the payload. Best-effort; no windows -> keep."""
+    rl = (payload or {}).get("rate_limits") if isinstance(payload, dict) else None
+    if not isinstance(rl, dict) or not rl:
+        return
+    try:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        tmp = _rate_limits_path() + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"at": time.time(), "rate_limits": rl}, f)
+        os.replace(tmp, _rate_limits_path())
+    except OSError:
+        pass
+
+
+def read_rate_limits(now=None):
+    """The saved windows that have not reset yet ({} when none) — budget-tally owns the reader."""
+    try:
+        return _budget_tally().saved_windows(now)
+    except Exception:
+        return {}
+
+
 def connection(payload=None):
     """{kind, provider, fee, cap_kind, gap, ...} for this process's environment (and, on the
     statusline path, the payload Claude Code sent it — the only place `rate_limits` lives)."""
@@ -2942,7 +2971,7 @@ def render_statusline(data):
         # the unattributed remainder is part of the day's real spend — the budget
         # line must not silently drop it (it is never added to any key's figure)
         if data.get("unattributed_usd"):
-            seg += f" · unattributed ${data['unattributed_usd']:.2f}"
+            seg += f" · unattributed ${data['unattributed_usd'] * markup:.2f}"   # list -> gateway $, as keys
         if saved is not None:
             seg += f" · local saved ${saved:.2f}"
         return seg
@@ -4083,6 +4112,7 @@ def main(argv=None):
         try:
             p = json.loads(sys.stdin.read() or "{}")
             STATUSLINE_PAYLOAD = p if isinstance(p, dict) else None
+            save_rate_limits(STATUSLINE_PAYLOAD)
         except (ValueError, OSError):
             STATUSLINE_PAYLOAD = None
 
@@ -4147,6 +4177,22 @@ def main(argv=None):
         print(shared.render_table(combined))
         print()
     if getattr(args, "json", False):
+        if cmd == "statusline":
+            # the panel leads with the key the status line shows, under the status line's own label
+            data["current_key"] = _current_key_hint()
+            ki = _key_identity()
+            labels = data.get("key_labels") or {}
+            hints = set(data.get("by_key") or {}) | set(data.get("by_key_estimated") or {}) \
+                | set(data.get("by_key_gateway") or {})
+            data["key_short_labels"] = short_key_labels({h: labels.get(h) or ki.hint_display(h)
+                                                         for h in hints})
+            # (C) rolling windows for subscription / apps-gateway users, and the status line's own
+            # segment for setups with no per-key data — the panel shows those instead of keys
+            data["rate_limits"] = read_rate_limits()
+            try:
+                data["statusline_segment"] = render_statusline(data)
+            except (KeyError, TypeError, ValueError):
+                data["statusline_segment"] = None
         print(json.dumps(data, indent=2, sort_keys=True))
         return 2 if combined and not combined["complete"] else 0
     if cmd == "statusline":

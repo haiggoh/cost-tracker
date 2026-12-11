@@ -608,5 +608,15 @@ hasnt "…without the arrow label"                      "$L1" "→"
 rm -rf "$DISP_BIN"
 
 echo
+# (C) subscription: at or above the warning threshold a window says WHEN it resets (user
+# 2026-12-11: the renewal time is the fact that matters on a rolling window)
+NOW_S=$(date +%s)
+RESET5=$(date -r $((NOW_S + 3600)) +%H:%M)
+RL_PAY="{\"model\":{\"display_name\":\"Opus 5\"},\"rate_limits\":{\"five_hour\":{\"used_percentage\":91,\"resets_at\":$((NOW_S + 3600))},\"seven_day\":{\"used_percentage\":40,\"resets_at\":$((NOW_S + 400000))}}}"
+RL1="$(render "$RL_PAY" | sed -n 1p)"
+has "a 5h window at 91% names its reset time" "$RL1" "5h 91% (resets $RESET5)"
+has "a 7d window below the threshold stays a bare percent" "$RL1" "7d 40%"
+hasnt "…with no reset time" "$RL1" "7d 40% (resets"
+
 printf 'passed %d, failed %d\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

@@ -36,6 +36,15 @@ export interface Statusline {
   estimated_no_key_usd?: number;
   /** why the gateway gave no figures (e.g. this key may not read /user/info); null after a good answer */
   gateway_error?: string | null;
+  /** the key THIS session pays with (the status line's), or null when unknowable (absent before 0.30.2) */
+  current_key?: string | null;
+  /** the status line's own short labels (key-M4m …), so both surfaces name a key alike */
+  key_short_labels?: Record<string, string>;
+  /** rolling windows from the last status-line payload, unexpired only (subscription 5h/7d,
+   *  apps-gateway spend_limit); resets_at in epoch seconds */
+  rate_limits?: Record<string, { used_percentage?: number; resets_at: number }>;
+  /** the status line's own segment, shown when there is no per-key data */
+  statusline_segment?: string | null;
 }
 
 /** argv after the cost-tracker entry point; the mod appends `--session <id>`. */
@@ -72,7 +81,6 @@ export interface PanelRow {
   bold?: boolean;
 }
 
-const LABEL_WIDTH = 18;
 const CENTS = 2;
 /** below half a cent a slice rounds to $0.00 — not worth a row (same as the CLI) */
 const HALF_CENT = 0.005;
@@ -104,25 +112,33 @@ export function parseSessionInfo(stdout: string): SessionInfo | null {
 const join = (parts: (string | null | false)[]): string => parts.filter(Boolean).join(" · ");
 const pct = (v: number): string => `${Math.round(v)}%`;
 
-/** The status line's three lines from session-info; a null field is left out, never shown as 0. */
+/** Two status-line rows from session-info; a null field is left out, never shown as 0. */
 export function sessionRows(i: SessionInfo): PanelRow[] {
   const ctx = i.ctx_tokens === null ? null : `ctx ${i.ctx_tokens}${i.ctx_pct === null ? "" : ` ${pct(i.ctx_pct)}`}`;
   const line1 = join([
     [i.model, i.effort].filter(Boolean).join(" ") || null, ctx,
     i.rate_5h_pct !== null && `5h ${pct(i.rate_5h_pct)}`, i.rate_7d_pct !== null && `7d ${pct(i.rate_7d_pct)}`,
+    i.session_usd !== null && `session ${usd(i.session_usd)}`,
   ]);
-  const line2 = join([i.session_usd !== null && `session ${usd(i.session_usd)}`, i.ended_at && `ended ${i.ended_at}`]);
+  const dir = i.dir && (i.dir.split("/").pop() || i.dir);
   const lines = i.lines_added === null && i.lines_removed === null ? null : `+${i.lines_added ?? 0}/-${i.lines_removed ?? 0}`;
-  const line3 = join([i.dir && (i.dir.split("/").pop() || i.dir), i.branch, i.worktree, lines]);
-  const missing = ([["ctx %", i.ctx_pct], ["5h %", i.rate_5h_pct], ["7d %", i.rate_7d_pct]] as const)
-    .filter(([, v]) => v === null).map(([name]) => name);
-  return [
-    ...[line1, line2, line3].filter(Boolean).map((text): PanelRow => ({ text })),
-    ...(missing.length ? [{ text: `not on this surface: ${missing.join(", ")}`, dim: true }] : []),
-  ];
+  const line2 = join([dir, i.branch, i.worktree !== dir && i.worktree, lines]);
+  return [line1, line2].filter(Boolean).map((text): PanelRow => ({ text }));
 }
 
-/** data -> display rows. Pure; exported for tests. Mirrors cost-tracker's per-key report block. */
+const WINDOW_NAMES: Record<string, string> = { five_hour: "5h", seven_day: "7d", spend_limit: "spend" };
+const two = (n: number) => String(n).padStart(2, "0");
+
+/** A reset time as the person reads it: HH:MM today, "Mon HH:MM" on a later day (local time). */
+export function resetLabel(epochS: number, now = new Date()): string {
+  const d = new Date(epochS * 1000);
+  const hm = `${two(d.getHours())}:${two(d.getMinutes())}`;
+  return d.toDateString() === now.toDateString() ? hm : `${d.toLocaleDateString("en-US", { weekday: "short" })} ${hm}`;
+}
+
+/** data -> display rows (layout B, user 2026-12-11): the session's two status-line rows, the key
+ *  THIS session pays with exactly as the status line shows it plus today's all-keys total, and one
+ *  line for every other key. Pure; exported for tests. */
 export function panelRows(reply: Reply): PanelRow[] {
   const s = reply.data;
   if (!s) return [{ text: reply.error ?? "no cost data available", bold: true }];
@@ -130,60 +146,54 @@ export function panelRows(reply: Reply): PanelRow[] {
   const gateway = s.by_key_gateway ?? {};
   const keys = new Set([...Object.keys(s.by_key), ...Object.keys(s.by_key_inferred), ...Object.keys(estimated),
     ...Object.keys(gateway)]);
-  // = cost-tracker's key_row_total: ledger slice + transcript estimate, so panel, report and
-  // status line show one figure per key
+  // = cost-tracker's key_row_total: ledger slice + transcript estimate, one figure per key everywhere
   const spend = (h: string) => ((s.by_key[h] ?? 0) + (estimated[h] ?? 0)) * s.markup;
+  const name = (h: string) => s.key_short_labels?.[h] || s.key_labels[h] || h;
   // the gateway sum is the dashboard's figure — only honest when no spending key lacks one
   const gwComplete = Object.keys(gateway).length > 0 && [...keys].every(h => spend(h) <= HALF_CENT || h in gateway);
   const gwSum = Object.values(gateway).reduce((a, v) => a + v, 0);
-  // a pre-0.29 JSON has no split: the remainder is the uncovered estimate minus the keyed part
-  const noKey = (s.estimated_no_key_usd
-    ?? Math.max(0, s.estimated_uncovered_usd - Object.values(estimated).reduce((a, v) => a + v, 0))) * s.markup;
-  const rows: PanelRow[] = [
+  // caps are per key, so the all-keys total is never divided by one of them
+  const total = `today ${usd(s.billed_usd)} all keys${gwComplete ? ` · gateway ${usd(gwSum)}` : ""}`;
+  // (C) no per-key data at all (claude.ai subscription, plain API key): rolling windows + the
+  // status line's own $ segment — no key, no daily all-keys framing
+  if (!keys.size && !s.current_key) {
+    const windows = Object.entries(s.rate_limits ?? {}).filter(([w]) => w in WINDOW_NAMES).map(([w, v]) =>
+      `${WINDOW_NAMES[w]}${v.used_percentage === undefined ? "" : ` ${pct(v.used_percentage)}`} (resets ${resetLabel(v.resets_at)})`);
+    const text = join([...windows, s.statusline_segment || `today ${usd(s.billed_usd)}`]);
+    return [...(reply.session ? sessionRows(reply.session) : []), { text }];
+  }
+  const cur = s.current_key || null;
+  let head: PanelRow = { text: `key unknown · ${total}` };
+  if (cur) {
+    const shown = spend(cur);
+    const cap = s.key_caps[cur];
+    const ref = s.key_refusals[cur];
+    const premature = ref?.premature === true;
+    const gw = gateway[cur];
+    // the gateway's own figure decides; the floor still can when the gateway lags (= the CLI)
+    const judged = gw === undefined ? shown : Math.max(shown, gw);
+    const reached = !premature && (ref !== undefined || (cap !== undefined && !cap.approx && judged >= cap.cap_usd));
+    const est = (estimated[cur] ?? 0) * s.markup;
+    const inferred = (s.by_key_inferred[cur] ?? 0) * s.markup;
+    const parts = [
+      `▸ ${name(cur)} ${usd(shown)}${cap ? `/${cap.approx ? "≈" : ""}$${cap.cap_usd.toFixed(0)}` : ""}`,
+      est > HALF_CENT ? ` (≈${usd(est)} est.)` : "",
+      inferred > 0 ? ` (≈${usd(inferred)} inferred)` : "",
+      reached ? " CAP REACHED" : premature ? " early refusal" : "",
+    ];
+    // (A) one key and nothing else: the all-keys total would only repeat the key's figure
+    const repeats = keys.size === 1 && Math.abs(s.billed_usd - shown) < HALF_CENT;
+    head = { text: repeats ? parts.join("") : `${parts.join("")} · ${total}`, bold: reached };
+  }
+  // CAP REACHED is only said of the key known to be in use (user 2026-11-29): figures only here
+  const others = [...keys].filter(h => h !== cur && spend(h) > HALF_CENT)
+    .sort((a, b) => spend(b) - spend(a) || a.localeCompare(b)).map(h => `${name(h)} ${usd(spend(h))}`);
+  if (s.unattributed_usd * s.markup > HALF_CENT) others.push(`unattributed ${usd(s.unattributed_usd * s.markup)}`);
+  return [
     ...(reply.session ? sessionRows(reply.session) : []),
-    { text: `today ${s.today_utc} (UTC)`, bold: true },
-    // caps are per key, so the all-keys total is never divided by one of them
-    { text: `${usd(s.billed_usd)} total, all keys${gwComplete ? ` · gateway ${usd(gwSum)}` : ""}`, bold: true },
-    // dogfood 2026-12-10: this sits UNDER the total — it is part of it, not spend on top
-    ...(noKey > HALF_CENT ? [{ text: `  of which no key known ${usd(noKey)} (estimated)`, dim: true }] : []),
+    head,
+    ...(others.length ? [{ text: `  ${cur ? "others" : "keys"}: ${others.join(" · ")}`, dim: true }] : []),
   ];
-  if (keys.size) {
-    rows.push({ text: "per key, gateway $ from this machine — a floor: other clients on the same key are not seen", dim: true });
-    if (!Object.keys(gateway).length && s.gateway_error) {
-      rows.push({ text: `gateway figure unavailable: ${s.gateway_error} — floor only`, dim: true });
-    }
-    const sorted = [...keys].sort((a, b) => spend(b) - spend(a) || a.localeCompare(b));
-    rows.push(...sorted.flatMap((h): PanelRow[] => {
-      const shown = spend(h);
-      const cap = s.key_caps[h];
-      const ref = s.key_refusals[h];
-      const premature = ref?.premature === true;
-      const gw = gateway[h];
-      // the gateway's own figure decides; the floor still can when the gateway lags (= the CLI)
-      const judged = gw === undefined ? shown : Math.max(shown, gw);
-      const reached = !premature && (ref !== undefined || (cap !== undefined && !cap.approx && judged >= cap.cap_usd));
-      let text = `  ${(s.key_labels[h] || h).padEnd(LABEL_WIDTH)} ${usd(shown)}`;
-      if (cap) text += `/${cap.approx ? "≈" : ""}$${cap.cap_usd.toFixed(0)}`;
-      if (gw !== undefined) text += `  gateway ${usd(gw)}`;
-      if (reached) text += " CAP REACHED";
-      if (ref) {
-        text += premature
-          ? `   early refusal — key still in use by ${ref.serving ?? 0} session(s)`
-          : `   gateway: refused at ${usd(ref.cost_usd)} (${ref.at})`;
-      }
-      const est = (estimated[h] ?? 0) * s.markup;
-      const inferred = (s.by_key_inferred[h] ?? 0) * s.markup;
-      return [
-        { text, bold: reached },
-        ...(est > HALF_CENT ? [{ text: `    of which estimated ${usd(est)} (desktop transcripts, no ledger line)`, dim: true }] : []),
-        ...(inferred > 0 ? [{ text: `    of which inferred ${usd(inferred)}`, dim: true }] : []),
-      ];
-    }));
-  }
-  if (s.unattributed_usd) {
-    rows.push({ text: `  ${"unattributed".padEnd(LABEL_WIDTH)} ${usd(s.unattributed_usd * s.markup)}` });
-  }
-  return rows;
 }
 
 /** One-line glance for surfaces that seat the pane as a widget (clicks may not reach it). */

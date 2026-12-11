@@ -127,8 +127,8 @@
     ".claude-plugin/plugin.json": "41acbcdb133a42a1a1b99305fa1cfedadb9d2783175eb42a94eda7dbfb49f5de",
     "commands/cost-today.md": "36018b49f7f931f95f830e42cf7ee5088db379ea6b9e0f61d2a3cb1ff5f9d211",
     "docs/history-and-incidents.md": "e7624dbf940eec702e8d46aa9b38c6eb2d6bf31de4fd55f382dbf542b742319a",
-    "hooks/cost-panel-register.tsx": "ff384f3f2c36af230f0f5964e40c9bf4184d0067ec050643ccf6bd9977cc6b63",
-    "hooks/cost-panel-view.ts": "f99c5d389c108905c07fade027c57e93505798580a005e81cb4127b22e65d2c4",
+    "hooks/cost-panel-register.tsx": "4f611a1ce2f9ab3cb09d25a94bd248ed5b49a1f41e75bbf0dedb5585de22f7f0",
+    "hooks/cost-panel-view.ts": "61ef545ccf072a87752427f32b6a6135a1c53494fb61660efc2cad3c723a2a13",
     "hooks/hooks.json": "24fb673ea740fc30095e44f5beaacfe44f7ab084f235d3ced058c0503075903c",
     "hooks/session-end-reconcile.py": "91835e3a623f3be564786528a5c038e6c1abd9598fd0d1a116812ed74de3e174",
     "lib/door/door-kit.json": "67b231cde9e59d1f5219b0bc2b3ace1dc0ec6d63da8a98b1dda3db528537d42a",
@@ -142,9 +142,9 @@
     "scripts/_vendor/tomli/tomli/_re.py": "a12359fe294523a72112e434d58452a14c9d050affa2417f9927474e4166bfdd",
     "scripts/_vendor/tomli/tomli/_types.py": "f864c6d9552a929c7032ace654ee05ef26ca75d21b027b801d77e65907138b74",
     "scripts/_vendor/tomli/tomli/py.typed": "f0f8f2675695a10a5156fb7bd66bafbaae6a13e8d315990af862c792175e6e67",
-    "scripts/budget-tally.py": "690c6873b0f017e4ec87aa67550cd3f8a987e35b477e7d9ca415699136d05b84",
+    "scripts/budget-tally.py": "0dd08320e4c0197f4fff067b08e8888e17e471c91af61b133a5c0534795000b4",
     "scripts/cost-tracker": "072bb23528e71f221680754dd6e3c845a9750449f9329a481a2e1c7fd5c3cbd5",
-    "scripts/cost-tracker.py": "55f62de52ae97cd908fd3f45ea34be778f16934f70bc0ce133623e43bd742efd",
+    "scripts/cost-tracker.py": "723a206e9f4d20433c428d73884b788bb0165a0652d7d564754815a6c76e29fc",
     "scripts/cost_connection.py": "d702a0c4b4a47811746a7b007789aadebd69d9a2cfb939289d7bf1016fc31361",
     "scripts/cost_tracker_menu.py": "97dcceddc283bfee2a3a2f75570fa4b5d6a081ae16086961498e65b919512c95",
     "scripts/ct-door": "72a7502481073137ebb9f1518437e99fd702905611dd4e76d3272673ec0b449d",
@@ -157,7 +157,7 @@
     "skills/cost-tracker/SKILL.md": "9b15ef9f2198ec1618995a832031af390d32062d51ba432ce9469aa0db09f133"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "d6fe93c32980aca5b022b847d20f16fd490c7b06",
+  "source_commit": "d43412a75304cfed38a7e7d8a3687e1f6ce437c4",
   "source_repo": "haiggoh/cost-tracker",
   "transform_version": "1"
 }
