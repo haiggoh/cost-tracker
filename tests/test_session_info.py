@@ -219,3 +219,19 @@ def test_session_info_no_cwd_match_exits_nonzero(tmp_path):
     assert r.returncode == 1
     assert r.stdout.strip() == ""
     assert "no transcript" in r.stderr
+
+def test_the_newest_cost_state_and_effort_win(tmp_path):
+    """Deferred minor (M5 R3): with one record of each kind, 'newest wins' was untested —
+    reading the FIRST cost-state / api-request would have stayed green."""
+    env = _env(tmp_path)
+    _write(tmp_path / "projects" / "-tmp-ct-t9-cwd" / (SID + ".jsonl"), [
+        _cost_state(0.10, 1, 1, 1795771200000),
+        _api_request("2026-12-10T09:00:00.000Z", "low"),
+        _assistant("claude-opus-5-5", "2026-12-10T09:01:00.000Z", {"input_tokens": 5}),
+        _cost_state(1.75, 12, 3, 1795771285153),
+        _api_request("2026-12-10T09:05:00.000Z", "high"),
+    ])
+    r = _run(env, "session-info", "--session", SID, "--json")
+    assert r.returncode == 0, r.stdout + r.stderr
+    d = json.loads(r.stdout)
+    assert (d["session_usd"], d["lines_added"], d["effort"]) == (1.75, 12, "high")

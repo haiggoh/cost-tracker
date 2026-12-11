@@ -39,6 +39,9 @@ MAX_AGE_S = 600
 TIMEOUT_S = 3
 # a virtual key limited to llm_api_routes gets 403 on /user/info (live 2026-12-10, Joyia-Code2)
 ROUTE_DENIED = "this key may not read /user/info (gateway route policy)"
+REFUSED = "the gateway refused /user/info"
+# a route refusal names the route or the path; "forbidden"/"not allowed" alone are auth errors
+ROUTE_WORDS = ("route", "/user/info")
 
 
 def config_dir():
@@ -154,8 +157,12 @@ def _why(doc):
     # use {"error": {"message": …}}
     err = (doc.get("detail") or doc.get("error")) if isinstance(doc, dict) else None
     msg = (err.get("message") if isinstance(err, dict) else err) or ""
-    if isinstance(msg, str) and "not allowed to call this route" in msg:
-        return ROUTE_DENIED
+    if err:
+        # the refusal's own text is never echoed: an auth error may quote the key (D11)
+        low = msg.lower() if isinstance(msg, str) else ""
+        return ROUTE_DENIED if any(w in low for w in ROUTE_WORDS) else REFUSED
+    if isinstance(doc, dict):
+        return f"unexpected /user/info answer (fields: {', '.join(sorted(doc)[:6])})"
     return "not a /user/info answer"
 
 

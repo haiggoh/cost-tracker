@@ -127,8 +127,8 @@
     ".claude-plugin/plugin.json": "2927fa637b9edd870e406b98bba7918a3172408ce9c413ccb5a0bd73fb656021",
     "commands/cost-today.md": "36018b49f7f931f95f830e42cf7ee5088db379ea6b9e0f61d2a3cb1ff5f9d211",
     "docs/history-and-incidents.md": "e7624dbf940eec702e8d46aa9b38c6eb2d6bf31de4fd55f382dbf542b742319a",
-    "hooks/cost-panel-register.tsx": "ff384f3f2c36af230f0f5964e40c9bf4184d0067ec050643ccf6bd9977cc6b63",
-    "hooks/cost-panel-view.ts": "f99c5d389c108905c07fade027c57e93505798580a005e81cb4127b22e65d2c4",
+    "hooks/cost-panel-register.tsx": "c2bf61f21617b7b6dd2fe6d7b82f773c412869e3cb1cebece7cbbbd64e752be4",
+    "hooks/cost-panel-view.ts": "f1442fa0d944a4c114bfb40cb1a920d84bd80eb11fd218d393257b471a1e1d0e",
     "hooks/hooks.json": "24fb673ea740fc30095e44f5beaacfe44f7ab084f235d3ced058c0503075903c",
     "hooks/session-end-reconcile.py": "91835e3a623f3be564786528a5c038e6c1abd9598fd0d1a116812ed74de3e174",
     "lib/door/door-kit.json": "67b231cde9e59d1f5219b0bc2b3ace1dc0ec6d63da8a98b1dda3db528537d42a",
@@ -148,7 +148,7 @@
     "scripts/cost_connection.py": "d702a0c4b4a47811746a7b007789aadebd69d9a2cfb939289d7bf1016fc31361",
     "scripts/cost_tracker_menu.py": "97dcceddc283bfee2a3a2f75570fa4b5d6a081ae16086961498e65b919512c95",
     "scripts/ct-door": "72a7502481073137ebb9f1518437e99fd702905611dd4e76d3272673ec0b449d",
-    "scripts/gateway_spend.py": "83e04202bab6415e4032b36338fd87784588a417460414913785abcb7752e3bd",
+    "scripts/gateway_spend.py": "8d3636289f9b08a875c26921c3009208be24304130dbd096883a1d4ec69c3f29",
     "scripts/key_identity.py": "4094618d20b67ccfb9e60bf31f19725bdb68c77c7acaa9bf040a4d6d592e0304",
     "scripts/key_reconstruct.py": "30af962214bce0337c1dbfd29a49b7eb12cbdd2186fe0abf0108c627ba989f45",
     "scripts/proxy_prices.py": "0feba1ff110474915dd462817e6537e781f901d0f25bf34fc87c0c5ff33f877c",
@@ -157,7 +157,7 @@
     "skills/cost-tracker/SKILL.md": "9b15ef9f2198ec1618995a832031af390d32062d51ba432ce9469aa0db09f133"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "16adc18da4ac7353b916e6bd6e3e6aef2951b4ca",
+  "source_commit": "5afaf89b019b2ef16cee41658db9ddd4393f0a18",
   "source_repo": "haiggoh/cost-tracker",
   "transform_version": "1"
 }
