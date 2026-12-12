@@ -225,6 +225,22 @@ def test_budget_tally_cap_total_includes_estimate_for_current_hint(tmp_path, mon
     assert bt.LAST_CAP_TOTAL == pytest.approx(30.0 + _usd(bt, code) + _usd(bt, cw), abs=1e-4)
 
 
+# --- 2026-12-12: inferred (untagged-prefix) spend is shown, never in the cap verdict -------------
+def test_inferred_split_never_reaches_the_cap_total(tmp_path, monkeypatch, capsys):
+    bt = _load(tmp_path, monkeypatch, ledger=TWO_KEYS)
+    import types
+    rec = types.SimpleNamespace(valid=True, day_usd=30.0, key_split={"abcd": 30.0},
+                                key_split_inferred={"abcd": 8.0})
+    fake = types.SimpleNamespace(_merged_records=lambda fast=False: ({("sid-aaaa", TODAY): rec}, [], []))
+    monkeypatch.setattr(bt, "_load_cost_tracker", lambda: fake)
+    bt.compute()
+    assert bt.LAST_BY_KEY == {"abcd": 30.0}                  # still shown in full
+    assert bt.LAST_INFERRED_BY_KEY == {"abcd": 8.0}
+    assert bt.LAST_CAP_TOTAL == pytest.approx(22.0)          # judged without the guess
+    # the hook line names the guess beside the key, as the status line does
+    assert "$30.00 (≈$8.00 inferred)" in _line(bt, monkeypatch, capsys)
+
+
 # --- 2026-12-12: each desktop record is booked to the key active at ITS time ---------------------
 # A mid-day switch used to put the whole day's desktop estimate on the newest key (Code4 ≈ $60/$40
 # while the gateway said ≈ $30). keyswitch >= 0.4.2 logs switch times; key_identity turns them into periods.

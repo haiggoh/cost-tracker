@@ -74,6 +74,15 @@ test("CAP REACHED on the current key comes from max(floor, gateway)", () => {
   assert.equal(panelRows({ data: { ...cur, by_key: { YxHg: 20 }, by_key_gateway: { YxHg: 40.5 } } })[0].bold, true);
 });
 
+test("inferred spend is shown but never the reason for CAP REACHED (the CLI's by_key_verdict)", () => {
+  // $45.10 shown, $8.80 of it inferred: judged on the verdict figure $36.30 < $40
+  const over = { ...cur, by_key: { YxHg: 41 }, by_key_inferred: { YxHg: 8 }, by_key_verdict: { YxHg: 33 } };
+  assert.match(rowsOf(over)[0], /^▸ key-M4m \$45\.10\/\$40 \(≈\$8\.80 inferred\) · today/);
+  // real spend over the cap still says so; an older CLI without the field judges the shown figure
+  assert.match(rowsOf({ ...over, by_key_verdict: { YxHg: 37 } })[0], /CAP REACHED/);
+  assert.match(rowsOf({ ...over, by_key_verdict: undefined })[0], /CAP REACHED/);
+});
+
 test("every spending key has a gateway figure -> the total carries the gateway sum", () => {
   const all = rowsOf({ ...cur, by_key_gateway: { YxHg: 40.5, "6fWQ": 1.7 } });
   assert.match(all[0], / · today \$12\.50 all keys · gateway \$42\.20$/);

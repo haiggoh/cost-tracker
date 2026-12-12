@@ -23,6 +23,9 @@ export interface Statusline {
   by_key: Record<string, number>;
   /** the inferred (untagged-prefix) part of by_key, same axis */
   by_key_inferred: Record<string, number>;
+  /** the CLI's key_verdict_total per key (list axis): what CAP REACHED is judged on, inferred
+   *  excluded (absent before 0.30.9 — then the shown figure is judged) */
+  by_key_verdict?: Record<string, number>;
   /** desktop-transcript estimate per key, on top of by_key (absent before 0.29) */
   by_key_estimated?: Record<string, number>;
   /** the gateway's OWN spend for today's window, already gateway $ (absent before 0.29) */
@@ -176,8 +179,9 @@ export function panelRows(reply: Reply): PanelRow[] {
     const ref = s.key_refusals[cur];
     const premature = ref?.premature === true;
     const gw = gateway[cur];
-    // the gateway's own figure decides; the floor still can when the gateway lags (= the CLI)
-    const judged = gw === undefined ? shown : Math.max(shown, gw);
+    // the gateway's own figure decides; the floor (inferred excluded) still can when the gateway lags (= the CLI)
+    const floor = s.by_key_verdict?.[cur] === undefined ? shown : s.by_key_verdict[cur] * s.markup;
+    const judged = gw === undefined ? floor : Math.max(floor, gw);
     const reached = !premature && (ref !== undefined || (cap !== undefined && !cap.approx && judged >= cap.cap_usd));
     const est = (estimated[cur] ?? 0) * s.markup;
     const inferred = (s.by_key_inferred[cur] ?? 0) * s.markup;

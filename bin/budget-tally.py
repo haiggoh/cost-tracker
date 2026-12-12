@@ -178,6 +178,7 @@ CAP_IS_PER_KEY = bool(CAP_USD) and CONNECTION.get("cap_kind") == "daily-key" and
 # merged records' key_split (k= attribution); empty when nothing carries a hint, in
 # which case the aggregate is used — never a silent $0.
 LAST_BY_KEY = {}
+LAST_INFERRED_BY_KEY = {}   # the inferred (untagged-prefix) part of LAST_BY_KEY: shown, never judged
 LAST_UNATTRIBUTED = 0.0
 LAST_EST_BY_KEY = {}        # {hint: usd} of the transcript estimate (desktop surfaces), 0.29.0
 # The figure the cap is measured against: this session's key slice on a per-key cap,
@@ -698,8 +699,8 @@ def read_ledger_today():
     merged history+ledger records instead — a counter reset that the history log
     recovered is then reported in full, not as a floor. On any load failure the
     ledger-file read below is the fallback and _LEDGER_TODAY_SOURCE says so."""
-    global _LEDGER_TODAY_SOURCE, LAST_BY_KEY, LAST_UNATTRIBUTED
-    LAST_BY_KEY, LAST_UNATTRIBUTED = {}, 0.0
+    global _LEDGER_TODAY_SOURCE, LAST_BY_KEY, LAST_INFERRED_BY_KEY, LAST_UNATTRIBUTED
+    LAST_BY_KEY, LAST_INFERRED_BY_KEY, LAST_UNATTRIBUTED = {}, {}, 0.0
     ct = _load_cost_tracker()
     if ct is not None:
         try:
@@ -713,6 +714,8 @@ def read_ledger_today():
                     split = getattr(rec, "key_split", None) or {}
                     for h, amt in split.items():
                         LAST_BY_KEY[h] = LAST_BY_KEY.get(h, 0.0) + float(amt)
+                    for h, amt in (getattr(rec, "key_split_inferred", None) or {}).items():
+                        LAST_INFERRED_BY_KEY[h] = LAST_INFERRED_BY_KEY.get(h, 0.0) + float(amt)
                     LAST_UNATTRIBUTED += max(0.0, float(rec.day_usd)
                                              - sum(float(v) for v in split.values()))
             _dedupe_rewind_pairs(out)
@@ -1580,8 +1583,9 @@ def compute():
     LAST_CAP_TOTAL = total
     if CAP_IS_PER_KEY and (LAST_BY_KEY or LAST_EST_BY_KEY):
         # the key's ledger slice PLUS its desktop transcript estimate (0.29.0): both are on
-        # the key the gateway caps
+        # the key the gateway caps. Its inferred part is a guess — shown, never judged (2026-12-11).
         LAST_CAP_TOTAL = (LAST_BY_KEY.get(CURRENT_KEY_HINT, 0.0)
+                          - LAST_INFERRED_BY_KEY.get(CURRENT_KEY_HINT, 0.0)
                           + LAST_EST_BY_KEY.get(CURRENT_KEY_HINT, 0.0))
     pct = LAST_CAP_TOTAL / EFFECTIVE_CAP_USD if EFFECTIVE_CAP_USD else 0.0
     remaining = (EFFECTIVE_CAP_USD - LAST_CAP_TOTAL) if EFFECTIVE_CAP_USD else None
@@ -1704,7 +1708,9 @@ def format_line(total, pct, remaining, unknown_models, session_scope,
         note = f" (unpriced model(s) excluded: {', '.join(sorted(unknown_models))})"
     key_note = ""
     if CAP_IS_PER_KEY and LAST_BY_KEY:
+        # the inferred part is named, as on the status line: it is in the key's figure, not its cap verdict
         rows = [f"{_hint_display(h)} ${amt:.2f}"
+                + (f" (≈${LAST_INFERRED_BY_KEY[h]:.2f} inferred)" if LAST_INFERRED_BY_KEY.get(h, 0) > 0.005 else "")
                 for h, amt in sorted(LAST_BY_KEY.items(), key=lambda kv: -kv[1])]
         if LAST_UNATTRIBUTED > 0:
             rows.append(f"unattributed ${LAST_UNATTRIBUTED:.2f}")

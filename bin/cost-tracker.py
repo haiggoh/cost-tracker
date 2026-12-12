@@ -2102,6 +2102,8 @@ def collect(period="today", since=None, fast=False, days=None, ndays=None,
                      for sid, s in sorted(sessions.items())},
         "by_key": {h: round(v, 4) for h, v in sorted(by_key.items())},
         "by_key_inferred": {h: round(v, 4) for h, v in sorted(by_key_inferred.items())},
+        # the ledger's own inferred subset of by_key; by_key_inferred later also takes Codex's
+        "by_key_inferred_ledger": {h: round(v, 4) for h, v in sorted(by_key_inferred.items())},
         "by_key_estimated": {h: round(v, 4) for h, v in sorted(by_key_estimated.items())},
         "by_key_gateway": {h: round(v, 4) for h, v in sorted(by_key_gateway.items())},
         "gateway_error": gateway_error,
@@ -2744,6 +2746,13 @@ def key_row_total(data, hint):
             + (data.get("by_key_estimated") or {}).get(hint, 0.0))
 
 
+def key_verdict_total(data, hint):
+    """The figure a key's CAP verdict is judged on: key_row_total minus the inferred
+    (untagged-prefix) part of its ledger slice — shown, never judged (user 2026-12-11). Codex's
+    inferred spend is not in key_row_total, so only the ledger's own subset is subtracted."""
+    return key_row_total(data, hint) - (data.get("by_key_inferred_ledger") or {}).get(hint, 0.0)
+
+
 def render_key_rows(data, indent="  "):
     """Per-key rows shared by `report` and `keys` (0.26.0). Each figure is this machine's
     ledger on the GATEWAY axis (list x markup — the axis the cap and the refusal are on),
@@ -2780,9 +2789,10 @@ def render_key_rows(data, indent="  "):
         # Premature refusals are not CAP REACHED; they show as early refusal with serving count
         ref_premature = bool(ref and ref.get("premature"))
         gw = gateway.get(h)
-        # the gateway's own figure decides the verdict; the floor still can, when the
-        # gateway's answer lags this machine's newest ledger line
-        judged = max(shown, gw) if gw is not None else shown
+        # the gateway's own figure decides the verdict; the floor (without inferred spend) still
+        # can, when the gateway's answer lags this machine's newest ledger line
+        floor = key_verdict_total(data, h) * markup
+        judged = max(floor, gw) if gw is not None else floor
         reached = (not ref_premature and (ref is not None or (ci and not ci.get("approx")
                                       and judged >= float(ci["cap_usd"]))))
         row = f"{indent}  {klabels.get(h) or h:<18} ${shown:>7.2f}{cap_s}"
@@ -2947,7 +2957,8 @@ def render_statusline(data):
                     piece += (f" early refusal — key still in use by "
                               f"{int(ref.get('serving') or 0)} session(s)")
                 # same verdict as render_key_rows/panel: the gateway's own figure when it is higher
-                elif max(shown, (data.get("by_key_gateway") or {}).get(h, 0.0)) >= cap:
+                elif max(key_verdict_total(data, h) * markup,
+                         (data.get("by_key_gateway") or {}).get(h, 0.0)) >= cap:
                     piece += " CAP REACHED"
                 parts.append(piece)
             else:
@@ -2959,10 +2970,10 @@ def render_statusline(data):
         rec = data.get("key_recent_sessions") or {}
         margin = data.get("premature_margin_usd")
         if single_day and margin is not None:
-            for h, v in shown_keys.items():
+            for h in shown_keys:
                 ci2 = caps.get(h)
                 if (ci2 and not ci2.get("approx") and (rec.get(h) or 0) >= 2
-                        and v * markup >= float(ci2["cap_usd"]) - margin):
+                        and key_verdict_total(data, h) * markup >= float(ci2["cap_usd"]) - margin):
                     warn = (" Several sessions are using this key close to its limit, so one "
                             "may be stopped early. Moving one of them to another key would "
                             "avoid that.")
@@ -4186,6 +4197,8 @@ def main(argv=None):
                 | set(data.get("by_key_gateway") or {})
             data["key_short_labels"] = short_key_labels({h: labels.get(h) or ki.hint_display(h)
                                                          for h in hints})
+            # the panel judges CAP REACHED on the same figure as the CLI (inferred excluded)
+            data["by_key_verdict"] = {h: round(key_verdict_total(data, h), 4) for h in hints}
             # (C) rolling windows for subscription / apps-gateway users, and the status line's own
             # segment for setups with no per-key data — the panel shows those instead of keys
             data["rate_limits"] = read_rate_limits()

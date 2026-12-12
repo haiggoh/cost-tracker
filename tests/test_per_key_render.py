@@ -241,6 +241,41 @@ def test_key_rows_are_on_the_gateway_axis(tmp_path):
     assert any("unattributed" in r and "2.20" in r for r in rows)
 
 
+def _inferred_day(real, inferred, codex=0.0):
+    """One key: `real` tagged + `inferred` untagged-prefix spend in by_key (ledger), plus Codex
+    spend that lives ONLY in by_key_inferred (never in by_key)."""
+    return {"by_key": {"aaaa": real + inferred}, "markup": 1.0, "period_days_utc": ["d"],
+            "by_key_inferred": {"aaaa": inferred + codex},
+            "by_key_inferred_ledger": {"aaaa": inferred},
+            "key_caps": {"aaaa": {"cap_usd": 40.0, "approx": False}},
+            "key_labels": {"aaaa": "Fake-A"}, "unattributed_usd": 0.0, "cloud_usd": real + inferred,
+            "cap_usd": None, "period": "today", "local_saved_usd": 0.0}
+
+
+# 2026-12-11 (user: "keep inferred spend out of the cap verdict"): inferred is a guess about an
+# untagged prefix — shown, never the reason a key reads CAP REACHED
+def test_inferred_spend_is_shown_but_never_reaches_the_cap_verdict(tmp_path, monkeypatch):
+    ct, _ = _load(tmp_path)
+    monkeypatch.setenv("COST_TRACKER_STATUSLINE_KEYS", "all")
+    data = _inferred_day(real=33.0, inferred=10.0)
+    assert ct.key_verdict_total(data, "aaaa") == pytest.approx(33.0)
+    out = ct.render_statusline(data)
+    assert "$43.00/$40" in out and "≈$10.00 inferred" in out and "CAP REACHED" not in out
+    rows = ct.render_key_rows(data)
+    assert any("$  43.00/$40" in r for r in rows) and not any("CAP REACHED" in r for r in rows)
+    # real spend over the cap still says so
+    over = _inferred_day(real=41.0, inferred=1.0)
+    assert "CAP REACHED" in ct.render_statusline(over)
+    assert any("CAP REACHED" in r for r in ct.render_key_rows(over))
+
+
+def test_codex_inferred_is_never_subtracted_from_a_total_it_is_not_in(tmp_path):
+    ct, _ = _load(tmp_path)
+    data = _inferred_day(real=41.0, inferred=0.0, codex=5.0)
+    assert ct.key_verdict_total(data, "aaaa") == pytest.approx(41.0)
+    assert any("CAP REACHED" in r for r in ct.render_key_rows(data))
+
+
 def test_fast_path_splits_resumed_session_across_keys(tmp_path):
     """A session resumed under a NEW key: its ledger file holds only the last render
     (k=bbbb), but history shows $10 billed under aaaa before the switch. The fast
