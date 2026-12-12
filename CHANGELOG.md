@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [0.32.1] — 2026-12-12 — today keeps the gateway's per-key figures through the day
+
+### Fixed — a desktop session keeps today's gateway figures after the live answer goes stale
+
+- **The panel lost the gateway's per-key figures after 10 minutes.** A Claude Desktop Code-tab
+  session has no token in its environment, so it cannot refresh the live gateway cache; once that
+  was older than 10 minutes, `by_key_gateway` was empty and the panel fell back to the per-key
+  floor and the "no key known" estimate for the rest of the day. `collect()` now reads today's
+  last kept record (`gateway-days.json`) when the live answer is empty, clears the stale-error
+  notice, and reports the time in `gateway_as_of`. The panel prints it on the total
+  (`gateway $65.10 as of 22:29`); the CLI's footer reads "gateway figures kept from its last
+  answer (a floor), as of: …". A live answer still wins, and a day with nothing kept shows no
+  gateway column and the named reason, as before.
+
 ## [0.32.0] — 2026-12-12 — the gateway's own per-key figure is shown, and kept per day
 
 ### Fixed — the gateway's own per-key figure is shown, and it outlives its window

@@ -32,6 +32,8 @@ export interface Statusline {
   by_key_gateway?: Record<string, number>;
   /** cost-tracker's gateway_complete: the gateway's figures hold every key's spend (absent before 0.32) */
   gateway_complete?: boolean;
+  /** {day: epoch s} when the gateway figures are its last KEPT answer, not a live one (absent before 0.32.1) */
+  gateway_as_of?: Record<string, number> | null;
   key_caps: Record<string, KeyCap>;
   key_labels: Record<string, string>;
   key_refusals: Record<string, KeyRefusal>;
@@ -169,7 +171,10 @@ export function panelRows(reply: Reply): PanelRow[] {
   const spend = (h: string) => (gwComplete ? gateway[h] ?? 0 : floorSpend(h));
   const gwSum = Object.values(gateway).reduce((a, v) => a + v, 0);
   // caps are per key, so the all-keys total is never divided by one of them
-  const total = `today ${usd(s.billed_usd)} all keys${gwComplete ? ` · gateway ${usd(gwSum)}` : ""}`;
+  // a kept (not live) gateway answer says how old it is: it is a floor of the day so far
+  const keptAt = s.gateway_as_of?.[s.today_utc];
+  const asOf = keptAt === undefined ? "" : ` as of ${resetLabel(keptAt)}`;
+  const total = `today ${usd(s.billed_usd)} all keys${gwComplete ? ` · gateway ${usd(gwSum)}${asOf}` : ""}`;
   // (C) no per-key data at all (claude.ai subscription, plain API key): rolling windows + the
   // status line's own $ segment — no key, no daily all-keys framing
   if (!keys.size && !s.current_key) {
