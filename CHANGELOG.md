@@ -2,6 +2,30 @@
 
 ## [Unreleased]
 
+### Fixed — from a per-release review of 0.30.1–0.30.6 (2026-12-12)
+
+- `bin/ct-door`: with no Python on the machine and `HOME` unset (a stripped hook
+  environment), the private-uv lookup expanded `$HOME` under `set -u` and the hook died with
+  "HOME: unbound variable" (exit 1) instead of printing its one reason and exiting 0. The
+  lookup now runs only when `DOOR_HOME` or `HOME` is set.
+- Cost panel: a reset time showed its weekday whenever it fell on another calendar day, while
+  the status line and the SessionStart/Stop lines show it only more than 18 h ahead, so a 5h
+  window resetting at 03:00 read "Sat 03:00" in the panel and "03:00" on the status line. The
+  panel now uses the same 18 h rule.
+- `rate-limits.json` was written through one shared `.tmp` name, so two sessions rendering at
+  the same moment could interleave; the temp name is now per process (pre-existing).
+- The released 0.30.6 notes ended with the bump tool's "(release notes go here)" placeholder;
+  removed.
+
+### Tests
+
+- `tests/test_doors.sh`: two direct cases that run without floor-sandbox (which refuses admin
+  accounts): the no-HOME hook (red before the fix), and a fake private uv rediscovered in hook
+  mode, which pins the 0.30.6 repair (red with the rediscovery block disabled).
+- `tests/test_rate_windows.py`: the SessionStart and Stop entry points themselves are driven
+  for the no-cap (rolling window) setup; both go red with that routing removed.
+- `tests/cost-panel-view-nodetest.ts`: the reset label's 18 h weekday rule.
+
 ## [0.30.6] — 2026-12-12 — fix(ct-door): private-uv route repaired — door-uv.sh sourced, tty-safe uv capture, uv-python rediscovery; door test asserts reason text
 
 ### Fixed — the private-uv bootstrap in `bin/ct-door` was dead on arrival (M3 finding F01)
@@ -21,8 +45,6 @@
   REASON, session-hook/ledger/resolve/statusline WORKS — under `sh` and `/bin/bash` 3.2.
 - Gate: `--test-only` EXIT:0 — door-kit check pass, python floor (3.9) pass, shell floor
   (bash 3.2) pass; portable rebuilt in the same commit (bin/ change).
-
-- (release notes go here)
 
 ## [0.30.5] — 2026-12-12 — cost panel: one native command, the prose namespaced duplicate removed
 

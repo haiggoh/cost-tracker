@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  CLI_RUNNER, glanceRow, panelRows, parseSessionInfo, parseStatusline, SESSION_INFO_ARGV, STATUSLINE_ARGV,
+  CLI_RUNNER, glanceRow, panelRows, parseSessionInfo, parseStatusline, resetLabel, SESSION_INFO_ARGV, STATUSLINE_ARGV,
   type SessionInfo, type Statusline,
 } from "../hooks/cost-panel-view.ts";
 
@@ -226,4 +226,14 @@ test("(C) apps-gateway spend limit and the no-window fallback", () => {
   assert.match(sl[0], /^spend 62% \(resets \d\d:\d\d\) · today: \$5\.00$/);
   assert.deepEqual(rowsOf({ ...base, by_key: {}, by_key_inferred: {}, statusline_segment: "today: $5.00" }),
     ["today: $5.00"]);
+});
+
+test("resetLabel matches the status line: weekday only when the reset is > 18 h away", () => {
+  // 2026-12-12 review of 0.30.3: the panel added a weekday for any other calendar day, the status
+  // line (jq) and hooks only past 18 h — a 5h window resetting at 03:00 read "Sat 03:00" vs "03:00".
+  const now = new Date(2026, 11, 11, 20, 0, 0);          // Fri 20:00 local
+  const at = (h: number) => (now.getTime() + h * 3600 * 1000) / 1000;
+  assert.equal(resetLabel(at(7), now), "03:00");         // 7 h away, past midnight: no weekday
+  assert.equal(resetLabel(at(2), now), "22:00");
+  assert.equal(resetLabel(at(30), now), "Sun 02:00");    // 30 h away: weekday
 });

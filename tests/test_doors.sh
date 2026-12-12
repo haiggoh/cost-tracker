@@ -33,6 +33,38 @@ probe changelog    "sh '$ROOT/bin/ct-door' '$ROOT/bin/changelog-prepend.py' --he
 probe resolve      "sh '$ROOT/bin/cost-tracker-resolve.sh' --help"
 probe statusline   "sh '$ROOT/bin/statusline-render.sh'"
 
+# Direct (non-sandbox) cases: floor-sandbox refuses admin accounts, these must run anywhere.
+# NOPY = a PATH with the usual tools and no python3; DOOR_SHIM_PYTHON=/nonexist so the
+# /usr/bin/python3 fallback is excluded too — i.e. "no Python on this machine".
+NOPY=$(mktemp -d "${TMPDIR:-/tmp}/ct-nopy.XXXXXX")
+for t in dirname basename uname awk sed tr head tail id date mkdir cat env grep cut wc ls readlink printf; do
+  [ -x "/usr/bin/$t" ] && ln -s "/usr/bin/$t" "$NOPY/$t"
+done
+HOOK="$ROOT/hooks/session-end-reconcile.py"
+
+# D1 (2026-12-12 review of 0.30.6): no HOME + no Python, hook mode -> ONE reason, exit 0
+# (was: 'HOME: unbound variable', exit 1 — the uv rediscovery block expanded $HOME under set -u).
+out=$(env -i PATH="/bin:$NOPY" DOOR_SHIM_PYTHON=/nonexist /bin/sh "$ROOT/bin/ct-door" --hook "$HOOK" </dev/null 2>&1); rc=$?
+case "$rc:$out" in
+  0:*needs\ Python*) printf 'ok   hook without HOME: rc 0, one reason\n' ;;
+  *) printf 'FAIL hook without HOME: rc %s: %s\n' "$rc" "$out"; fail=1 ;;
+esac
+
+# D2 (pins the 0.30.6 repair): a private uv from an earlier interactive run is rediscovered
+# in hook mode, without asking, and its Python runs the hook.
+FAKE=$(mktemp -d "${TMPDIR:-/tmp}/ct-fakeuv.XXXXXX")
+UVV=$(sed -n 's/^DOOR_UV_VERSION=//p' "$ROOT/lib/door/door-uv.sh")
+mkdir -p "$FAKE/uv-$UVV"
+printf '#!/bin/sh\necho FAKE_PY_RAN "$@"\n' > "$FAKE/fakepython"
+printf '#!/bin/sh\n[ "$1 $2 $3" = "python find 3.9" ] && echo "%s/fakepython"\n' "$FAKE" > "$FAKE/uv-$UVV/uv"
+chmod +x "$FAKE/fakepython" "$FAKE/uv-$UVV/uv"
+out=$(env -i PATH="/bin:$NOPY" HOME="$FAKE" DOOR_HOME="$FAKE" DOOR_SHIM_PYTHON=/nonexist /bin/sh "$ROOT/bin/ct-door" --hook "$HOOK" </dev/null 2>&1); rc=$?
+case "$rc:$out" in
+  0:*FAKE_PY_RAN*) printf 'ok   private uv python rediscovered in hook mode\n' ;;
+  *) printf 'FAIL private uv rediscovery: rc %s: %s\n' "$rc" "$out"; fail=1 ;;
+esac
+rm -rf "$NOPY" "$FAKE"
+
 rm -f "$STEPS"
 if [ "$fail" -eq 0 ]; then
   echo "all doors WORKS/REASON at the base floor"

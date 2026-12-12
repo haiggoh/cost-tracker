@@ -52,3 +52,32 @@ def test_stop_check_warns_once_per_window_and_band(tmp_path, monkeypatch, capsys
     _save(bt, {"five_hour": {"used_percentage": 20, "resets_at": now + 9000}})
     bt.window_check()
     assert capsys.readouterr().out == ""                       # below every band: silent
+
+
+def _quiet_spawns(bt, monkeypatch):
+    for fn in ("spawn_proxy_price_refresh", "spawn_price_sync"):
+        monkeypatch.setattr(bt, fn, lambda *a, **k: None)
+
+
+def test_session_start_entry_point_speaks_windows_when_no_cap(tmp_path, monkeypatch, capsys):
+    """2026-12-12 review of 0.30.3: the (C) routing inside main_session_start was unpinned —
+    deleting it left every window test green. Drive the real entry point."""
+    bt = _load_bt(tmp_path, monkeypatch)
+    _quiet_spawns(bt, monkeypatch)
+    monkeypatch.setattr(bt, "CAP_USD", None)
+    _save(bt, {"five_hour": {"used_percentage": 42, "resets_at": time.time() + 3600}})
+    bt.main_session_start()
+    out = capsys.readouterr().out
+    assert out.startswith("budget-tally: 5h 42% (resets ")
+    assert "API-equivalent, not billed" in out
+
+
+def test_stop_entry_point_routes_to_the_window_check_when_no_cap(tmp_path, monkeypatch, capsys):
+    bt = _load_bt(tmp_path, monkeypatch)
+    _quiet_spawns(bt, monkeypatch)
+    monkeypatch.setattr(bt, "CAP_USD", None)
+    monkeypatch.setattr(bt, "is_free_session", lambda: False)
+    _save(bt, {"five_hour": {"used_percentage": 91, "resets_at": time.time() + 3600}})
+    bt.main_check()
+    msg = json.loads(capsys.readouterr().out)["systemMessage"]
+    assert msg.startswith("⚠️ WARNING — 5h window 91% used")
