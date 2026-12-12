@@ -156,6 +156,12 @@ def probe_claude_cli(env):
         hint = _keyswitch_hint("cli", env)
         if hint:
             return {"app": "claude-code", "host": host, "hint": hint, "basis": "keyswitch-state"}
+    # a Claude Desktop 3P Code-tab session: the app injects auth itself (token env empty),
+    # so its own applied config names the key — only when it targets this same gateway
+    if env.get("CLAUDE_CODE_ENTRYPOINT") == "claude-desktop-3p":
+        d = probe_desktop(env=env)
+        if d and d.get("host") == host:
+            return {"app": "claude-code", "host": host, "hint": d["hint"], "basis": d["basis"]}
     return None
 
 
