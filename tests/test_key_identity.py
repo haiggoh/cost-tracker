@@ -286,7 +286,43 @@ def test_probe_desktop_helper_script_uses_keyswitch_label(tmp_path):
     (ks / "state-desktop").write_text("Joyia-Code3\n")
     ki.joyia_labels = lambda joyia_home=None, env=None: {"6fWQ": "Joyia-Code3", "k4vA": "Joyia-Code"}
     out = ki.probe_desktop(config_library=lib, env=_env(tmp_path), keyswitch_dir=ks)
-    assert out == {"app": "desktop", "host": GW, "hint": "6fWQ", "basis": "keyswitch-state"}
+    mtime = (ks / "state-desktop").stat().st_mtime
+    assert out == {"app": "desktop", "host": GW, "hint": "6fWQ", "basis": "keyswitch-state",
+                   "periods": [(mtime, "6fWQ")]}
+
+
+def _ks_history(ks, rows):
+    # the exact line keyswitch >= 0.4.2 _write_state appends: datetime.now(timezone.utc).isoformat()
+    from datetime import datetime, timezone
+    with open(ks / "history-desktop.log", "a") as f:
+        for epoch, label in rows:
+            f.write("%s %s\n" % (datetime.fromtimestamp(epoch, timezone.utc).isoformat(), label))
+
+
+def test_keyswitch_periods_follow_the_logged_switches(tmp_path):
+    ki = load_ki()
+    ks = tmp_path / "keyswitch"
+    ks.mkdir()
+    ki.joyia_labels = lambda joyia_home=None, env=None: {"6fWQ": "Joyia-Code3", "3quw": "Joyia-Code4"}
+    _ks_history(ks, [(1000.5, "Joyia-Code3"), (2000.25, "Joyia-Code4")])
+    (ks / "history-desktop.log").open("a").write("garbage line\n\n")  # skipped, never fatal
+    (ks / "state-desktop").write_text("Joyia-Code4\n")
+    os.utime(ks / "state-desktop", (3000, 3000))  # a same-label rewrite: not a switch
+    assert ki.keyswitch_periods("desktop", _env(tmp_path), ks) == [(1000.5, "6fWQ"), (2000.25, "3quw")]
+
+
+def test_keyswitch_periods_without_history_start_at_the_state_write(tmp_path):
+    ki = load_ki()
+    ks = tmp_path / "keyswitch"
+    ks.mkdir()
+    ki.joyia_labels = lambda joyia_home=None, env=None: {"3quw": "Joyia-Code4"}
+    (ks / "state-desktop").write_text("Joyia-Code4\n")
+    os.utime(ks / "state-desktop", (3000, 3000))
+    assert ki.keyswitch_periods("desktop", _env(tmp_path), ks) == [(3000, "3quw")]
+    # the log's newest label disagrees with the state (written by a pre-0.4.2 helper): the state wins from its mtime
+    _ks_history(ks, [(1000, "Joyia-Code3")])
+    assert ki.keyswitch_periods("desktop", _env(tmp_path), ks) == [(1000, None), (3000, "3quw")]
+    assert ki.keyswitch_periods("desktop", _env(tmp_path), tmp_path / "none") == []
 
 
 def test_probe_desktop_label_unknown_is_none(tmp_path):
@@ -495,3 +531,18 @@ def test_probe_register_writes_route_to_registry(tmp_path, capsys):
     assert capsys.readouterr().out.strip() == "gw-a.example abcd"
     reg = json.loads((cfg / "keys.json").read_text())
     assert reg["keys"]["abcd"]["routes"] == ["gw-a.example"]
+
+
+def test_keyswitch_periods_stay_ascending_when_the_state_mtime_predates_the_log(tmp_path):
+    # A restored or synced state file can be OLDER than the log's newest line. The periods must
+    # still ascend, or the consumer drops the backwards slice and books the day to the wrong key.
+    ki = load_ki()
+    ks = tmp_path / "keyswitch"
+    ks.mkdir()
+    ki.joyia_labels = lambda joyia_home=None, env=None: {"k1ab": "Joyia-A", "k2cd": "Joyia-B"}
+    _ks_history(ks, [(2000, "Joyia-A")])
+    (ks / "state-desktop").write_text("Joyia-B\n")
+    os.utime(ks / "state-desktop", (1000, 1000))
+    periods = ki.keyswitch_periods("desktop", _env(tmp_path), ks)
+    assert [t for t, _h in periods] == sorted(t for t, _h in periods)
+    assert periods[-1] == (2000, "k1ab")          # the log is the record of switches: its newest wins

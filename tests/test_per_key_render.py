@@ -241,6 +241,41 @@ def test_key_rows_are_on_the_gateway_axis(tmp_path):
     assert any("unattributed" in r and "2.20" in r for r in rows)
 
 
+def _inferred_day(real, inferred, codex=0.0):
+    """One key: `real` tagged + `inferred` untagged-prefix spend in by_key (ledger), plus Codex
+    spend that lives ONLY in by_key_inferred (never in by_key)."""
+    return {"by_key": {"aaaa": real + inferred}, "markup": 1.0, "period_days_utc": ["d"],
+            "by_key_inferred": {"aaaa": inferred + codex},
+            "by_key_inferred_ledger": {"aaaa": inferred},
+            "key_caps": {"aaaa": {"cap_usd": 40.0, "approx": False}},
+            "key_labels": {"aaaa": "Fake-A"}, "unattributed_usd": 0.0, "cloud_usd": real + inferred,
+            "cap_usd": None, "period": "today", "local_saved_usd": 0.0}
+
+
+# 2026-12-11 (user: "keep inferred spend out of the cap verdict"): inferred is a guess about an
+# untagged prefix — shown, never the reason a key reads CAP REACHED
+def test_inferred_spend_is_shown_but_never_reaches_the_cap_verdict(tmp_path, monkeypatch):
+    ct, _ = _load(tmp_path)
+    monkeypatch.setenv("COST_TRACKER_STATUSLINE_KEYS", "all")
+    data = _inferred_day(real=33.0, inferred=10.0)
+    assert ct.key_verdict_total(data, "aaaa") == pytest.approx(33.0)
+    out = ct.render_statusline(data)
+    assert "$43.00/$40" in out and "≈$10.00 inferred" in out and "CAP REACHED" not in out
+    rows = ct.render_key_rows(data)
+    assert any("$  43.00/$40" in r for r in rows) and not any("CAP REACHED" in r for r in rows)
+    # real spend over the cap still says so
+    over = _inferred_day(real=41.0, inferred=1.0)
+    assert "CAP REACHED" in ct.render_statusline(over)
+    assert any("CAP REACHED" in r for r in ct.render_key_rows(over))
+
+
+def test_codex_inferred_is_never_subtracted_from_a_total_it_is_not_in(tmp_path):
+    ct, _ = _load(tmp_path)
+    data = _inferred_day(real=41.0, inferred=0.0, codex=5.0)
+    assert ct.key_verdict_total(data, "aaaa") == pytest.approx(41.0)
+    assert any("CAP REACHED" in r for r in ct.render_key_rows(data))
+
+
 def test_fast_path_splits_resumed_session_across_keys(tmp_path):
     """A session resumed under a NEW key: its ledger file holds only the last render
     (k=bbbb), but history shows $10 billed under aaaa before the switch. The fast
@@ -473,7 +508,7 @@ def test_collect_estimate_lands_on_desktop_key(tmp_path, monkeypatch):
          "message": {"id": "msg_bdrk_d", "model": "claude-sonnet-5-5",
                      "usage": {"input_tokens": 100000, "output_tokens": 1000}}})) + "\n")
     bt = ct._budget_tally()
-    monkeypatch.setattr(bt, "desktop_key_hint", lambda: "6fWQ")
+    monkeypatch.setattr(bt, "desktop_key_periods", lambda: [(float("-inf"), "6fWQ")])
     data = ct.collect("today")
     assert data["by_key_estimated"]["6fWQ"] == pytest.approx(data["estimated_uncovered_usd"])
     assert data["by_key_estimated"]["6fWQ"] > 0
@@ -688,3 +723,26 @@ def test_payload_rate_limits_reach_the_panel_json_until_they_reset(tmp_path, mon
     out = json.loads(capsys.readouterr().out)
     assert out["rate_limits"] == got
     assert out["statusline_segment"] == "today: $3.20"
+
+
+def test_estimate_cache_of_the_previous_attribution_rule_is_never_served(tmp_path, monkeypatch):
+    """0.31.0 books each desktop record to the key active at ITS time. A cache the <=0.30 rule
+    wrote (the whole day on the desktop's CURRENT key) is the wrong answer for the same key, so the
+    first render after an upgrade must not serve it (live A/B 2026-12-12: Joyia-Code $61.42 vs the
+    gateway's $2.68) — and the old version's own file stays untouched for a side-by-side install."""
+    import time
+    ct, _ = _load(tmp_path)
+    os.makedirs(ct.CONFIG_DIR, exist_ok=True)
+    old = os.path.join(ct.CONFIG_DIR, "estimate-cache-v2.json")
+    key = ",".join([ct.TODAY]) + f"|{ct.LEDGER_DIR}|{ct.HISTORY_PATH}"
+    with open(old, "w") as f:
+        json.dump({"key": key, "schema": 2, "at": time.time(), "value": {
+            "uncovered_usd": 56.47, "uncovered_by_key": {"k4vA": 56.47}, "uncovered_sessions": [],
+            "classifier_usd": 0.0, "classifier_calls": 0, "outside_usd": 0.0, "by_source": {},
+            "total_usd": 56.47, "source": "estimated"}}, f)
+    before = open(old).read()
+    spawned = []
+    monkeypatch.setattr(ct, "_spawn_estimate_refresh", lambda: spawned.append(1))
+    out = ct.estimate_unseen([ct.TODAY], set(), fast=True)
+    assert out["source"] == "pending" and out["uncovered_usd"] == 0.0 and spawned
+    assert open(old).read() == before

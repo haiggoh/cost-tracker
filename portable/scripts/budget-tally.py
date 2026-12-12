@@ -178,6 +178,7 @@ CAP_IS_PER_KEY = bool(CAP_USD) and CONNECTION.get("cap_kind") == "daily-key" and
 # merged records' key_split (k= attribution); empty when nothing carries a hint, in
 # which case the aggregate is used — never a silent $0.
 LAST_BY_KEY = {}
+LAST_INFERRED_BY_KEY = {}   # the inferred (untagged-prefix) part of LAST_BY_KEY: shown, never judged
 LAST_UNATTRIBUTED = 0.0
 LAST_EST_BY_KEY = {}        # {hint: usd} of the transcript estimate (desktop surfaces), 0.29.0
 # The figure the cap is measured against: this session's key slice on a per-key cap,
@@ -698,8 +699,8 @@ def read_ledger_today():
     merged history+ledger records instead — a counter reset that the history log
     recovered is then reported in full, not as a floor. On any load failure the
     ledger-file read below is the fallback and _LEDGER_TODAY_SOURCE says so."""
-    global _LEDGER_TODAY_SOURCE, LAST_BY_KEY, LAST_UNATTRIBUTED
-    LAST_BY_KEY, LAST_UNATTRIBUTED = {}, 0.0
+    global _LEDGER_TODAY_SOURCE, LAST_BY_KEY, LAST_INFERRED_BY_KEY, LAST_UNATTRIBUTED
+    LAST_BY_KEY, LAST_INFERRED_BY_KEY, LAST_UNATTRIBUTED = {}, {}, 0.0
     ct = _load_cost_tracker()
     if ct is not None:
         try:
@@ -713,6 +714,8 @@ def read_ledger_today():
                     split = getattr(rec, "key_split", None) or {}
                     for h, amt in split.items():
                         LAST_BY_KEY[h] = LAST_BY_KEY.get(h, 0.0) + float(amt)
+                    for h, amt in (getattr(rec, "key_split_inferred", None) or {}).items():
+                        LAST_INFERRED_BY_KEY[h] = LAST_INFERRED_BY_KEY.get(h, 0.0) + float(amt)
                     LAST_UNATTRIBUTED += max(0.0, float(rec.day_usd)
                                              - sum(float(v) for v in split.values()))
             _dedupe_rewind_pairs(out)
@@ -964,12 +967,21 @@ def is_local_message_id(mid):
     return bool(mid) and bool(_LOCAL_ID_RE.match(mid))
 
 
-def tally(paths, day=None, skip_sids=None):
+def _record_in_window(d, window):
+    try:
+        t = datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00")).timestamp()
+    except (KeyError, AttributeError, ValueError):
+        return False
+    return window[0] <= t < window[1]
+
+
+def tally(paths, day=None, skip_sids=None, window=None):
     """Token usage per model for `day`'s records in `paths`.
 
     `skip_sids` are sessions to leave out entirely — the LOCAL lane, whose transcripts carry
     spoofed cloud model ids (`claude-opus-5`) for free compute. Priced, they invent spend: the
-    same session is $0 in the ledger and would be $14 here."""
+    same session is $0 in the ledger and would be $14 here. `window` = (a, b) epoch seconds keeps
+    only records with a <= timestamp < b (one key's period on a switching desktop)."""
     usage = defaultdict(lambda: defaultdict(int))
     unknown_models = set()
     # ONE API RESPONSE, MANY RECORDS. Claude Code writes an assistant record per content
@@ -1012,6 +1024,9 @@ def tally(paths, day=None, skip_sids=None):
                     if mid in seen_ids:
                         continue
                     seen_ids.add(mid)
+                # After the id is claimed: a response split by a switch is the FIRST record's, once.
+                if window and not _record_in_window(d, window):
+                    continue
                 cc = u.get("cache_creation") or {}
                 w5 =cc.get("ephemeral_5m_input_tokens", 0) or 0
                 w1 = cc.get("ephemeral_1h_input_tokens", 0) or 0
@@ -1392,7 +1407,7 @@ def side_spend_note(by_source):
 # key_identity.probe_desktop() resolves. Anything else (SDK, a terminal session that never
 # rendered) has no known key and stays unattributed — never guessed onto one.
 DESKTOP_ENTRYPOINTS = ("claude-desktop-3p", "local-agent")
-_DESKTOP_HINT = []          # one-slot per-process cache: [hint or None]
+_DESKTOP_PERIODS = []       # one-slot per-process cache: [periods]
 
 
 def surface_of(path):
@@ -1413,10 +1428,12 @@ def surface_of(path):
     return "other"
 
 
-def desktop_key_hint():
-    """Last-4 hint of the key Claude Desktop bills with, or None. Never raises."""
-    if not _DESKTOP_HINT:
-        hint = None
+def desktop_key_periods():
+    """[(since_epoch, hint|None), …] ascending: which key Claude Desktop billed with from when.
+    A static key holds all day ([(-inf, hint)]); a key-switch helper gives one row per logged
+    switch. [] = no key known. Never raises."""
+    if not _DESKTOP_PERIODS:
+        periods = []
         try:
             import importlib.util
             from importlib.machinery import SourceFileLoader
@@ -1424,11 +1441,13 @@ def desktop_key_hint():
             loader = SourceFileLoader("key_identity_bt", os.path.join(here, "key_identity.py"))
             mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
             loader.exec_module(mod)
-            hint = (mod.probe_desktop() or {}).get("hint") or None
+            probe = mod.probe_desktop() or {}
+            if probe.get("hint"):
+                periods = list(probe.get("periods") or [(float("-inf"), probe["hint"])])
         except Exception:
-            hint = None
-        _DESKTOP_HINT.append(hint)
-    return _DESKTOP_HINT[0]
+            periods = []
+        _DESKTOP_PERIODS.append(periods)
+    return _DESKTOP_PERIODS[0]
 
 
 def _estimate_split(paths, day=None, skip_sids=None):
@@ -1437,19 +1456,29 @@ def _estimate_split(paths, day=None, skip_sids=None):
     groups = {"desktop": [], "other": []}
     for p in paths:
         groups[surface_of(p)].append(p)
-    hint = desktop_key_hint() if groups["desktop"] else None
+    periods = desktop_key_periods() if groups["desktop"] else []
+    inf = float("inf")
     by_hint, unattributed, unknown, priced_any = {}, 0.0, set(), False
     for surface, ps in groups.items():
         if not ps:
             continue
-        usage, unk = tally(ps, day=day, skip_sids=skip_sids)
-        usd, priced, unpriced = _price(usage)
-        unknown |= unk | unpriced
-        priced_any = priced_any or priced
-        if surface == "desktop" and hint:
-            by_hint[hint] = round(by_hint.get(hint, 0.0) + usd, 4)
+        if surface == "desktop" and periods:
+            starts = [(-inf, None)] + list(periods)        # before the first known switch: no key
+            slices = [(t, starts[i + 1][0] if i + 1 < len(starts) else inf, h)
+                      for i, (t, h) in enumerate(starts)]
         else:
-            unattributed += usd
+            slices = [(-inf, inf, None)]
+        for a, b, hint in slices:
+            if a >= b:
+                continue
+            usage, unk = tally(ps, day=day, skip_sids=skip_sids, window=(a, b))
+            usd, priced, unpriced = _price(usage)
+            unknown |= unk | unpriced
+            priced_any = priced_any or priced
+            if hint:
+                by_hint[hint] = round(by_hint.get(hint, 0.0) + usd, 4)
+            else:
+                unattributed += usd
     return by_hint, round(unattributed, 4), unknown, priced_any
 
 
@@ -1513,6 +1542,11 @@ def compute():
     # rendered once, then a later SessionEnd hook ran anyway): keeping its reconstructed line would
     # double-count it AND let the wording name a session whose cost is already authoritative.
     recon_lines = {sid: v for sid, v in recon_lines.items() if sid not in ledger}
+    # ...and a line yields to its LIVE transcript: the line exists to survive the transcript's
+    # deletion, but a resumed session (desktop) keeps running after its SessionEnd snapshot, and
+    # the line carries no key — the transcript is current and lands on the paying key (2026-12-11).
+    live = {_session_id_of(p) for p in paths}
+    recon_lines = {sid: v for sid, v in recon_lines.items() if sid not in live}
     uncovered = [p for p in paths
                  if _session_id_of(p) not in ledger and _session_id_of(p) not in recon_lines]
     # LOCAL-lane sessions are skipped: their transcripts carry spoofed cloud ids for free
@@ -1550,8 +1584,9 @@ def compute():
     LAST_CAP_TOTAL = total
     if CAP_IS_PER_KEY and (LAST_BY_KEY or LAST_EST_BY_KEY):
         # the key's ledger slice PLUS its desktop transcript estimate (0.29.0): both are on
-        # the key the gateway caps
+        # the key the gateway caps. Its inferred part is a guess — shown, never judged (2026-12-11).
         LAST_CAP_TOTAL = (LAST_BY_KEY.get(CURRENT_KEY_HINT, 0.0)
+                          - LAST_INFERRED_BY_KEY.get(CURRENT_KEY_HINT, 0.0)
                           + LAST_EST_BY_KEY.get(CURRENT_KEY_HINT, 0.0))
     pct = LAST_CAP_TOTAL / EFFECTIVE_CAP_USD if EFFECTIVE_CAP_USD else 0.0
     remaining = (EFFECTIVE_CAP_USD - LAST_CAP_TOTAL) if EFFECTIVE_CAP_USD else None
@@ -1674,7 +1709,9 @@ def format_line(total, pct, remaining, unknown_models, session_scope,
         note = f" (unpriced model(s) excluded: {', '.join(sorted(unknown_models))})"
     key_note = ""
     if CAP_IS_PER_KEY and LAST_BY_KEY:
+        # the inferred part is named, as on the status line: it is in the key's figure, not its cap verdict
         rows = [f"{_hint_display(h)} ${amt:.2f}"
+                + (f" (≈${LAST_INFERRED_BY_KEY[h]:.2f} inferred)" if LAST_INFERRED_BY_KEY.get(h, 0) > 0.005 else "")
                 for h, amt in sorted(LAST_BY_KEY.items(), key=lambda kv: -kv[1])]
         if LAST_UNATTRIBUTED > 0:
             rows.append(f"unattributed ${LAST_UNATTRIBUTED:.2f}")

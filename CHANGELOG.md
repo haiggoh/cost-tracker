@@ -29,6 +29,47 @@
   `int(resets_at)` is unverified against real jitter.
 - `uv python install … || true` still hides an offline install failure behind the generic
   find advice; testing it needs a pty harness, left as is.
+## [0.31.0] — 2026-12-12 — key attribution — each desktop record books to the key active at its time; inferred spend is shown, never judged
+
+### Fixed — the hook line and the status line now agree, and judge a key on what it really billed
+
+Measured 2026-12-11: the hook line said `≈$13.21 of $40` while the status line said
+`key4 $29.17/$40` for the same key, and once they agreed both read about $60/$40 while the
+gateway said about $30. There were three causes, fixed together in this release:
+
+- **A resumed desktop session is counted from its live transcript.** A desktop session that
+  ended (its SessionEnd hook wrote a reconstructed line with no key) and was then resumed kept
+  running; budget-tally preferred the stale line, so the hook line booked $0 to the desktop key.
+  A reconstructed line now gives way to a live transcript for the same session, and still counts
+  when the transcript is gone.
+- **Each desktop record is booked to the key that was active at its time.** With the
+  key-switch helper, a mid-day switch used to put the whole day's desktop estimate on the newest
+  key. joyia-keyswitch 0.4.2 logs every switch time (`history-<app>.log`, label names only);
+  `key_identity.keyswitch_periods` reads it and the estimate is priced once per period. Spend
+  before the first known switch stays unattributed, never guessed. A desktop with a static key
+  is one all-day period, so nothing changes there. Two edge cases a free out-of-family review
+  found are closed: a state file older than the log's newest line no longer yields a backwards
+  period (which dropped a slice), and one API response whose records straddle a switch is priced
+  once, not once per period.
+- **Inferred spend is shown, never judged.** The inferred part of a key's figure (an untagged
+  session prefix credited to the key that came after it) still shows as `(≈$X inferred)` on the
+  status line, the panel, `report`/`keys` and now also the hook's per-key row. It no longer
+  decides `CAP REACHED`, the early-kill warning or the hook's `% of cap`. One helper,
+  `key_verdict_total`, decides all of them; the panel reads it from `statusline --json`
+  (`by_key_verdict`). Codex spend, which is never part of the key's figure, is never subtracted.
+
+- **The estimate cache is a new generation** (`estimate-cache-v3.json`, schema 3). The per-key
+  split in the v2 file followed the old "the desktop pays on its current key" rule; serving it
+  after the upgrade showed a false `CAP REACHED` for one render (live A/B 2026-12-12: Joyia-Code
+  $61.42 against the gateway's $2.68). The new version never reads v2 and never rewrites it, so
+  an older copy installed beside it keeps working.
+
+### Known
+
+- Today's desktop transcript estimate for one key read about 1.66× the gateway's own spend
+  figure (≈$49 vs ≈$30, all of it after the day's only key switch, so it is not one of the causes
+  above). The verdict still takes the higher of the floor and the gateway figure, so a desktop
+  key may show `CAP REACHED` early. Being investigated separately.
 
 ## [0.30.8] — 2026-12-12 — the locked cap.json merge no longer falls back to an unlocked overwrite
 

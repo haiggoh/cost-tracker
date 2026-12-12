@@ -217,27 +217,67 @@ def _desktop_library(env=None):
             / "Claude-3p" / "configLibrary")
 
 
+def _keyswitch_dir(env, keyswitch_dir=None):
+    """The key-switch helper's config dir. KEYSWITCH_CONFIG_DIR set but not a directory fails loudly."""
+    if keyswitch_dir:
+        return pathlib.Path(keyswitch_dir).expanduser()
+    evars = os.environ if env is None else env
+    override = evars.get("KEYSWITCH_CONFIG_DIR")
+    if override:
+        ks = pathlib.Path(override).expanduser()
+        if not ks.is_dir():
+            raise ValueError("KEYSWITCH_CONFIG_DIR is not a directory: %s" % ks)
+        return ks
+    return pathlib.Path.home() / ".config" / "joyia-keyswitch"
+
+
+def _label_hint(label, labels):
+    matches = [h for h, name in labels.items() if name == label]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _keyswitch_state(profile, env, keyswitch_dir=None):
+    """(label, mtime) of state-<profile>, else (None, None)."""
+    p = _keyswitch_dir(env, keyswitch_dir) / ("state-" + profile)
+    try:
+        label = p.read_text().split("\n", 1)[0].strip()
+        return (label or None), p.stat().st_mtime
+    except (OSError, ValueError):  # ValueError covers UnicodeDecodeError on a corrupted state file
+        return None, None
+
+
 def _keyswitch_hint(profile, env, keyswitch_dir=None):
     """The key-switch helper's current label for <profile> (state-<profile>) -> its unique key
-    hint, else None. KEYSWITCH_CONFIG_DIR set but not a directory fails loudly."""
-    evars = os.environ if env is None else env
-    ks = pathlib.Path(keyswitch_dir).expanduser() if keyswitch_dir else None
-    if ks is None:
-        override = evars.get("KEYSWITCH_CONFIG_DIR")
-        if override:
-            ks = pathlib.Path(override).expanduser()
-            if not ks.is_dir():
-                raise ValueError("KEYSWITCH_CONFIG_DIR is not a directory: %s" % ks)
-        else:
-            ks = pathlib.Path.home() / ".config" / "joyia-keyswitch"
+    hint, else None."""
+    label, _ = _keyswitch_state(profile, env, keyswitch_dir)
+    return _label_hint(label, joyia_labels(env=env)) if label else None
+
+
+def keyswitch_periods(profile, env=None, keyswitch_dir=None):
+    """[(since_epoch, hint|None), …] ascending: each logged switch in history-<profile>.log
+    (keyswitch >= 0.4.2: '<ISO-UTC> <label>'), then the current state from its mtime when the log
+    does not already end on that label. Before the first entry no key is known."""
+    from datetime import datetime
+    label, mtime = _keyswitch_state(profile, env, keyswitch_dir)
+    rows = []
     try:
-        label = (ks / ("state-" + profile)).read_text().split("\n", 1)[0].strip()
-    except (OSError, ValueError):  # ValueError covers UnicodeDecodeError on a corrupted state file
-        return None
-    if not label:
-        return None
-    matches = [h for h, name in joyia_labels(env=env).items() if name == label]
-    return matches[0] if len(matches) == 1 else None
+        text = (_keyswitch_dir(env, keyswitch_dir) / ("history-" + profile + ".log")).read_text()
+    except (OSError, ValueError):
+        text = ""
+    for line in text.splitlines():
+        stamp, _, name = line.strip().partition(" ")
+        try:
+            rows.append((datetime.fromisoformat(stamp).timestamp(), name.strip()))
+        except ValueError:
+            continue
+    rows.sort()
+    if label and (not rows or rows[-1][1] != label):
+        rows.append((mtime, label))
+        rows.sort()    # a restored state file can predate the log's newest line: stay ascending
+    if not rows:
+        return []
+    labels = joyia_labels(env=env)
+    return [(t, _label_hint(n, labels) if n else None) for t, n in rows]
 
 
 def _desktop_entry_probe(doc, env, keyswitch_dir):
@@ -246,7 +286,6 @@ def _desktop_entry_probe(doc, env, keyswitch_dir):
     if not is_gateway_host(host, env=env):
         return None
     if doc.get("inferenceCredentialKind") == "helper-script":
-        # shortcut: the label is the CURRENT key; a mid-day switch books the whole day to it — upgrade when the key-switch helper logs switches.
         args = doc.get("inferenceCredentialHelperArgs")
         if not (isinstance(args, list) and args and isinstance(args[0], str) and args[0]):
             return None
@@ -254,7 +293,8 @@ def _desktop_entry_probe(doc, env, keyswitch_dir):
         if hint is None:
             return None
         return {"app": "desktop", "host": host, "hint": hint,
-                "basis": "keyswitch-state"}
+                "basis": "keyswitch-state",
+                "periods": keyswitch_periods(args[0], env, keyswitch_dir)}
     key = doc.get("inferenceGatewayApiKey")
     if isinstance(key, str):
         hint = hint_of(key)
