@@ -61,7 +61,7 @@ FAKE=$(mktemp -d "${TMPDIR:-/tmp}/ct-fakeuv.XXXXXX")
 UVV=$(sed -n 's/^DOOR_UV_VERSION=//p' "$ROOT/lib/door/door-uv.sh")
 mkdir -p "$FAKE/uv-$UVV"
 printf '#!/bin/sh\necho FAKE_PY_RAN "$@"\n' > "$FAKE/fakepython"
-printf '#!/bin/sh\n[ "$1 $2 $3" = "python find 3.9" ] && echo "%s/fakepython"\n' "$FAKE" > "$FAKE/uv-$UVV/uv"
+printf '#!/bin/sh\n[ "$1 $2 $3" = "python find >=3.9" ] && echo "%s/fakepython"\n' "$FAKE" > "$FAKE/uv-$UVV/uv"
 chmod +x "$FAKE/fakepython" "$FAKE/uv-$UVV/uv"
 out=$(env -i PATH="/bin:$NOPY" HOME="$FAKE" DOOR_HOME="$FAKE" DOOR_SHIM_PYTHON=/nonexist /bin/sh "$ROOT/bin/ct-door" --hook "$HOOK" </dev/null 2>&1); rc=$?
 case "$rc:$out" in
