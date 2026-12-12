@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [0.32.3] — 2026-12-13 — fix(sessionstart): resolve the paying key through key_identity on Desktop 3P
+
+### Fixed — the SessionStart cap warning measures THIS session's key on Desktop 3P
+
+On Claude Desktop 3P the token env is empty (the app injects auth through the keyswitch
+credential helper), so `budget-tally.py`'s `_current_key_hint()` — which only hashed
+`ANTHROPIC_AUTH_TOKEN`/`ANTHROPIC_API_KEY` — returned None, `CAP_IS_PER_KEY` fell back to the
+all-keys aggregate, and the warning alarmed e.g. 439% against one key's $40 cap while the
+statusline already showed the right key. `_current_key_hint()` now resolves through
+`key_identity.probe_claude_cli()` — the same probe the statusline runs — via one shared
+loader, so hook and statusline cannot disagree.
+
+A per-key cap whose key cannot be resolved now yields NO cap verdict: the line reads
+"key unknown, no cap verdict" (no denominator, no ⚠️ band) instead of judging the all-keys
+aggregate against one key's cap — the statusline's rule from 2026-11-29. Tests cover a
+Desktop 3P fixture (configLibrary + state-desktop + joyia.db, no env token), the unchanged
+env-token path, and the unknown-key case; both new tests are mutation-proven. Full suite
+green on py3.14 and py3.15 (661 passed on each).
+
 ## [0.32.2] — 2026-12-12 — the desktop transcript estimate never decides a cap verdict where the gateway answers
 
 ### Fixed — a desktop key no longer reads `CAP REACHED` early
