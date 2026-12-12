@@ -183,7 +183,7 @@ def _usd(bt, path):
 def test_desktop_estimate_lands_on_desktop_hint(tmp_path, monkeypatch):
     bt = _load(tmp_path, monkeypatch)
     code, cw, sdk = _three_surfaces(tmp_path, monkeypatch)
-    monkeypatch.setattr(bt, "desktop_key_hint", lambda: "6fWQ")
+    monkeypatch.setattr(bt, "desktop_key_periods", lambda: [(float("-inf"), "6fWQ")])
     by_hint, unattributed = bt.estimate_by_key(bt.paths_for_day(TODAY), day=TODAY)
     assert set(by_hint) == {"6fWQ"}
     assert by_hint["6fWQ"] == pytest.approx(_usd(bt, code) + _usd(bt, cw), abs=1e-4)
@@ -194,7 +194,7 @@ def test_desktop_estimate_lands_on_desktop_hint(tmp_path, monkeypatch):
 def test_estimate_split_invariant(tmp_path, monkeypatch):
     bt = _load(tmp_path, monkeypatch)
     _three_surfaces(tmp_path, monkeypatch)
-    monkeypatch.setattr(bt, "desktop_key_hint", lambda: "6fWQ")
+    monkeypatch.setattr(bt, "desktop_key_periods", lambda: [(float("-inf"), "6fWQ")])
     e = bt.estimate_day(TODAY, set())
     assert e["uncovered_usd"] > 0
     assert (sum(e["uncovered_by_key"].values()) + e["uncovered_unattributed_usd"]
@@ -204,7 +204,7 @@ def test_estimate_split_invariant(tmp_path, monkeypatch):
 def test_desktop_hint_unknown_all_unattributed(tmp_path, monkeypatch):
     bt = _load(tmp_path, monkeypatch)
     _three_surfaces(tmp_path, monkeypatch)
-    monkeypatch.setattr(bt, "desktop_key_hint", lambda: None)
+    monkeypatch.setattr(bt, "desktop_key_periods", lambda: [])
     e = bt.estimate_day(TODAY, set())
     assert e["uncovered_by_key"] == {}
     assert e["uncovered_unattributed_usd"] == pytest.approx(e["uncovered_usd"], abs=1e-4)
@@ -220,9 +220,44 @@ def test_surface_of_reads_the_entrypoint(tmp_path, monkeypatch):
 def test_budget_tally_cap_total_includes_estimate_for_current_hint(tmp_path, monkeypatch):
     bt = _load(tmp_path, monkeypatch, ledger=TWO_KEYS)
     code, cw, _sdk = _three_surfaces(tmp_path, monkeypatch)
-    monkeypatch.setattr(bt, "desktop_key_hint", lambda: "abcd")      # desktop pays with abcd
+    monkeypatch.setattr(bt, "desktop_key_periods", lambda: [(float("-inf"), "abcd")])      # desktop pays with abcd
     bt.compute()
     assert bt.LAST_CAP_TOTAL == pytest.approx(30.0 + _usd(bt, code) + _usd(bt, cw), abs=1e-4)
+
+
+# --- 2026-12-12: each desktop record is booked to the key active at ITS time ---------------------
+# A mid-day switch used to put the whole day's desktop estimate on the newest key (Code4 ≈ $60/$40
+# while the gateway said ≈ $30). keyswitch >= 0.4.2 logs switch times; key_identity turns them into periods.
+def _at(hhmm):
+    return _dt.fromisoformat(TODAY + "T" + hhmm + ":00+00:00").timestamp()
+
+
+def test_desktop_estimate_is_split_at_each_logged_switch(tmp_path, monkeypatch):
+    bt = _load(tmp_path, monkeypatch)
+    path = tmp_path / "projects" / "-Users-x-p" / "d0d0.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [json.dumps({"type": "user", "entrypoint": "claude-desktop-3p", "sessionId": "d0d0"})]
+    for hhmm, mid, inp in (("08:00", "msg_bdrk_a", 1000), ("10:00", "msg_bdrk_b", 2000),
+                           ("14:00", "msg_bdrk_c", 4000)):
+        lines.append(json.dumps({"type": "assistant", "entrypoint": "claude-desktop-3p", "sessionId": "d0d0",
+                                 "timestamp": TODAY + "T" + hhmm + ":00Z",
+                                 "message": {"id": mid, "model": "claude-sonnet-5-5",
+                                             "usage": {"input_tokens": inp, "output_tokens": 0}}}))
+    path.write_text("\n".join(lines) + "\n")
+    monkeypatch.setattr(bt, "desktop_key_periods", lambda: [(_at("09:00"), "aaaa"), (_at("12:00"), "bbbb")])
+    by_hint, unattributed = bt.estimate_by_key([str(path)], day=TODAY)
+    from collections import defaultdict
+    per_k = bt._price({"claude-sonnet-5-5": defaultdict(int, input=1000)})[0]
+    assert per_k > 0
+    assert by_hint == {"aaaa": pytest.approx(2 * per_k, abs=1e-4), "bbbb": pytest.approx(4 * per_k, abs=1e-4)}
+    assert unattributed == pytest.approx(per_k, abs=1e-4)       # before the first known switch: no key
+
+
+def test_tally_window_is_half_open(tmp_path, monkeypatch):
+    bt = _load(tmp_path, monkeypatch)
+    code, _cw, _sdk = _three_surfaces(tmp_path, monkeypatch)    # one record at 10:00
+    assert bt.tally([str(code)], day=TODAY, window=(_at("10:00"), _at("11:00")))[0]
+    assert not bt.tally([str(code)], day=TODAY, window=(_at("09:00"), _at("10:00")))[0]
 
 
 # --- 2026-12-11: a reconstructed line yields to a LIVE transcript ------------------------------
@@ -232,7 +267,7 @@ def test_budget_tally_cap_total_includes_estimate_for_current_hint(tmp_path, mon
 def test_reconstructed_line_yields_to_its_live_transcript(tmp_path, monkeypatch):
     bt = _load(tmp_path, monkeypatch, ledger=TWO_KEYS)
     code, cw, _sdk = _three_surfaces(tmp_path, monkeypatch)
-    monkeypatch.setattr(bt, "desktop_key_hint", lambda: "abcd")
+    monkeypatch.setattr(bt, "desktop_key_periods", lambda: [(float("-inf"), "abcd")])
     monkeypatch.setattr(bt, "read_reconstructed_today", lambda: {"c0de0000": 0.0001})  # stale snapshot
     total = bt.compute()[0]
     assert bt.LAST_EST_BY_KEY["abcd"] == pytest.approx(_usd(bt, code) + _usd(bt, cw), abs=1e-4)

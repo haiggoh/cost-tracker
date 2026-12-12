@@ -473,7 +473,7 @@ def test_collect_estimate_lands_on_desktop_key(tmp_path, monkeypatch):
          "message": {"id": "msg_bdrk_d", "model": "claude-sonnet-5-5",
                      "usage": {"input_tokens": 100000, "output_tokens": 1000}}})) + "\n")
     bt = ct._budget_tally()
-    monkeypatch.setattr(bt, "desktop_key_hint", lambda: "6fWQ")
+    monkeypatch.setattr(bt, "desktop_key_periods", lambda: [(float("-inf"), "6fWQ")])
     data = ct.collect("today")
     assert data["by_key_estimated"]["6fWQ"] == pytest.approx(data["estimated_uncovered_usd"])
     assert data["by_key_estimated"]["6fWQ"] > 0
