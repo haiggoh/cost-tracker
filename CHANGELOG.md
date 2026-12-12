@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.30.9] — 2026-12-12 — review nits: uv finds any Python >=3.9, door test names a sandbox refusal, keyswitch-dir behaviour pinned
+
 ### Fixed — remaining nits from the 0.30.1–0.30.6 review
 
 - `bin/ct-door`: the private-uv route now asks `uv python find '>=3.9'`, so a machine whose
