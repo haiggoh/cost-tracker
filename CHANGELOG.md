@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+## [0.30.6] — 2026-12-12 — fix(ct-door): private-uv route repaired — door-uv.sh sourced, tty-safe uv capture, uv-python rediscovery; door test asserts reason text
+
+### Fixed — the private-uv bootstrap in `bin/ct-door` was dead on arrival (M3 finding F01)
+
+- `door-uv.sh` was never sourced, so `door_need_uv` was undefined ("door_need_uv: not
+  found"); and the uv call captured `$(… 2>&1)`, which makes fd 2 a pipe, so
+  `door_need_uv`'s `door_is_tty` check could never pass inside the substitution. The
+  interactive root-free route therefore never worked. `ct-door` now sources
+  `lib/door/door-uv.sh`, captures stdout only (fd 2 stays the terminal; failure reasons
+  go straight to the user's stderr), and exits 1 right after a specific
+  uv-python-find failure instead of stacking a second generic reason.
+- A previously uv-fetched Python is rediscovered via `uv python find 3.9` (local lookup,
+  never a download), so hooks find it too instead of re-printing the reason forever.
+- `tests/test_doors.sh` (M3 F04): a REASON verdict must now carry its reason text on the
+  verdict line (bare "REASON <rc>" fails), and two more doors are probed
+  (`cost-tracker-resolve.sh`, `statusline-render.sh`). Base floor: cli REASON, changelog
+  REASON, session-hook/ledger/resolve/statusline WORKS — under `sh` and `/bin/bash` 3.2.
+- Gate: `--test-only` EXIT:0 — door-kit check pass, python floor (3.9) pass, shell floor
+  (bash 3.2) pass; portable rebuilt in the same commit (bin/ change).
+
+- (release notes go here)
+
 ## [0.30.5] — 2026-12-12 — cost panel: one native command, the prose namespaced duplicate removed
 
 ### Changed
