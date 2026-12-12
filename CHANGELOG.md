@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.31.2] — 2026-12-12 — the desktop app's Code tab knows its key
+
 ### Fixed — the desktop app's Code tab knows its key
 
 - `bin/key_identity.py`: a Claude Desktop 3P Code-tab session (`CLAUDE_CODE_ENTRYPOINT=claude-desktop-3p`)
