@@ -15,6 +15,10 @@
 - `tests/test_key_identity.py`: pins that a bad `KEYSWITCH_CONFIG_DIR` fails loudly on stderr
   with nothing on stdout, so the capture hook (`2>/dev/null`) reads an empty hint (red when the
   raise is removed).
+- `bin/ct-door`: a uv-found Python is now `_door_python_ok`-checked at both `python find`
+  sites, so a stale or broken private install falls through to the door's one needs-Python
+  reason instead of handing the hook to a broken interpreter (D3: red before, green after,
+  red again with the guard removed).
 
 ### Decided, not changed
 
@@ -23,8 +27,8 @@
 - Saved rate-limit windows keep showing until their own `resets_at`; an age cap would hide a
   7d window after a quiet day (product call, unverified harm). `window_check` dedupe on
   `int(resets_at)` is unverified against real jitter.
-- The door's uv branch stacking two reasons and `uv python install … || true` hiding an
-  offline failure need a pty harness to test; left as is.
+- `uv python install … || true` still hides an offline install failure behind the generic
+  find advice; testing it needs a pty harness, left as is.
 
 ## [0.30.8] — 2026-12-12 — the locked cap.json merge no longer falls back to an unlocked overwrite
 

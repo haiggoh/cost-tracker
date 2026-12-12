@@ -60,7 +60,8 @@ esac
 FAKE=$(mktemp -d "${TMPDIR:-/tmp}/ct-fakeuv.XXXXXX")
 UVV=$(sed -n 's/^DOOR_UV_VERSION=//p' "$ROOT/lib/door/door-uv.sh")
 mkdir -p "$FAKE/uv-$UVV"
-printf '#!/bin/sh\necho FAKE_PY_RAN "$@"\n' > "$FAKE/fakepython"
+# answers the _door_python_ok version probe on -c, runs the hook otherwise
+printf '#!/bin/sh\ncase "$1" in -c) echo 3.11.0 ;; *) echo FAKE_PY_RAN "$@" ;; esac\n' > "$FAKE/fakepython"
 printf '#!/bin/sh\n[ "$1 $2 $3" = "python find >=3.9" ] && echo "%s/fakepython"\n' "$FAKE" > "$FAKE/uv-$UVV/uv"
 chmod +x "$FAKE/fakepython" "$FAKE/uv-$UVV/uv"
 out=$(env -i PATH="/bin:$NOPY" HOME="$FAKE" DOOR_HOME="$FAKE" DOOR_SHIM_PYTHON=/nonexist /bin/sh "$ROOT/bin/ct-door" --hook "$HOOK" </dev/null 2>&1); rc=$?
@@ -68,7 +69,22 @@ case "$rc:$out" in
   0:*FAKE_PY_RAN*) printf 'ok   private uv python rediscovered in hook mode\n' ;;
   *) printf 'FAIL private uv rediscovery: rc %s: %s\n' "$rc" "$out"; fail=1 ;;
 esac
-rm -rf "$NOPY" "$FAKE"
+
+# D3 (unfixed-nits, 0.30.6): a uv-found Python that FAILS _door_python_ok (a stale or broken
+# private install) must not be run — the door falls through to its one needs-Python reason
+# instead of handing the hook to the broken interpreter. DOOR_SESSION is unique so the
+# once-per-session reason mark is not the one D1 already wrote.
+BAD=$(mktemp -d "${TMPDIR:-/tmp}/ct-baduv.XXXXXX")
+mkdir -p "$BAD/uv-$UVV"
+printf '#!/bin/sh\nexit 1\n' > "$BAD/badpython"
+printf '#!/bin/sh\n[ "$1 $2 $3" = "python find >=3.9" ] && echo "%s/badpython"\n' "$BAD" > "$BAD/uv-$UVV/uv"
+chmod +x "$BAD/badpython" "$BAD/uv-$UVV/uv"
+out=$(env -i PATH="/bin:$NOPY" HOME="$BAD" DOOR_HOME="$BAD" DOOR_SHIM_PYTHON=/nonexist DOOR_SESSION="d3-$$" /bin/sh "$ROOT/bin/ct-door" --hook "$HOOK" </dev/null 2>&1); rc=$?
+case "$rc:$out" in
+  0:*needs\ Python*) printf 'ok   broken uv python rejected, one reason\n' ;;
+  *) printf 'FAIL broken uv python not rejected: rc %s: %s\n' "$rc" "$out"; fail=1 ;;
+esac
+rm -rf "$NOPY" "$FAKE" "$BAD"
 
 rm -f "$STEPS"
 if [ "$fail" -eq 0 ]; then
