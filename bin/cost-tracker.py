@@ -1543,7 +1543,7 @@ def _locked_write_config(cfg):
                         for m in cfg["premature_margins"]:
                             if isinstance(m, (int, float)) and m not in have:
                                 have.append(m)
-                    merged["premature_margins"] = sorted(have)
+                        merged["premature_margins"] = sorted(have)
                     return write_config(merged)
                 return write_config(cfg)
             finally:

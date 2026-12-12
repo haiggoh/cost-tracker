@@ -212,3 +212,17 @@ def test_render_cap_shows_per_key_blocks_with_hints_only(tmp_path):
     assert "Fake-A" in out and "sk-...aaaa" in out
     assert "Fake-B" in out and "sk-...bbbb" in out
     assert "$40.00" in out and "$25.00" in out
+
+
+def test_locked_write_without_margins_still_merges_under_the_lock(tmp_path):
+    """2026-12-12 (Pyright: `have` possibly unbound): the merge line sat outside the `if` that
+    binds it, so a cfg without premature_margins raised NameError, which `except Exception`
+    turned into an UNLOCKED, unmerged write_config(cfg) — clobbering the other writer."""
+    ct, _ = load_ct(tmp_path)
+    pathlib.Path(ct.CONFIG_PATH).parent.mkdir(parents=True, exist_ok=True)
+    pathlib.Path(ct.CONFIG_PATH).write_text(json.dumps(
+        {"contract": 2, "other_writer": "keep", "premature_margins": [1.5]}))
+    assert ct._locked_write_config({"contract": 2}) is True
+    doc = json.loads(pathlib.Path(ct.CONFIG_PATH).read_text())
+    assert doc.get("other_writer") == "keep"
+    assert doc.get("premature_margins") == [1.5]

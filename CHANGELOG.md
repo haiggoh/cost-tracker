@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [0.30.8] — 2026-12-12 — the locked cap.json merge no longer falls back to an unlocked overwrite
+
+### Fixed
+
+- `_locked_write_config`: the merge line `merged["premature_margins"] = sorted(have)` sat
+  outside the `if` that binds `have`. A call without `premature_margins` raised `NameError`,
+  which the surrounding `except Exception` turned into an unlocked, unmerged
+  `write_config(cfg)` — overwriting what another writer had just stored, which is exactly
+  what the lock is there to prevent. The only caller always passes the list, so no release
+  hit it; it was found by Pyright during the 0.30.1–0.30.6 review pass. A new test writes
+  without margins and asserts the other writer's fields survive (red before the fix).
+- The other six Pyright findings in `bin/cost-tracker.py` were triaged as type-only (each is
+  guarded at runtime: a caught `TypeError`, a filter that guarantees a string, an empty-list
+  early return, a loader that always yields a spec); no change.
+
 ## [0.30.7] — 2026-12-12 — review findings: ct-door without HOME, panel reset label, rate-limits temp file
 
 ### Fixed — from a per-release review of 0.30.1–0.30.6 (2026-12-12)
