@@ -1716,7 +1716,7 @@ def save_rate_limits(payload):
         return
     try:
         os.makedirs(CONFIG_DIR, exist_ok=True)
-        tmp = _rate_limits_path() + ".tmp"
+        tmp = _rate_limits_path() + ".tmp.%d" % os.getpid()  # per-process: concurrent renders never share it
         with open(tmp, "w") as f:
             json.dump({"at": time.time(), "rate_limits": rl}, f)
         os.replace(tmp, _rate_limits_path())

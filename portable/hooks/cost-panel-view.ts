@@ -127,13 +127,19 @@ export function sessionRows(i: SessionInfo): PanelRow[] {
 }
 
 const WINDOW_NAMES: Record<string, string> = { five_hour: "5h", seven_day: "7d", spend_limit: "spend" };
-const two = (n: number) => String(n).padStart(2, "0");
+const CLOCK_DIGITS = 2;
+const MS_PER_S = 1000;
+/** Same rule as the status line (jq `. - now > 64800`) and budget-tally's _reset_label. */
+const WEEKDAY_AFTER_S = 64_800; // 18 h
+const WEEKDAY_AFTER_MS = WEEKDAY_AFTER_S * MS_PER_S;
+const two = (n: number) => String(n).padStart(CLOCK_DIGITS, "0");
 
-/** A reset time as the person reads it: HH:MM today, "Mon HH:MM" on a later day (local time). */
+/** A reset time as the person reads it: HH:MM, with the weekday once it is more than 18 h away. */
 export function resetLabel(epochS: number, now = new Date()): string {
-  const d = new Date(epochS * 1000);
+  const d = new Date(epochS * MS_PER_S);
   const hm = `${two(d.getHours())}:${two(d.getMinutes())}`;
-  return d.toDateString() === now.toDateString() ? hm : `${d.toLocaleDateString("en-US", { weekday: "short" })} ${hm}`;
+  if (epochS * MS_PER_S - now.getTime() <= WEEKDAY_AFTER_MS) return hm;
+  return `${d.toLocaleDateString("en-US", { weekday: "short" })} ${hm}`;
 }
 
 /** data -> display rows (layout B, user 2026-12-11): the session's two status-line rows, the key
@@ -175,11 +181,13 @@ export function panelRows(reply: Reply): PanelRow[] {
     const reached = !premature && (ref !== undefined || (cap !== undefined && !cap.approx && judged >= cap.cap_usd));
     const est = (estimated[cur] ?? 0) * s.markup;
     const inferred = (s.by_key_inferred[cur] ?? 0) * s.markup;
+    const verdict = [{ on: reached, text: " CAP REACHED" }, { on: premature, text: " early refusal" }]
+      .find(v => v.on)?.text ?? "";
     const parts = [
       `▸ ${name(cur)} ${usd(shown)}${cap ? `/${cap.approx ? "≈" : ""}$${cap.cap_usd.toFixed(0)}` : ""}`,
       est > HALF_CENT ? ` (≈${usd(est)} est.)` : "",
       inferred > 0 ? ` (≈${usd(inferred)} inferred)` : "",
-      reached ? " CAP REACHED" : premature ? " early refusal" : "",
+      verdict,
     ];
     // (A) one key and nothing else: the all-keys total would only repeat the key's figure
     const repeats = keys.size === 1 && Math.abs(s.billed_usd - shown) < HALF_CENT;
