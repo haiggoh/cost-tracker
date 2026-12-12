@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+### Fixed — remaining nits from the 0.30.1–0.30.6 review
+
+- `bin/ct-door`: the private-uv route now asks `uv python find '>=3.9'`, so a machine whose
+  uv holds only a 3.10+ Python is found (the bare `3.9` spec matched 3.9.x only). The door
+  test's fake uv answers only that spec (red before, green after).
+- `tests/test_doors.sh`: a `floor-sandbox.sh` refusal (e.g. the account is in the admin group
+  while Privileges is on) is now reported as `no verdict — sandbox said: <reason>` instead of
+  an empty `FAIL`.
+- `tests/test_key_identity.py`: pins that a bad `KEYSWITCH_CONFIG_DIR` fails loudly on stderr
+  with nothing on stdout, so the capture hook (`2>/dev/null`) reads an empty hint (red when the
+  raise is removed).
+
+### Decided, not changed
+
+- `_why` keeps the broad `route` keyword: `test_route_refusals_in_other_words…` pins
+  "Forbidden: route requires admin permission" as route policy.
+- Saved rate-limit windows keep showing until their own `resets_at`; an age cap would hide a
+  7d window after a quiet day (product call, unverified harm). `window_check` dedupe on
+  `int(resets_at)` is unverified against real jitter.
+- The door's uv branch stacking two reasons and `uv python install … || true` hiding an
+  offline failure need a pty harness to test; left as is.
+
 ## [0.30.8] — 2026-12-12 — the locked cap.json merge no longer falls back to an unlocked overwrite
 
 ### Fixed

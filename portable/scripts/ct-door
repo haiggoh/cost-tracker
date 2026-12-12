@@ -71,7 +71,7 @@ esac
 _ct_home=${DOOR_HOME:-${HOME:+$HOME/.local/share/door-kit}}
 if [ -z "$py" ] && [ -n "$_ct_home" ]; then
   _ct_uv=$_ct_home/uv-$DOOR_UV_VERSION/uv
-  if [ -x "$_ct_uv" ] && _ct_py=$("$_ct_uv" python find 3.9 2>/dev/null); then
+  if [ -x "$_ct_uv" ] && _ct_py=$("$_ct_uv" python find '>=3.9' 2>/dev/null); then
     py=$_ct_py
   fi
 fi
@@ -91,7 +91,7 @@ if [ -z "$py" ] && [ "$MODE" != "hook" ] && door_is_tty; then
         if uv=$(DOOR_ALLOW_INSTALL=1 door_need_uv); then
           "$uv" python install 3.9 >/dev/null 2>&1 || true
           # stdout only: a stderr warning from uv must not pollute the python path
-          if py_out=$("$uv" python find 3.9 2>/dev/null); then
+          if py_out=$("$uv" python find '>=3.9' 2>/dev/null); then
             py=$py_out
           else
             # exit here: falling through would stack a second, generic reason on stderr
