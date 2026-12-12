@@ -149,16 +149,41 @@ _PROJ = MARKUP * (GAP or 1.0)
 EFFECTIVE_CAP_USD = (CAP_USD / _PROJ) if CAP_USD else None
 
 
+_KI_MODULE = None
+
+
+def _load_key_identity():
+    """bin/key_identity.py loaded once by path — the SAME resolver the status line runs
+    (cost-tracker._current_key_hint → key_identity.probe_claude_cli), so the hook and the
+    statusline can never disagree about which key this session pays with."""
+    global _KI_MODULE
+    if _KI_MODULE is None:
+        import importlib.util
+        from importlib.machinery import SourceFileLoader
+        here = os.path.dirname(os.path.realpath(__file__))
+        loader = SourceFileLoader("key_identity_bt", os.path.join(here, "key_identity.py"))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        if spec is None or spec.loader is None:
+            raise ImportError("cannot load key_identity.py")
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules.setdefault(loader.name, mod)
+        loader.exec_module(mod)
+        _KI_MODULE = mod
+    return _KI_MODULE
+
+
 def _current_key_hint(conn):
-    """This session's paying key as a last-4 hint — the same probe key_identity runs per
-    statusline render (the env token on a gateway connection). Never more than 4 chars."""
+    """This session's paying key as a last-4 hint — via key_identity.probe_claude_cli, the
+    same probe the statusline runs per render: the env token on a gateway connection, the
+    keyswitch helper's state-<profile> on a switched launch, and on Claude Desktop 3P the
+    credential helper (applied configLibrary entry → state-desktop), where the token env
+    is empty. Never more than 4 chars."""
     if not isinstance(conn, dict) or conn.get("kind") != "gateway":
         return None
     try:
-        cc = _load_connection()
-        tok = os.environ.get("ANTHROPIC_AUTH_TOKEN") or os.environ.get("ANTHROPIC_API_KEY") or ""
-        hint = cc.hint_of(tok) if tok else ""
-        return hint if cc.HINT_RE.match(hint or "") else None
+        out = _load_key_identity().probe_claude_cli(dict(os.environ))
+        hint = (out or {}).get("hint") or ""
+        return hint if _load_connection().HINT_RE.match(hint or "") else None
     except Exception:
         return None
 
@@ -173,7 +198,8 @@ def _hint_display(hint):
 CURRENT_KEY_HINT = _current_key_hint(CONNECTION)
 # The cap is per KEY only on a gateway whose cap is a learned key cap; anywhere else
 # (subscription window, monthly Console cap, no cap) the aggregate keeps its meaning.
-CAP_IS_PER_KEY = bool(CAP_USD) and CONNECTION.get("cap_kind") == "daily-key" and bool(CURRENT_KEY_HINT)
+CAP_KIND_IS_PER_KEY = bool(CAP_USD) and CONNECTION.get("cap_kind") == "daily-key"
+CAP_IS_PER_KEY = CAP_KIND_IS_PER_KEY and bool(CURRENT_KEY_HINT)
 # Per-key split of today's authoritative spend, filled by read_ledger_today() from the
 # merged records' key_split (k= attribution); empty when nothing carries a hint, in
 # which case the aggregate is used — never a silent $0.
@@ -1435,13 +1461,7 @@ def desktop_key_periods():
     if not _DESKTOP_PERIODS:
         periods = []
         try:
-            import importlib.util
-            from importlib.machinery import SourceFileLoader
-            here = os.path.dirname(os.path.realpath(__file__))
-            loader = SourceFileLoader("key_identity_bt", os.path.join(here, "key_identity.py"))
-            mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
-            loader.exec_module(mod)
-            probe = mod.probe_desktop() or {}
+            probe = _load_key_identity().probe_desktop() or {}
             if probe.get("hint"):
                 periods = list(probe.get("periods") or [(float("-inf"), probe["hint"])])
         except Exception:
@@ -1588,8 +1608,16 @@ def compute():
         LAST_CAP_TOTAL = (LAST_BY_KEY.get(CURRENT_KEY_HINT, 0.0)
                           - LAST_INFERRED_BY_KEY.get(CURRENT_KEY_HINT, 0.0)
                           + LAST_EST_BY_KEY.get(CURRENT_KEY_HINT, 0.0))
-    pct = LAST_CAP_TOTAL / EFFECTIVE_CAP_USD if EFFECTIVE_CAP_USD else 0.0
-    remaining = (EFFECTIVE_CAP_USD - LAST_CAP_TOTAL) if EFFECTIVE_CAP_USD else None
+    if CAP_KIND_IS_PER_KEY and not CURRENT_KEY_HINT:
+        # Per-key cap but this session's key is unknown: judge NOTHING against the cap —
+        # the all-keys aggregate is not this key's verdict (the 439% false alarm) and a
+        # per-key % would be fake. pct None = no verdict, like the statusline's
+        # "key unknown" rule (2026-11-29).
+        pct = None
+        remaining = None
+    else:
+        pct = LAST_CAP_TOTAL / EFFECTIVE_CAP_USD if EFFECTIVE_CAP_USD else 0.0
+        remaining = (EFFECTIVE_CAP_USD - LAST_CAP_TOTAL) if EFFECTIVE_CAP_USD else None
 
     current_session_total = 0.0
     cur = current_session_path()
@@ -1734,7 +1762,16 @@ def format_line(total, pct, remaining, unknown_models, session_scope,
         fee_note = f", fee ×{MARKUP:.2f}" if MARKUP != 1.0 else ""
         return (f"budget-tally: today's spend ({session_scope}) ≈ ${total * MARKUP:.2f} "
                 f"({what}{fee_note}; {basis}{side_spend_note(LAST_BY_SOURCE)}){note}")
-    prefix = f"⚠️ WARNING — {pct * 100:.0f}% of daily cap used: " if warn and pct >= WARN_PCT else "budget-tally: "
+    if pct is None:
+        # Per-key cap but this session's key could not be resolved (e.g. an unprobeable
+        # Desktop 3P credential helper): say "key unknown" and give NO cap verdict — no
+        # denominator, no % (the statusline's rule, 2026-11-29: a denominator is only ever
+        # said of the key known to be in use).
+        fee_note = f", fee ×{MARKUP:.2f}" if MARKUP != 1.0 else ""
+        return (f"budget-tally: today's spend ({session_scope}) ≈ ${total * MARKUP:.2f} — "
+                f"key unknown, no cap verdict ({basis}{side_spend_note(LAST_BY_SOURCE)}{fee_note}{note})")
+    prefix = (f"⚠️ WARNING — {pct * 100:.0f}% of daily cap used: "
+              if warn and pct is not None and pct >= WARN_PCT else "budget-tally: ")
     # Both figures on the GATEWAY axis when a fee applies: the user is measured against the
     # gateway's cap and its refusal message quotes that number. The FEE is published and
     # deterministic; the GAP is measured and unexplained, so it is named separately and its
@@ -1888,6 +1925,8 @@ def main_check():
     total, pct, remaining, unknown_models, priced_any, current_session_total, ledger_total, recon_total = compute()
     if not priced_any:
         return
+    if pct is None:
+        return  # per-key cap, key unknown: no cap verdict, so no band can fire
     reached = [b for b in BANDS if pct >= b]
     if not reached:
         return

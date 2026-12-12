@@ -27,7 +27,8 @@ def _cache_entry(markup, host="llmgw.joyia.p7s1.io", fetched_at=1792698365.0):
                    "path": "/model/info", "official_verified_at": TODAY}}
 
 
-def _load(tmp_path, monkeypatch, *, token="sk-fixture-0000abcd", ledger=None, cap_usd=40.0):
+def _load(tmp_path, monkeypatch, *, token: "str | None" = "sk-fixture-0000abcd", ledger=None,
+          cap_usd=40.0, extra_env=None):
     """A budget-tally module on a gateway connection, bound to throwaway dirs.
 
     Every path the script and its siblings read is pinned to tmp_path — an unpinned
@@ -50,10 +51,16 @@ def _load(tmp_path, monkeypatch, *, token="sk-fixture-0000abcd", ledger=None, ca
     for var in ("COST_TRACKER_CAP_USD", "BUDGET_TALLY_CAP_USD", "COST_TRACKER_FEE",
                 "COST_TRACKER_MARKUP", "COST_TRACKER_APPLY_GAP", "COST_TRACKER_PROVIDERS",
                 "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
-                "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "COST_TRACKER_PROXY_PRICES_URL"):
+                "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "COST_TRACKER_PROXY_PRICES_URL",
+                # key-resolution inputs: never inherit this machine's real Desktop/keyswitch state
+                "CLAUDE_CODE_ENTRYPOINT", "JOYIA_KEYSWITCH_SESSION", "KEYSWITCH_CONFIG_DIR",
+                "COST_TRACKER_DESKTOP_CONFIG_LIBRARY", "COST_TRACKER_JOYIA_HOME"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://llmgw.joyia.p7s1.io")
-    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", token)
+    if token is not None:
+        monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", token)
+    for k, v in (extra_env or {}).items():
+        monkeypatch.setenv(k, v)
     monkeypatch.setenv("BUDGET_TALLY_TODAY", TODAY)
     monkeypatch.setenv("BUDGET_TALLY_LEDGER_DIR", str(led))
     monkeypatch.setenv("COST_TRACKER_CONFIG_DIR", str(cfg))
@@ -317,3 +324,86 @@ def test_a_response_split_by_a_switch_is_priced_once(tmp_path, monkeypatch):
     once = bt._price({"claude-sonnet-5-5": defaultdict(int, input=1000)})[0]
     assert once > 0
     assert sum(by_hint.values()) + unattributed == pytest.approx(once, abs=1e-4)
+
+
+# --- 2026-12-12: a Desktop 3P session's key comes from the credential helper, not the env ----
+# On Claude Desktop 3P the token env is EMPTY: the app injects auth through the keyswitch
+# helper, so the key is the applied configLibrary entry's helper label -> state-desktop ->
+# joyia.db. The old env-only _current_key_hint returned None there, CAP_IS_PER_KEY fell
+# back to the all-keys aggregate, and the warning alarmed 439% against one key's $40 cap.
+# The fix resolves through key_identity.probe_claude_cli — the same probe the statusline
+# runs — so the hook and the statusline cannot disagree.
+
+DESKTOP_KEY = "sk-fake-00000000HzPw"      # last-4 hint: HzPw
+
+
+def _desktop_env(tmp_path, label="Joyia-Code4"):
+    """Env of a Desktop 3P Code-tab session: entrypoint marker + gateway base URL, NO token
+    env, applied configLibrary entry with a helper-script credential, keyswitch state file,
+    and a throwaway joyia.db naming the label's key. All under tmp_path."""
+    import sqlite3
+    lib = tmp_path / "configLibrary"
+    lib.mkdir(exist_ok=True)
+    (lib / "_meta.json").write_text(json.dumps({"appliedId": "desk"}))
+    (lib / "desk.json").write_text(json.dumps({
+        "inferenceGatewayBaseUrl": "https://llmgw.joyia.p7s1.io",
+        "inferenceCredentialKind": "helper-script",
+        "inferenceCredentialHelperArgs": ["desktop"],
+    }))
+    ks = tmp_path / "keyswitch"
+    ks.mkdir(exist_ok=True)
+    (ks / "state-desktop").write_text(label + "\n")
+    jhome = tmp_path / ".joyia"
+    jhome.mkdir(exist_ok=True)
+    conn = sqlite3.connect(str(jhome / "joyia.db"))
+    conn.execute("CREATE TABLE ai_keys (id INTEGER PRIMARY KEY, name TEXT, key TEXT)")
+    conn.execute("INSERT INTO ai_keys (name, key) VALUES (?, ?)", ("Joyia-Code4", DESKTOP_KEY))
+    conn.commit()
+    conn.close()
+    return {
+        "CLAUDE_CODE_ENTRYPOINT": "claude-desktop-3p",
+        "COST_TRACKER_DESKTOP_CONFIG_LIBRARY": str(lib),
+        "KEYSWITCH_CONFIG_DIR": str(ks),
+        "COST_TRACKER_JOYIA_HOME": str(jhome),
+    }
+
+
+DESKTOP_KEYS = {
+    "sid-aaaa": TODAY + " 30.0 0.0 k=HzPw",   # the Desktop key paid $30 today
+    "sid-bbbb": TODAY + " 12.0 0.0 k=wxyz",   # another key paid $12 today
+}
+
+
+def test_desktop_session_warns_on_its_own_key_slice(tmp_path, monkeypatch, capsys):
+    """Desktop 3P fixture: the warning measures key HzPw's slice (30 -> 82% of the cap),
+    not the all-keys aggregate (42 -> 115%) the env-only hint produced."""
+    bt = _load(tmp_path, monkeypatch, token=None, ledger=DESKTOP_KEYS,
+               extra_env=_desktop_env(tmp_path))
+    assert bt.CONNECTION["kind"] == "gateway"
+    assert bt.CURRENT_KEY_HINT == "HzPw"          # resolved via the credential helper
+    assert bt.CAP_IS_PER_KEY
+    bt.compute()
+    assert bt.LAST_CAP_TOTAL == pytest.approx(30.0)
+    line = _line(bt, monkeypatch, capsys)
+    assert "82%" in line, line
+    assert "$33.00 of $40 cap" in line, line      # 30 x 1.10 fee, the gateway's own axis
+    assert "of $40 cap" in line and "$46.20 of $40 cap" not in line, line   # not 42 x 1.10
+    assert "HzPw" in line and "wxyz" in line, line
+
+
+def test_desktop_unprobeable_key_reads_key_unknown_with_no_cap_verdict(tmp_path, monkeypatch, capsys):
+    """Same Desktop shape, but state-desktop names a label no gateway key has -> the probe
+    is None. The line must say 'key unknown' and give NO cap verdict: never a fake per-key
+    % and never the all-keys aggregate against one key's cap (the statusline's rule,
+    2026-11-29: a denominator is only ever said of the key known to be in use)."""
+    bt = _load(tmp_path, monkeypatch, token=None, ledger=DESKTOP_KEYS,
+               extra_env=_desktop_env(tmp_path, label="Joyia-Code9"))
+    assert bt.CURRENT_KEY_HINT is None
+    assert not bt.CAP_IS_PER_KEY
+    assert bt.CAP_KIND_IS_PER_KEY                  # the cap exists and IS per key
+    _total, pct, _rem, *_ = bt.compute()
+    assert pct is None                             # no verdict, not 115%
+    line = _line(bt, monkeypatch, capsys)
+    assert "key unknown" in line and "no cap verdict" in line, line
+    assert "% of daily cap" not in line and "⚠" not in line, line
+    assert "of $40 cap" not in line, line
