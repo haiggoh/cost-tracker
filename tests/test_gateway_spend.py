@@ -351,3 +351,4 @@ def test_today_falls_back_to_its_kept_figures_when_the_live_answer_is_stale(tmp_
     os.remove(gs.days_path())
     data = ct.collect("today", fast=True)
     assert data["by_key_gateway"] == {} and data["gateway_as_of"] is None
+    assert data["gateway_error"] == "unreachable"
