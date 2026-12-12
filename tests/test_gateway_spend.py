@@ -302,7 +302,7 @@ def test_a_past_day_reads_the_figures_kept_for_it(tmp_path, monkeypatch):
     data = ct.collect(days=["2026-12-01"], fast=True)
     assert data["by_key_gateway"] == {"3quw": 12.0, "6fWQ": 40.05}
     assert set(data["gateway_as_of"]) == {"2026-12-01"}
-    assert any("last answer of the day" in r for r in ct.render_key_rows(data))
+    assert any("kept from its last answer" in r for r in ct.render_key_rows(data))
 
 
 def test_a_day_without_figures_blanks_the_whole_period_and_says_which(tmp_path, monkeypatch):
@@ -329,3 +329,25 @@ def test_no_key_line_is_dropped_only_when_the_gateway_holds_every_key(tmp_path):
     rows = ct.render_key_rows(_rows_data(by_key_gateway={"3quw": 22.5, "6fWQ": 40.05}, **nokey))
     assert not any("no key known" in r for r in rows), rows
     assert any("gateway $40.05" in r for r in rows), rows    # the key the floor never saw has a row
+
+
+def test_today_falls_back_to_its_kept_figures_when_the_live_answer_is_stale(tmp_path, monkeypatch):
+    """2026-12-12: a desktop Code-tab session has no token, so it cannot refresh the live cache;
+    once that was 10 min old the panel lost the gateway's per-key figures for the rest of the day."""
+    monkeypatch.setenv("COST_TRACKER_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gw.example.test")
+    monkeypatch.setenv("COST_TRACKER_NO_SPAWN", "1")
+    ct, _ = load_ct(tmp_path)
+    gs = ct._gateway_spend()
+    monkeypatch.setattr(gs, "_fetch", lambda url, env: None)  # the live fetch fails: a named error
+    gs.refresh(force=True)
+    assert gs.last_error() == "unreachable"
+    at = time.time() - 3600                                  # an hour old: the live view is stale
+    gs.record_days({"6fWQ": {"spend_usd": 40.05, "reset_at": ct.TODAY + "T23:59:59+00:00"}}, at)
+    data = ct.collect("today", fast=True)
+    assert data["by_key_gateway"] == {"6fWQ": 40.05}
+    assert data["gateway_as_of"] == {ct.TODAY: at} and data["gateway_error"] is None
+    # nothing kept for today: no figures, and the reason stays named
+    os.remove(gs.days_path())
+    data = ct.collect("today", fast=True)
+    assert data["by_key_gateway"] == {} and data["gateway_as_of"] is None

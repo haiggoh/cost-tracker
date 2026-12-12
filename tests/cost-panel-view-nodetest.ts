@@ -102,6 +102,14 @@ test("gateway_complete: every key shows the gateway's own figure, even one the f
   assert.equal(floor[1], "  others: key3 $1.65");
 });
 
+test("a kept (not live) gateway answer carries its time on the total", () => {
+  const at = new Date(2026, 11, 12, 22, 29).getTime() / 1000;          // local 22:29
+  const kept = { ...cur, gateway_complete: true, by_key_gateway: { YxHg: 25.05, "6fWQ": 40.05 },
+    gateway_as_of: { [cur.today_utc]: at } };
+  assert.match(rowsOf(kept)[0], / · gateway \$65\.10 as of 22:29$/);
+  assert.doesNotMatch(rowsOf({ ...kept, gateway_as_of: null })[0], /as of/);    // live answer
+});
+
 test("the current key shows even at $0.00; a sub-half-cent other key is left out", () => {
   const t = rowsOf({ ...cur, current_key: "zzzz", by_key: { YxHg: 10, "6fWQ": 0.001 } });
   assert.match(t[0], /^▸ zzzz \$0\.00 · today/);

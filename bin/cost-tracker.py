@@ -1959,6 +1959,13 @@ def collect(period="today", since=None, fast=False, days=None, ndays=None,
             # no figures: say why (a key limited to llm_api_routes may not read /user/info),
             # so a missing gateway column is never silent
             gateway_error = None if by_key_gateway else gs.last_error()
+            if not by_key_gateway:
+                # stale or failed live answer (a desktop session cannot ask at all: no token in
+                # its env): today's last kept figures instead — a floor, shown with its time
+                kept, at = gs.day_key_spend(TODAY)
+                kept = {h: v for h, v in kept.items() if v > 0}
+                if kept:
+                    by_key_gateway, gateway_error, gateway_as_of = kept, None, {TODAY: at}
         # past days: the figures the gateway last reported for each (a floor: spend after a
         # day's last fetch is not in it). A day with none blanks the column — a partial sum
         # would read as the whole period.
@@ -1974,7 +1981,7 @@ def collect(period="today", since=None, fast=False, days=None, ndays=None,
                     for h, v in fig.items():
                         by_key_gateway[h] = by_key_gateway.get(h, 0.0) + v
                 by_key_gateway = {h: v for h, v in by_key_gateway.items() if v > 0}
-                gateway_as_of = {d: at for d, (_fig, at) in got.items()}
+                gateway_as_of = dict(gateway_as_of or {}, **{d: at for d, (_fig, at) in got.items()})
     except Exception:
         by_key_gateway = {}
     for h in by_key_gateway:
@@ -2858,7 +2865,7 @@ def render_key_rows(data, indent="  "):
         rows.append(f"{indent}  of which no key known ${no_key:.2f} (estimated)")
     as_of = data.get("gateway_as_of") or {}
     if as_of and gateway:
-        rows.append(f"{indent}  past days' gateway figures are its last answer of the day (a floor): "
+        rows.append(f"{indent}  gateway figures kept from its last answer (a floor), as of: "
                     + ", ".join(f"{d} {datetime.fromtimestamp(t, timezone.utc):%H:%MZ}"
                                 for d, t in sorted(as_of.items()) if t))
     return rows
