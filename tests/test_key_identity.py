@@ -546,3 +546,45 @@ def test_keyswitch_periods_stay_ascending_when_the_state_mtime_predates_the_log(
     periods = ki.keyswitch_periods("desktop", _env(tmp_path), ks)
     assert [t for t, _h in periods] == sorted(t for t, _h in periods)
     assert periods[-1] == (2000, "k1ab")          # the log is the record of switches: its newest wins
+
+
+def _desktop_session(tmp_path, label="Joyia-Code3", lib_host=GW, **extra):
+    """A Claude Desktop 3P Code-tab session: the app injects auth itself, so the token env
+    is EMPTY; only CLAUDE_CODE_ENTRYPOINT + the gateway base URL are set (live 2026-12-12)."""
+    lib = tmp_path / "configLibrary"
+    lib.mkdir(exist_ok=True)
+    (lib / "aaaa.json").write_text(json.dumps({
+        "inferenceGatewayBaseUrl": "https://" + lib_host,
+        "inferenceCredentialKind": "helper-script",
+        "inferenceCredentialHelperArgs": ["desktop"]}))
+    ks = tmp_path / "keyswitch"
+    ks.mkdir(exist_ok=True)
+    (ks / "state-desktop").write_text(label + "\n")
+    return _env(tmp_path, ANTHROPIC_BASE_URL="https://" + GW, CLAUDE_CODE_ENTRYPOINT="claude-desktop-3p",
+                ANTHROPIC_AUTH_TOKEN="", COST_TRACKER_DESKTOP_CONFIG_LIBRARY=str(lib),
+                KEYSWITCH_CONFIG_DIR=str(ks), **extra)
+
+
+def test_probe_claude_cli_desktop_session_uses_the_desktop_key(tmp_path):
+    """2026-12-12: the cost panel in a desktop Code-tab session read 'key unknown' — the
+    session env carries no token, the desktop app's own config names the key."""
+    ki = load_ki()
+    ki.joyia_labels = lambda joyia_home=None, env=None: {"6fWQ": "Joyia-Code3", "k4vA": "Joyia-Code"}
+    out = ki.probe_claude_cli(_desktop_session(tmp_path))
+    assert out == {"app": "claude-code", "host": GW, "hint": "6fWQ", "basis": "keyswitch-state"}
+
+
+def test_probe_claude_cli_desktop_needs_entrypoint_and_the_same_gateway(tmp_path):
+    ki = load_ki()
+    ki.joyia_labels = lambda joyia_home=None, env=None: {"6fWQ": "Joyia-Code3"}
+    env = _desktop_session(tmp_path)
+    env.pop("CLAUDE_CODE_ENTRYPOINT")
+    assert ki.probe_claude_cli(env) is None                # a terminal session is not the desktop's
+    other = "gw2.example.test"
+    env = _desktop_session(tmp_path, lib_host=other)
+    cfg = json.loads((tmp_path / "config" / "cap.json").read_text())
+    cfg["connection"]["host_map"][other] = "fake-gw2"
+    (tmp_path / "config" / "cap.json").write_text(json.dumps(cfg))
+    assert ki.probe_claude_cli(env) is None                # desktop config names another gateway
+    # a real token env still wins over the desktop config
+    assert ki.probe_claude_cli(_desktop_session(tmp_path, ANTHROPIC_API_KEY=K1))["hint"] == "aaaa"

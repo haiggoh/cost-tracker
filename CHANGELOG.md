@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed — the desktop app's Code tab knows its key
+
+- `bin/key_identity.py`: a Claude Desktop 3P Code-tab session (`CLAUDE_CODE_ENTRYPOINT=claude-desktop-3p`)
+  carries no token env, because the app injects auth itself. The panel therefore read
+  "key unknown", and the session's status-line rows went into the ledger with no key.
+  `probe_claude_cli` now asks the desktop app's applied config (a static key, or the
+  key-switch helper's `state-desktop` label) when that config targets the same gateway.
+  A token env still wins. Red before, green after; both guards are mutation-checked.
+
 ## [0.31.1] — 2026-12-12 — review nits: uv finds any Python >=3.9 and its found path is ok-checked, door test names a sandbox refusal, keyswitch-dir behaviour pinned
 
 ### Fixed — remaining nits from the 0.30.1–0.30.6 review
