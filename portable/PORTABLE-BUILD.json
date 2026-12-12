@@ -128,7 +128,7 @@
     "commands/cost-today.md": "36018b49f7f931f95f830e42cf7ee5088db379ea6b9e0f61d2a3cb1ff5f9d211",
     "docs/history-and-incidents.md": "e7624dbf940eec702e8d46aa9b38c6eb2d6bf31de4fd55f382dbf542b742319a",
     "hooks/cost-panel-register.tsx": "4f611a1ce2f9ab3cb09d25a94bd248ed5b49a1f41e75bbf0dedb5585de22f7f0",
-    "hooks/cost-panel-view.ts": "cb0143e04094e9041b672ed644eb37a729c6ae5a298802e98342f162f127906f",
+    "hooks/cost-panel-view.ts": "7623520cc1b5c094e465f69d540fcc679d02f5463af79e1d48449bb7c0f11f73",
     "hooks/hooks.json": "24fb673ea740fc30095e44f5beaacfe44f7ab084f235d3ced058c0503075903c",
     "hooks/session-end-reconcile.py": "91835e3a623f3be564786528a5c038e6c1abd9598fd0d1a116812ed74de3e174",
     "lib/door/door-kit.json": "67b231cde9e59d1f5219b0bc2b3ace1dc0ec6d63da8a98b1dda3db528537d42a",
@@ -157,7 +157,7 @@
     "skills/cost-tracker/SKILL.md": "9b15ef9f2198ec1618995a832031af390d32062d51ba432ce9469aa0db09f133"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "a2c26a142c42066fa3a97209be0edf59d232efbf",
+  "source_commit": "e4fa2e33a417ed800887785f9756432fd4e81d6f",
   "source_repo": "haiggoh/cost-tracker",
   "transform_version": "1"
 }

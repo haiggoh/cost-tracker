@@ -163,7 +163,8 @@ export function panelRows(reply: Reply): PanelRow[] {
   // the gateway's figures are shown only when they hold every key's spend — cost-tracker decides
   // (gateway_complete); an older CLI without the field gets the same rule computed here
   const gwComplete = s.gateway_complete
-    ?? (Object.keys(gateway).length > 0 && [...keys].every(h => floorSpend(h) <= HALF_CENT || h in gateway));
+    ?? (Object.keys(gateway).length > 0 && [...keys].every(h => h in gateway
+      || floorSpend(h) + (s.by_key_inferred[h] ?? 0) * s.markup <= HALF_CENT));
   // 2026-12-12: the floor booked $50.76 to no key while the gateway had every key's own figure
   const spend = (h: string) => (gwComplete ? gateway[h] ?? 0 : floorSpend(h));
   const gwSum = Object.values(gateway).reduce((a, v) => a + v, 0);
