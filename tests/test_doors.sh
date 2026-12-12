@@ -8,11 +8,16 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
 fail=0
 STEPS=$(mktemp)
+ERR=$(mktemp)
+trap 'rm -f "$STEPS" "$ERR"' EXIT
 printf 'true\n' > "$STEPS"
 
 probe() { # <name> <cmd>
   name=$1; cmd=$2
-  out=$(floor-sandbox.sh macos "$STEPS" --probe "$cmd" 2>/dev/null | tail -1)
+  # stderr is kept: a sandbox refusal (e.g. the account is in the admin group while
+  # Privileges is on) must name itself instead of showing as an empty FAIL
+  out=$(floor-sandbox.sh macos "$STEPS" --probe "$cmd" 2>"$ERR" | tail -1)
+  [ -n "$out" ] || out="no verdict — sandbox said: $(tail -1 "$ERR")"
   case $out in
     WORKS*) printf 'ok   %s: %s\n' "$name" "$out" ;;  # classifier: exit 0 + non-empty stdout
     REASON*)
