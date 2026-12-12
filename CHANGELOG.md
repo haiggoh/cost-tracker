@@ -31,6 +31,12 @@ gateway said about $30. There were three causes, fixed together in this release:
   `key_verdict_total`, decides all of them; the panel reads it from `statusline --json`
   (`by_key_verdict`). Codex spend, which is never part of the key's figure, is never subtracted.
 
+- **The estimate cache is a new generation** (`estimate-cache-v3.json`, schema 3). The per-key
+  split in the v2 file followed the old "the desktop pays on its current key" rule; serving it
+  after the upgrade showed a false `CAP REACHED` for one render (live A/B 2026-12-12: Joyia-Code
+  $61.42 against the gateway's $2.68). The new version never reads v2 and never rewrites it, so
+  an older copy installed beside it keeps working.
+
 ### Known
 
 - Today's desktop transcript estimate for one key read about 1.66× the gateway's own spend

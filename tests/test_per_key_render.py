@@ -723,3 +723,26 @@ def test_payload_rate_limits_reach_the_panel_json_until_they_reset(tmp_path, mon
     out = json.loads(capsys.readouterr().out)
     assert out["rate_limits"] == got
     assert out["statusline_segment"] == "today: $3.20"
+
+
+def test_estimate_cache_of_the_previous_attribution_rule_is_never_served(tmp_path, monkeypatch):
+    """0.31.0 books each desktop record to the key active at ITS time. A cache the <=0.30 rule
+    wrote (the whole day on the desktop's CURRENT key) is the wrong answer for the same key, so the
+    first render after an upgrade must not serve it (live A/B 2026-12-12: Joyia-Code $61.42 vs the
+    gateway's $2.68) — and the old version's own file stays untouched for a side-by-side install."""
+    import time
+    ct, _ = _load(tmp_path)
+    os.makedirs(ct.CONFIG_DIR, exist_ok=True)
+    old = os.path.join(ct.CONFIG_DIR, "estimate-cache-v2.json")
+    key = ",".join([ct.TODAY]) + f"|{ct.LEDGER_DIR}|{ct.HISTORY_PATH}"
+    with open(old, "w") as f:
+        json.dump({"key": key, "schema": 2, "at": time.time(), "value": {
+            "uncovered_usd": 56.47, "uncovered_by_key": {"k4vA": 56.47}, "uncovered_sessions": [],
+            "classifier_usd": 0.0, "classifier_calls": 0, "outside_usd": 0.0, "by_source": {},
+            "total_usd": 56.47, "source": "estimated"}}, f)
+    before = open(old).read()
+    spawned = []
+    monkeypatch.setattr(ct, "_spawn_estimate_refresh", lambda: spawned.append(1))
+    out = ct.estimate_unseen([ct.TODAY], set(), fast=True)
+    assert out["source"] == "pending" and out["uncovered_usd"] == 0.0 and spawned
+    assert open(old).read() == before

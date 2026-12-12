@@ -1766,11 +1766,13 @@ def _budget_tally():
 # 0.29 caches the per-key split (uncovered_by_key) the <=0.28 cache lacks; both versions run
 # side by side during a rollout (installed status line + a newer panel), so each keeps its own
 # file and a read checks the schema (dogfood 2026-12-10: Code3's estimate fell into no-key).
-ESTIMATE_CACHE_SCHEMA = 2
+# 0.31 changes WHO a desktop estimate belongs to (per switch period, not the current key), so its
+# cache is a new generation too: its own file, never reading the v2 one (live A/B 2026-12-12).
+ESTIMATE_CACHE_SCHEMA = 3
 
 
 def _estimate_cache_path():
-    return os.path.join(CONFIG_DIR, "estimate-cache-v2.json")
+    return os.path.join(CONFIG_DIR, "estimate-cache-v3.json")
 
 
 def _spawn_estimate_refresh():
@@ -1939,7 +1941,8 @@ def collect(period="today", since=None, fast=False, days=None, ndays=None,
     # 0.29.0: desktop Code-tab/Cowork transcripts have no ledger line, so their estimate is
     # the only figure for the key they bill. It is COUNTED on that key (key_row_total) and the
     # key gets a visible row even at a $0 ledger floor.
-    # shortcut: the desktop key is its CURRENT one; a mid-day switch books the day to it.
+    # Each desktop record is already booked to the key active at its time (budget-tally's
+    # per-period split), so a mid-day switch no longer moves the day to the newest key.
     by_key_estimated = {h: v for h, v in (est.get("uncovered_by_key") or {}).items() if h}
     for h in by_key_estimated:
         by_key.setdefault(h, 0.0)
