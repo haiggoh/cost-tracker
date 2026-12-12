@@ -1012,8 +1012,6 @@ def tally(paths, day=None, skip_sids=None, window=None):
                     continue
                 if not _record_is_today(d, day):
                     continue
-                if window and not _record_in_window(d, window):
-                    continue
                 msg = d.get("message") or {}
                 model = msg.get("model")
                 u = msg.get("usage") or {}
@@ -1026,6 +1024,9 @@ def tally(paths, day=None, skip_sids=None, window=None):
                     if mid in seen_ids:
                         continue
                     seen_ids.add(mid)
+                # After the id is claimed: a response split by a switch is the FIRST record's, once.
+                if window and not _record_in_window(d, window):
+                    continue
                 cc = u.get("cache_creation") or {}
                 w5 =cc.get("ephemeral_5m_input_tokens", 0) or 0
                 w1 = cc.get("ephemeral_1h_input_tokens", 0) or 0

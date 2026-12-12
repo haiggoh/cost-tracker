@@ -515,3 +515,18 @@ def test_probe_register_writes_route_to_registry(tmp_path, capsys):
     assert capsys.readouterr().out.strip() == "gw-a.example abcd"
     reg = json.loads((cfg / "keys.json").read_text())
     assert reg["keys"]["abcd"]["routes"] == ["gw-a.example"]
+
+
+def test_keyswitch_periods_stay_ascending_when_the_state_mtime_predates_the_log(tmp_path):
+    # A restored or synced state file can be OLDER than the log's newest line. The periods must
+    # still ascend, or the consumer drops the backwards slice and books the day to the wrong key.
+    ki = load_ki()
+    ks = tmp_path / "keyswitch"
+    ks.mkdir()
+    ki.joyia_labels = lambda joyia_home=None, env=None: {"k1ab": "Joyia-A", "k2cd": "Joyia-B"}
+    _ks_history(ks, [(2000, "Joyia-A")])
+    (ks / "state-desktop").write_text("Joyia-B\n")
+    os.utime(ks / "state-desktop", (1000, 1000))
+    periods = ki.keyswitch_periods("desktop", _env(tmp_path), ks)
+    assert [t for t, _h in periods] == sorted(t for t, _h in periods)
+    assert periods[-1] == (2000, "k1ab")          # the log is the record of switches: its newest wins

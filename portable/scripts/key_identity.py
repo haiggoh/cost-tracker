@@ -273,6 +273,7 @@ def keyswitch_periods(profile, env=None, keyswitch_dir=None):
     rows.sort()
     if label and (not rows or rows[-1][1] != label):
         rows.append((mtime, label))
+        rows.sort()    # a restored state file can predate the log's newest line: stay ascending
     if not rows:
         return []
     labels = joyia_labels(env=env)

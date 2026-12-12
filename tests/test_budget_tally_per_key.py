@@ -296,3 +296,24 @@ def test_reconstructed_line_still_counts_when_its_transcript_is_gone(tmp_path, m
     monkeypatch.setattr(bt, "read_reconstructed_today", lambda: {"9one0000": 2.5})
     bt.compute()
     assert bt.LAST_RECON_LINES == {"9one0000": 2.5}       # the line's reason to exist: deletion
+
+
+def test_a_response_split_by_a_switch_is_priced_once(tmp_path, monkeypatch):
+    # One API response writes several records with the same message.id and the same cumulative
+    # usage. When a switch falls between two of them, the per-window pass must not price both.
+    bt = _load(tmp_path, monkeypatch)
+    path = tmp_path / "projects" / "-Users-x-p" / "d1d1.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [json.dumps({"type": "user", "entrypoint": "claude-desktop-3p", "sessionId": "d1d1"})]
+    for hhmm in ("11:59", "12:01"):
+        lines.append(json.dumps({"type": "assistant", "entrypoint": "claude-desktop-3p", "sessionId": "d1d1",
+                                 "timestamp": TODAY + "T" + hhmm + ":00Z",
+                                 "message": {"id": "msg_bdrk_split", "model": "claude-sonnet-5-5",
+                                             "usage": {"input_tokens": 1000, "output_tokens": 0}}}))
+    path.write_text("\n".join(lines) + "\n")
+    monkeypatch.setattr(bt, "desktop_key_periods", lambda: [(_at("09:00"), "aaaa"), (_at("12:00"), "bbbb")])
+    by_hint, unattributed = bt.estimate_by_key([str(path)], day=TODAY)
+    from collections import defaultdict
+    once = bt._price({"claude-sonnet-5-5": defaultdict(int, input=1000)})[0]
+    assert once > 0
+    assert sum(by_hint.values()) + unattributed == pytest.approx(once, abs=1e-4)
