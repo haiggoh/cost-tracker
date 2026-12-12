@@ -70,13 +70,14 @@ case "$rc:$out" in
   *) printf 'FAIL private uv rediscovery: rc %s: %s\n' "$rc" "$out"; fail=1 ;;
 esac
 
-# D3 (unfixed-nits, 0.30.6): a uv-found Python that FAILS _door_python_ok (a stale or broken
-# private install) must not be run — the door falls through to its one needs-Python reason
-# instead of handing the hook to the broken interpreter. DOOR_SESSION is unique so the
+# D3 (unfixed-nits, 0.30.6): a uv-found Python that FAILS _door_python_ok must not be run —
+# here it reports a sub-floor 3.8 (and would exit 1 if run anyway), so D3 pins BOTH the
+# version check and the not-runnable case: the door falls through to its one needs-Python
+# reason instead of handing the hook to the bad interpreter. DOOR_SESSION is unique so the
 # once-per-session reason mark is not the one D1 already wrote.
 BAD=$(mktemp -d "${TMPDIR:-/tmp}/ct-baduv.XXXXXX")
 mkdir -p "$BAD/uv-$UVV"
-printf '#!/bin/sh\nexit 1\n' > "$BAD/badpython"
+printf '#!/bin/sh\ncase "$1" in -c) echo 3.8.0 ;; *) exit 1 ;; esac\n' > "$BAD/badpython"
 printf '#!/bin/sh\n[ "$1 $2 $3" = "python find >=3.9" ] && echo "%s/badpython"\n' "$BAD" > "$BAD/uv-$UVV/uv"
 chmod +x "$BAD/badpython" "$BAD/uv-$UVV/uv"
 out=$(env -i PATH="/bin:$NOPY" HOME="$BAD" DOOR_HOME="$BAD" DOOR_SHIM_PYTHON=/nonexist DOOR_SESSION="d3-$$" /bin/sh "$ROOT/bin/ct-door" --hook "$HOOK" </dev/null 2>&1); rc=$?
