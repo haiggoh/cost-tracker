@@ -364,6 +364,22 @@ def test_keyswitch_dir_override_invalid_raises(tmp_path):
         )
 
 
+def test_cli_probe_bad_keyswitch_dir_is_loud_on_stderr_and_silent_on_stdout(tmp_path):
+    """Pins the 0.30.4 behaviour: the entry point the capture hook runs names the bad
+    KEYSWITCH_CONFIG_DIR on stderr (exit != 0) and prints nothing on stdout, so the hook
+    (2>/dev/null) reads an empty hint = unattributed, never a crash or a wrong key."""
+    import subprocess
+    import sys
+    env = {**os.environ, **_env(tmp_path, ANTHROPIC_BASE_URL="https://" + GW,
+                                JOYIA_KEYSWITCH_SESSION="1",
+                                KEYSWITCH_CONFIG_DIR=str(tmp_path / "missing"))}
+    for var in ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"):
+        env.pop(var, None)
+    r = subprocess.run([sys.executable, str(ROOT / "bin" / "key_identity.py"), "--probe-claude-cli"],
+                       env=env, capture_output=True, text=True)
+    assert r.returncode != 0 and "KEYSWITCH_CONFIG_DIR" in r.stderr and r.stdout.strip() == ""
+
+
 # --- gateway label store (last-4 only) ------------------------------------------
 
 def _joyia_db(tmp_path):
