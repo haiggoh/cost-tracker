@@ -157,7 +157,7 @@
     "skills/cost-tracker/SKILL.md": "9b15ef9f2198ec1618995a832031af390d32062d51ba432ce9469aa0db09f133"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "6bcdc647a63bce157f578232c6704029e842fa63",
+  "source_commit": "a484be464c48c15910bfa50795c6e1dcb0523510",
   "source_repo": "haiggoh/cost-tracker",
   "transform_version": "1"
 }
