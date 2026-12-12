@@ -2777,8 +2777,15 @@ def key_row_total(data, hint):
 def key_verdict_total(data, hint):
     """The figure a key's CAP verdict is judged on: key_row_total minus the inferred
     (untagged-prefix) part of its ledger slice — shown, never judged (user 2026-12-11). Codex's
-    inferred spend is not in key_row_total, so only the ledger's own subset is subtracted."""
-    return key_row_total(data, hint) - (data.get("by_key_inferred_ledger") or {}).get(hint, 0.0)
+    inferred spend is not in key_row_total, so only the ledger's own subset is subtracted.
+
+    The desktop/Codex transcript ESTIMATE is a guess too (desktop ran 1.66x the gateway on
+    2026-12-12), so where the gateway answers for the key it is left out: the gateway's own
+    figure already holds that spend and is what the callers compare this floor against."""
+    total = key_row_total(data, hint) - (data.get("by_key_inferred_ledger") or {}).get(hint, 0.0)
+    if hint in (data.get("by_key_gateway") or {}):
+        total -= (data.get("by_key_estimated") or {}).get(hint, 0.0)
+    return total
 
 
 def gateway_complete(data):
@@ -3011,7 +3018,8 @@ def render_statusline(data):
                 parts.append(f"{name} ${shown:.2f}")
         # Early-kill warning (Task 9, plan 2026-12-07): >= 2 sessions on the same hint in
         # the last 10 min AND the key's day total within the margin of the cap. The cap
-        # comparison uses the gateway-axis floor only — inferred spend never reaches it.
+        # comparison uses the gateway-axis floor or the gateway's own figure — inferred spend and,
+        # where the gateway answers, the transcript estimate never reach it.
         warn = ""
         rec = data.get("key_recent_sessions") or {}
         margin = data.get("premature_margin_usd")
@@ -3019,7 +3027,9 @@ def render_statusline(data):
             for h in shown_keys:
                 ci2 = caps.get(h)
                 if (ci2 and not ci2.get("approx") and (rec.get(h) or 0) >= 2
-                        and key_verdict_total(data, h) * markup >= float(ci2["cap_usd"]) - margin):
+                        and max(key_verdict_total(data, h) * markup,
+                                (data.get("by_key_gateway") or {}).get(h, 0.0))
+                        >= float(ci2["cap_usd"]) - margin):
                     warn = (" Several sessions are using this key close to its limit, so one "
                             "may be stopped early. Moving one of them to another key would "
                             "avoid that.")

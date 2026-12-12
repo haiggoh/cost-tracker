@@ -2,6 +2,30 @@
 
 ## [Unreleased]
 
+## [0.32.2] — 2026-12-12 — the desktop transcript estimate never decides a cap verdict where the gateway answers
+
+### Fixed — a desktop key no longer reads `CAP REACHED` early
+
+Measured 2026-12-12: the desktop transcript estimate for Joyia-Code3 read $49.34 while the
+gateway's own figure for that key was $29.66 (nothing else used the key in that window), and
+later the same key's estimate ($54.34) sat above the $40 cap the gateway enforces. Token
+dedupe and pricing are not the cause: the same tally agrees with the authoritative ledger to
+within 3% on every CLI session of the day, every desktop record carries a message id, and the
+desktop helper's 60 s credential TTL rules out a stale key.
+
+- **The estimate is a guess, so it no longer decides a verdict where the gateway answers.**
+  `key_verdict_total` now leaves the transcript estimate out for a key the gateway reports a
+  figure for (that figure already holds the desktop and Codex spend). It stays in the key's
+  shown figure and in the verdict where no gateway figure exists (another gateway, a key that
+  may not read `/user/info`). The status line, `report`/`keys` and the panel read the one helper.
+- **The early-kill warning follows the gateway too.** It compares the higher of the floor and
+  the gateway's own figure to the cap, so a desktop-heavy key near its limit still warns.
+
+### Known
+
+- Why the desktop estimate runs high is still unexplained: there is no per-request oracle (the
+  OTel sink was last written 2026-11-30) and the gateway reader only has per-key totals.
+
 ## [0.32.1] — 2026-12-12 — today keeps the gateway's per-key figures through the day
 
 ### Fixed — a desktop session keeps today's gateway figures after the live answer goes stale
