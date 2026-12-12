@@ -1513,6 +1513,11 @@ def compute():
     # rendered once, then a later SessionEnd hook ran anyway): keeping its reconstructed line would
     # double-count it AND let the wording name a session whose cost is already authoritative.
     recon_lines = {sid: v for sid, v in recon_lines.items() if sid not in ledger}
+    # ...and a line yields to its LIVE transcript: the line exists to survive the transcript's
+    # deletion, but a resumed session (desktop) keeps running after its SessionEnd snapshot, and
+    # the line carries no key — the transcript is current and lands on the paying key (2026-12-11).
+    live = {_session_id_of(p) for p in paths}
+    recon_lines = {sid: v for sid, v in recon_lines.items() if sid not in live}
     uncovered = [p for p in paths
                  if _session_id_of(p) not in ledger and _session_id_of(p) not in recon_lines]
     # LOCAL-lane sessions are skipped: their transcripts carry spoofed cloud ids for free
