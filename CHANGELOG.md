@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.30.7] — 2026-12-12 — review findings: ct-door without HOME, panel reset label, rate-limits temp file
+
 ### Fixed — from a per-release review of 0.30.1–0.30.6 (2026-12-12)
 
 - `bin/ct-door`: with no Python on the machine and `HOME` unset (a stripped hook
