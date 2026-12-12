@@ -12,12 +12,20 @@ tally_line() {  # $1 = cap.json contents ("" = nothing learned), $2 = ANTHROPIC_
   cfgdir="$TMP/ct-config-$$-$RANDOM"
   mkdir -p "$cfgdir"
   if [ -n "$1" ]; then printf '%s\n' "$1" > "$cfgdir/cap.json"; fi
+  # 0.32.3: the session key resolves through key_identity.probe_claude_cli now, and the
+  # probe only tags keys on a REGISTERED gateway host — so this fixture registers
+  # gw.example.test (key_identity's allowlist reads the same registry) and carries a fake
+  # API key, keeping the cap-line assertions on the per-key path they were written for.
+  printf '{"providers":{"test-gw":{"hosts":["gw.example.test"]}}}\n' > "$cfgdir/providers.json"
   # every -u BEFORE the first VAR=: env stops parsing options at an assignment
   env -u ANTHROPIC_AUTH_TOKEN -u COST_TRACKER_MARKUP -u COST_TRACKER_FEE \
   -u COST_TRACKER_CAP_USD -u BUDGET_TALLY_CAP_USD \
-  ANTHROPIC_API_KEY="${TALLY_API_KEY-}" \
+  -u CLAUDE_CODE_ENTRYPOINT -u JOYIA_KEYSWITCH_SESSION -u KEYSWITCH_CONFIG_DIR \
+  -u COST_TRACKER_DESKTOP_CONFIG_LIBRARY -u COST_TRACKER_JOYIA_HOME \
+  ANTHROPIC_API_KEY="${TALLY_API_KEY-sk-test-00000000abcd}" \
   ANTHROPIC_BASE_URL="${2-https://gw.example.test}" \
   COST_TRACKER_CONFIG_DIR="$cfgdir" \
+  COST_TRACKER_PROVIDERS="$cfgdir/providers.json" \
   BUDGET_TALLY_LEDGER_DIR="$TMP/mk-ledger" \
   BUDGET_TALLY_TODAY="2026-09-10" \
   BUDGET_TALLY_PROJECTS_DIR="$TMP/empty-projects" \
@@ -76,6 +84,14 @@ contains "fee+gap: headline = 32.43 x 1.05 x 1.1" "$both" '≈ $37.46 of $40 cap
 contains "fee+gap: the fee step shows the billed figure" "$both" 'fee 1.05 (set by hand) = $34.05'
 nogap="$(COST_TRACKER_APPLY_GAP=0 tally_line "{\"contract\":1,$CAP,\"gap\":{\"factor\":1.1,\"n_days\":7}}")"
 lacks "gap: COST_TRACKER_APPLY_GAP=0 removes the projection" "$nogap" 'measured gap'
+
+# 0.32.3: a per-key cap whose session key cannot be resolved gives NO cap verdict — the line
+# says "key unknown" with no denominator and no percentage, because the all-keys aggregate is
+# not this key's verdict (the 439% false alarm) and a per-key % would be fake.
+nohint="$(TALLY_API_KEY= tally_line "{\"contract\":1,$CAP}")"
+contains "unknown key: the line says key unknown" "$nohint" 'key unknown, no cap verdict'
+lacks "unknown key: no percentage of the cap" "$nohint" 'of daily cap'
+lacks "unknown key: no cap denominator" "$nohint" 'of $40 cap'
 
 # THE DISCRIMINANT for strangers: a direct Anthropic connection never sees a $40 it does not
 # have — neither the old hard default nor this machine's learned gateway cap.
