@@ -124,7 +124,7 @@
     }
   ],
   "files": {
-    ".claude-plugin/plugin.json": "7ba8a3cbad15e756b02f703ff60ddde906c68f7f2054c206bb72b4c160a205ac",
+    ".claude-plugin/plugin.json": "b559145100291da93d47a6545f0c0dd4420ea796928c255c17366c914399ed3f",
     "commands/cost-today.md": "36018b49f7f931f95f830e42cf7ee5088db379ea6b9e0f61d2a3cb1ff5f9d211",
     "docs/history-and-incidents.md": "e7624dbf940eec702e8d46aa9b38c6eb2d6bf31de4fd55f382dbf542b742319a",
     "hooks/cost-panel-register.tsx": "4f611a1ce2f9ab3cb09d25a94bd248ed5b49a1f41e75bbf0dedb5585de22f7f0",
@@ -144,7 +144,7 @@
     "scripts/_vendor/tomli/tomli/py.typed": "f0f8f2675695a10a5156fb7bd66bafbaae6a13e8d315990af862c792175e6e67",
     "scripts/budget-tally.py": "748374971369ab1844dcf94f22cc21f593206037844347afe224f15560c100e0",
     "scripts/cost-tracker": "072bb23528e71f221680754dd6e3c845a9750449f9329a481a2e1c7fd5c3cbd5",
-    "scripts/cost-tracker.py": "e39f20bc97b5d29cfd850fdb172afcac7ae714b1090f91fcf7b41785e39dba76",
+    "scripts/cost-tracker.py": "ca866f6a0e373682ecaae3c579313c8a00912a8da4dcf2b644c05e6e43ae628b",
     "scripts/cost_connection.py": "d702a0c4b4a47811746a7b007789aadebd69d9a2cfb939289d7bf1016fc31361",
     "scripts/cost_tracker_menu.py": "97dcceddc283bfee2a3a2f75570fa4b5d6a081ae16086961498e65b919512c95",
     "scripts/ct-door": "f38af23feb03304d9ce9166f5b9a5b4b6329b177cbafe500bedc4addf1d46ec1",

@@ -276,6 +276,52 @@ def test_codex_inferred_is_never_subtracted_from_a_total_it_is_not_in(tmp_path):
     assert any("CAP REACHED" in r for r in ct.render_key_rows(data))
 
 
+def _desktop_day(ledger, estimated, gateway=None):
+    d = _inferred_day(real=ledger, inferred=0.0)
+    d["by_key_estimated"] = {"aaaa": estimated}
+    if gateway is not None:
+        d["by_key_gateway"] = {"aaaa": gateway}
+    return d
+
+
+# 2026-12-12: the desktop transcript estimate ran 1.66x the gateway's own figure (Joyia-Code3 est
+# $49.34 vs gateway $29.66, nothing else on the key; dedupe and pricing proven against the CLI
+# ledger to within 3%). It is a guess like the inferred part: where the gateway answers for the key
+# its figure — which already holds the desktop and Codex spend — decides the verdict.
+def test_desktop_estimate_never_decides_the_verdict_when_the_gateway_answers(tmp_path, monkeypatch):
+    ct, _ = _load(tmp_path)
+    monkeypatch.setenv("COST_TRACKER_STATUSLINE_KEYS", "all")
+    data = _desktop_day(ledger=5.0, estimated=40.0, gateway=20.0)
+    assert ct.key_row_total(data, "aaaa") == pytest.approx(45.0)        # still SHOWN in the figure
+    assert ct.key_verdict_total(data, "aaaa") == pytest.approx(5.0)
+    assert "CAP REACHED" not in ct.render_statusline(data)
+    assert not any("CAP REACHED" in r for r in ct.render_key_rows(data))
+    # the gateway itself over the cap is still the verdict
+    over = _desktop_day(ledger=5.0, estimated=40.0, gateway=41.0)
+    assert "CAP REACHED" in ct.render_statusline(over)
+    assert any("CAP REACHED" in r for r in ct.render_key_rows(over))
+
+
+def test_desktop_estimate_still_counts_where_no_gateway_figure_exists(tmp_path, monkeypatch):
+    ct, _ = _load(tmp_path)
+    monkeypatch.setenv("COST_TRACKER_STATUSLINE_KEYS", "all")
+    data = _desktop_day(ledger=5.0, estimated=40.0)                      # another gateway, no /user/info
+    assert ct.key_verdict_total(data, "aaaa") == pytest.approx(45.0)
+    assert "CAP REACHED" in ct.render_statusline(data)
+    assert any("CAP REACHED" in r for r in ct.render_key_rows(data))
+
+
+def test_early_kill_warning_follows_the_gateway_figure_when_the_estimate_is_left_out(tmp_path, monkeypatch):
+    ct, _ = _load(tmp_path)
+    monkeypatch.setenv("COST_TRACKER_STATUSLINE_KEYS", "all")
+    near = _desktop_day(ledger=5.0, estimated=30.0, gateway=38.5)
+    near.update(key_recent_sessions={"aaaa": 2}, premature_margin_usd=3.0)
+    assert "Several sessions are using this key close to its limit" in ct.render_statusline(near)
+    far = _desktop_day(ledger=5.0, estimated=30.0, gateway=20.0)
+    far.update(key_recent_sessions={"aaaa": 2}, premature_margin_usd=3.0)
+    assert "Several sessions" not in ct.render_statusline(far)
+
+
 def test_fast_path_splits_resumed_session_across_keys(tmp_path):
     """A session resumed under a NEW key: its ledger file holds only the last render
     (k=bbbb), but history shows $10 billed under aaaa before the switch. The fast
