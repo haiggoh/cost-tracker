@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.32.0] — 2026-12-12 — the gateway's own per-key figure is shown, and kept per day
+
 ### Fixed — the gateway's own per-key figure is shown, and it outlives its window
 
 - **"no key known" booked a key's whole day.** On 2026-12-12, $50.76 of Claude Desktop spend
