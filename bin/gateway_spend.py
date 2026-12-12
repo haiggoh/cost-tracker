@@ -30,7 +30,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 # shortcut: a cached figure older than this is dropped, not shown — it would understate a key
@@ -141,12 +141,74 @@ def read_cache():
         return {}
 
 
-def _write_cache(cache):
+def _write_json(path, doc):
     os.makedirs(config_dir(), exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=config_dir(), prefix=".gateway-spend.", suffix=".tmp")
+    fd, tmp = tempfile.mkstemp(dir=config_dir(), prefix="." + os.path.basename(path) + ".", suffix=".tmp")
     with os.fdopen(fd, "w") as f:
-        json.dump(cache, f, indent=2, sort_keys=True)
-    os.replace(tmp, cache_path())
+        json.dump(doc, f, indent=2, sort_keys=True)
+    os.replace(tmp, path)
+
+
+def _write_cache(cache):
+    _write_json(cache_path(), cache)
+
+
+# The cache holds only the CURRENT window; the next day's first fetch overwrites it. Each key's
+# newest figure is also filed under the UTC day its window covers, so a past day keeps the
+# gateway's own per-key $ (2026-12-12: $50.76 of desktop spend had no key, the gateway knew it).
+DAYS_CONTRACT = 1
+
+
+def days_path():
+    return os.path.join(config_dir(), "gateway-days.json")
+
+
+def _window_day(reset_at):
+    """The UTC day a 24 h window covers (the day its reset ends), or None."""
+    ts = _ts(reset_at)
+    return None if ts is None else datetime.fromtimestamp(ts - 1, timezone.utc).date().isoformat()
+
+
+def read_days():
+    """{day: {hint: {"spend_usd", "fetched_at"}}}; {} when absent, unreadable or another contract."""
+    try:
+        with open(days_path()) as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(doc, dict) or doc.get("contract") != DAYS_CONTRACT:
+        return {}
+    days = doc.get("days")
+    return days if isinstance(days, dict) else {}
+
+
+def record_days(keys, fetched_at):
+    """File each key's figure under its window's day; a newer fetch replaces an older one."""
+    days = read_days()
+    changed = False
+    for h, k in keys.items():
+        day = _window_day(k.get("reset_at"))
+        if day is None:
+            continue
+        slot = days.setdefault(day, {})
+        cur = slot.get(h)
+        if not isinstance(cur, dict) or float(cur.get("fetched_at", 0)) <= fetched_at:
+            slot[h] = {"spend_usd": k["spend_usd"], "fetched_at": fetched_at}
+            changed = True
+    if changed:
+        _write_json(days_path(), {"contract": DAYS_CONTRACT, "days": days})
+
+
+def day_key_spend(day):
+    """({hint: gateway $}, newest fetched_at) last filed for UTC `day`; ({}, None) when none.
+    A FLOOR: spend after the day's last fetch is not in it."""
+    slot = read_days().get(day)
+    if not isinstance(slot, dict):
+        return {}, None
+    out = {h: float(v["spend_usd"]) for h, v in slot.items()
+           if isinstance(v, dict) and isinstance(v.get("spend_usd"), (int, float))}
+    at = max((float(v.get("fetched_at", 0)) for v in slot.values() if isinstance(v, dict)), default=None)
+    return out, at
 
 
 def _why(doc):
@@ -197,6 +259,11 @@ def refresh(env=None, force=False):
     entry["checked_at"] = now
     cache[host] = entry
     _write_cache(cache)
+    if keys:
+        try:
+            record_days(keys, now)
+        except (OSError, ValueError, KeyError, TypeError):
+            pass                 # the history is best-effort; the live cache is already written
     return entry
 
 

@@ -260,3 +260,72 @@ def test_a_new_200_shape_names_its_field_names_only(gs):
     why = gs._why({"data": {"keys": []}, "user_id": "someone@example.test"})
     assert why == "unexpected /user/info answer (fields: data, user_id)"
     assert "someone" not in why
+
+
+# --- 0.32 (2026-12-12): the gateway's per-key figure survives its window, and is shown -------
+# Live: $50.76 of desktop spend had no key while the gateway knew every key's own figure
+# (Code3 $40.05, Code4 $40.04); the next day's first fetch would have overwritten them.
+
+def test_each_fetch_files_its_figures_under_the_window_day(gs, monkeypatch):
+    monkeypatch.setattr(gs, "_fetch", lambda url, env: USER_INFO)      # window resets 12-11 00:00
+    gs.refresh(force=True)
+    fig, at = gs.day_key_spend("2026-12-10")
+    assert fig == {"3quw": 32.21, "6fWQ": 5.05} and at is not None
+    assert gs.day_key_spend("2026-12-11") == ({}, None)
+    later = dict(USER_INFO, keys=[_entry("sk-...3quw", 39.0)])
+    monkeypatch.setattr(gs, "_fetch", lambda url, env: later)
+    gs.refresh(force=True)
+    fig, _ = gs.day_key_spend("2026-12-10")
+    assert fig == {"3quw": 39.0, "6fWQ": 5.05}           # newer replaces; an absent key stays
+
+
+def test_a_failed_fetch_files_nothing(gs, monkeypatch):
+    monkeypatch.setattr(gs, "_fetch", lambda url, env: None)
+    gs.refresh(force=True)
+    assert not os.path.exists(gs.days_path())
+
+
+def _past_day_ct(tmp_path, monkeypatch, filed):
+    monkeypatch.setenv("COST_TRACKER_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gw.example.test")
+    monkeypatch.setenv("COST_TRACKER_NO_SPAWN", "1")
+    ct, _ = load_ct(tmp_path)
+    gs = ct._gateway_spend()
+    for day, keys in filed.items():
+        gs.record_days({h: {"spend_usd": v, "reset_at": day + "T23:59:59+00:00"} for h, v in keys.items()},
+                       time.time())
+    return ct
+
+
+def test_a_past_day_reads_the_figures_kept_for_it(tmp_path, monkeypatch):
+    ct = _past_day_ct(tmp_path, monkeypatch, {"2026-12-01": {"6fWQ": 40.05, "3quw": 12.0}})
+    data = ct.collect(days=["2026-12-01"], fast=True)
+    assert data["by_key_gateway"] == {"3quw": 12.0, "6fWQ": 40.05}
+    assert set(data["gateway_as_of"]) == {"2026-12-01"}
+    assert any("last answer of the day" in r for r in ct.render_key_rows(data))
+
+
+def test_a_day_without_figures_blanks_the_whole_period_and_says_which(tmp_path, monkeypatch):
+    ct = _past_day_ct(tmp_path, monkeypatch, {"2026-12-01": {"6fWQ": 40.05}})
+    data = ct.collect(days=["2026-12-01", "2026-12-02"], fast=True)
+    assert data["by_key_gateway"] == {}
+    assert data["gateway_error"] == "no gateway figures kept for 2026-12-02"
+
+
+def test_gateway_complete_needs_a_figure_for_every_spending_key(tmp_path):
+    ct, _ = load_ct(tmp_path)
+    assert ct.gateway_complete(_rows_data(by_key_gateway={"3quw": 22.5}))
+    assert not ct.gateway_complete(_rows_data(by_key={"3quw": 20.0, "HzPw": 3.0},
+                                              by_key_gateway={"3quw": 22.5}))
+    assert ct.gateway_complete(_rows_data(by_key={"3quw": 20.0, "HzPw": 0.001},
+                                          by_key_gateway={"3quw": 22.5}))   # under half a cent
+    assert not ct.gateway_complete(_rows_data())                             # no gateway at all
+
+
+def test_no_key_line_is_dropped_only_when_the_gateway_holds_every_key(tmp_path):
+    ct, _ = load_ct(tmp_path)
+    nokey = dict(estimated_no_key_usd=45.0)
+    assert any("no key known" in r for r in ct.render_key_rows(_rows_data(**nokey)))
+    rows = ct.render_key_rows(_rows_data(by_key_gateway={"3quw": 22.5, "6fWQ": 40.05}, **nokey))
+    assert not any("no key known" in r for r in rows), rows
+    assert any("gateway $40.05" in r for r in rows), rows    # the key the floor never saw has a row

@@ -30,6 +30,8 @@ export interface Statusline {
   by_key_estimated?: Record<string, number>;
   /** the gateway's OWN spend for today's window, already gateway $ (absent before 0.29) */
   by_key_gateway?: Record<string, number>;
+  /** cost-tracker's gateway_complete: the gateway's figures hold every key's spend (absent before 0.32) */
+  gateway_complete?: boolean;
   key_caps: Record<string, KeyCap>;
   key_labels: Record<string, string>;
   key_refusals: Record<string, KeyRefusal>;
@@ -156,10 +158,14 @@ export function panelRows(reply: Reply): PanelRow[] {
   const keys = new Set([...Object.keys(s.by_key), ...Object.keys(s.by_key_inferred), ...Object.keys(estimated),
     ...Object.keys(gateway)]);
   // = cost-tracker's key_row_total: ledger slice + transcript estimate, one figure per key everywhere
-  const spend = (h: string) => ((s.by_key[h] ?? 0) + (estimated[h] ?? 0)) * s.markup;
+  const floorSpend = (h: string) => ((s.by_key[h] ?? 0) + (estimated[h] ?? 0)) * s.markup;
   const name = (h: string) => s.key_short_labels?.[h] || s.key_labels[h] || h;
-  // the gateway sum is the dashboard's figure — only honest when no spending key lacks one
-  const gwComplete = Object.keys(gateway).length > 0 && [...keys].every(h => spend(h) <= HALF_CENT || h in gateway);
+  // the gateway's figures are shown only when they hold every key's spend — cost-tracker decides
+  // (gateway_complete); an older CLI without the field gets the same rule computed here
+  const gwComplete = s.gateway_complete
+    ?? (Object.keys(gateway).length > 0 && [...keys].every(h => floorSpend(h) <= HALF_CENT || h in gateway));
+  // 2026-12-12: the floor booked $50.76 to no key while the gateway had every key's own figure
+  const spend = (h: string) => (gwComplete ? gateway[h] ?? 0 : floorSpend(h));
   const gwSum = Object.values(gateway).reduce((a, v) => a + v, 0);
   // caps are per key, so the all-keys total is never divided by one of them
   const total = `today ${usd(s.billed_usd)} all keys${gwComplete ? ` · gateway ${usd(gwSum)}` : ""}`;
@@ -180,11 +186,12 @@ export function panelRows(reply: Reply): PanelRow[] {
     const premature = ref?.premature === true;
     const gw = gateway[cur];
     // the gateway's own figure decides; the floor (inferred excluded) still can when the gateway lags (= the CLI)
-    const floor = s.by_key_verdict?.[cur] === undefined ? shown : s.by_key_verdict[cur] * s.markup;
+    const floor = s.by_key_verdict?.[cur] === undefined ? floorSpend(cur) : s.by_key_verdict[cur] * s.markup;
     const judged = gw === undefined ? floor : Math.max(floor, gw);
     const reached = !premature && (ref !== undefined || (cap !== undefined && !cap.approx && judged >= cap.cap_usd));
-    const est = (estimated[cur] ?? 0) * s.markup;
-    const inferred = (s.by_key_inferred[cur] ?? 0) * s.markup;
+    // the est./inferred notes describe the floor; a gateway figure has no such parts
+    const est = gwComplete ? 0 : (estimated[cur] ?? 0) * s.markup;
+    const inferred = gwComplete ? 0 : (s.by_key_inferred[cur] ?? 0) * s.markup;
     const verdict = [{ on: reached, text: " CAP REACHED" }, { on: premature, text: " early refusal" }]
       .find(v => v.on)?.text ?? "";
     const parts = [

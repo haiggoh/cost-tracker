@@ -69,7 +69,8 @@ test("the others line: every other key and unattributed, biggest first, no cap v
 });
 
 test("CAP REACHED on the current key comes from max(floor, gateway)", () => {
-  const t = rowsOf({ ...cur, by_key: { YxHg: 20 }, by_key_inferred: {}, by_key_gateway: { YxHg: 40.5 } }); // floor $22.00
+  const t = rowsOf({ ...cur, by_key: { YxHg: 20 }, by_key_inferred: {}, by_key_gateway: { YxHg: 40.5 },
+    gateway_complete: false }); // floor $22.00 shown; the gateway's $40.50 still decides the verdict
   assert.match(t[0], /^▸ key-M4m \$22\.00\/\$40 CAP REACHED · today/);
   assert.equal(panelRows({ data: { ...cur, by_key: { YxHg: 20 }, by_key_gateway: { YxHg: 40.5 } } })[0].bold, true);
 });
@@ -87,6 +88,18 @@ test("every spending key has a gateway figure -> the total carries the gateway s
   const all = rowsOf({ ...cur, by_key_gateway: { YxHg: 40.5, "6fWQ": 1.7 } });
   assert.match(all[0], / · today \$12\.50 all keys · gateway \$42\.20$/);
   assert.doesNotMatch(rowsOf({ ...cur, by_key_gateway: { YxHg: 40.5 } })[0], /gateway \$/);
+});
+
+test("gateway_complete: every key shows the gateway's own figure, even one the floor never saw", () => {
+  // 2026-12-12: the floor booked Code3's whole day to no key while the gateway had $40.05 for it
+  const gw = { ...cur, gateway_complete: true, by_key_gateway: { YxHg: 25.05, "6fWQ": 40.05 } };
+  const t = rowsOf(gw);
+  assert.equal(t[0], "▸ key-M4m $25.05/$40 · today $12.50 all keys · gateway $65.10");
+  assert.equal(t[1], "  others: key3 $40.05");
+  // not complete: the floor as before, the gateway still judges the current key's cap
+  const floor = rowsOf({ ...gw, gateway_complete: false });
+  assert.match(floor[0], /^▸ key-M4m \$11\.00\/\$40 \(≈\$2\.20 inferred\)/);
+  assert.equal(floor[1], "  others: key3 $1.65");
 });
 
 test("the current key shows even at $0.00; a sub-half-cent other key is left out", () => {

@@ -1950,16 +1950,33 @@ def collect(period="today", since=None, fast=False, days=None, ndays=None,
     # never the network here. Only for today: the gateway reports the current window alone.
     by_key_gateway = {}
     gateway_error = None
-    if sorted(days) == [TODAY]:
-        try:
-            gs = _gateway_spend()
+    gateway_as_of = None
+    try:
+        gs = _gateway_spend()
+        if TODAY in days:
             by_key_gateway = {h: v for h, v in gs.key_spend(
                 today_reset_after=TODAY + "T23:59:59+00:00").items() if v > 0}
             # no figures: say why (a key limited to llm_api_routes may not read /user/info),
             # so a missing gateway column is never silent
             gateway_error = None if by_key_gateway else gs.last_error()
-        except Exception:
-            by_key_gateway = {}
+        # past days: the figures the gateway last reported for each (a floor: spend after a
+        # day's last fetch is not in it). A day with none blanks the column — a partial sum
+        # would read as the whole period.
+        past = sorted(d for d in days if d != TODAY)
+        if past and (by_key_gateway or TODAY not in days):
+            got = {d: gs.day_key_spend(d) for d in past}
+            missing = [d for d, (fig, _at) in got.items() if not fig]
+            if missing:
+                by_key_gateway = {}
+                gateway_error = "no gateway figures kept for " + ", ".join(missing)
+            else:
+                for fig, _at in got.values():
+                    for h, v in fig.items():
+                        by_key_gateway[h] = by_key_gateway.get(h, 0.0) + v
+                by_key_gateway = {h: v for h, v in by_key_gateway.items() if v > 0}
+                gateway_as_of = {d: at for d, (_fig, at) in got.items()}
+    except Exception:
+        by_key_gateway = {}
     for h in by_key_gateway:
         by_key.setdefault(h, 0.0)
     local_sessions = [sid for sid, s in sessions.items() if s["axis"] == "local"]
@@ -2109,6 +2126,7 @@ def collect(period="today", since=None, fast=False, days=None, ndays=None,
         "by_key_inferred_ledger": {h: round(v, 4) for h, v in sorted(by_key_inferred.items())},
         "by_key_estimated": {h: round(v, 4) for h, v in sorted(by_key_estimated.items())},
         "by_key_gateway": {h: round(v, 4) for h, v in sorted(by_key_gateway.items())},
+        "gateway_as_of": gateway_as_of,
         "gateway_error": gateway_error,
         "unattributed_usd": round(unattributed, 4),
         "key_caps": key_caps,
@@ -2756,6 +2774,19 @@ def key_verdict_total(data, hint):
     return key_row_total(data, hint) - (data.get("by_key_inferred_ledger") or {}).get(hint, 0.0)
 
 
+def gateway_complete(data):
+    """True when the gateway reported a figure for every key that spent anything here: its
+    per-key $ then already holds all of it, the no-key estimate included. The panel and the
+    CLI both read this, so they cannot disagree on when the gateway figure is shown."""
+    gw = data.get("by_key_gateway") or {}
+    markup = float(data.get("markup") or MARKUP_IDENTITY)
+    hints = (set(data.get("by_key") or {}) | set(data.get("by_key_estimated") or {})
+             | set(data.get("by_key_inferred") or {}))
+    return bool(gw) and all(h in gw or (key_row_total(data, h)
+                                        + (data.get("by_key_inferred") or {}).get(h, 0.0)) * markup <= 0.005
+                            for h in hints)
+
+
 def render_key_rows(data, indent="  "):
     """Per-key rows shared by `report` and `keys` (0.26.0). Each figure is this machine's
     ledger on the GATEWAY axis (list x markup — the axis the cap and the refusal are on),
@@ -2823,8 +2854,13 @@ def render_key_rows(data, indent="  "):
     if data.get("unattributed_usd"):
         rows.append(f"{indent}  {'unattributed':<18} ${data['unattributed_usd'] * markup:>7.2f}")
     no_key = float(data.get("estimated_no_key_usd") or 0.0) * markup
-    if no_key > 0.005:
+    if no_key > 0.005 and not gateway_complete(data):
         rows.append(f"{indent}  of which no key known ${no_key:.2f} (estimated)")
+    as_of = data.get("gateway_as_of") or {}
+    if as_of and gateway:
+        rows.append(f"{indent}  past days' gateway figures are its last answer of the day (a floor): "
+                    + ", ".join(f"{d} {datetime.fromtimestamp(t, timezone.utc):%H:%MZ}"
+                                for d, t in sorted(as_of.items()) if t))
     return rows
 
 
@@ -4202,6 +4238,7 @@ def main(argv=None):
                                                          for h in hints})
             # the panel judges CAP REACHED on the same figure as the CLI (inferred excluded)
             data["by_key_verdict"] = {h: round(key_verdict_total(data, h), 4) for h in hints}
+            data["gateway_complete"] = gateway_complete(data)
             # (C) rolling windows for subscription / apps-gateway users, and the status line's own
             # segment for setups with no per-key data — the panel shows those instead of keys
             data["rate_limits"] = read_rate_limits()

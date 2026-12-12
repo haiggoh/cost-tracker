@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Fixed — the gateway's own per-key figure is shown, and it outlives its window
+
+- **"no key known" booked a key's whole day.** On 2026-12-12, $50.76 of Claude Desktop spend
+  had no key, because the key-switch log only began at 03:02Z. The gateway had every key's own
+  figure all along: Code3 $40.05, Code4 $40.04, with totals within 0.9% of ours.
+  `gateway_complete` (one rule, read by both the panel and the CLI) is true when the gateway
+  reported a figure for every key that spent anything here. The panel then shows the gateway's
+  figure per key, and the CLI drops the "no key known" line, because that spend is inside the
+  gateway figures. Without a complete gateway answer, both show the floor as before.
+- **Past days keep the gateway's per-key figures.** `bin/gateway_spend.py` files each key's
+  newest figure under the UTC day its window covers (`gateway-days.json`), so the next day's
+  first fetch no longer erases it. A past day is a floor (spend after its last fetch is not in
+  it), and its time is printed. A period with a day that has no record shows no gateway column
+  and names the day, so a partial sum never reads as the whole period.
+
 ## [0.31.2] — 2026-12-12 — the desktop app's Code tab knows its key
 
 ### Fixed — the desktop app's Code tab knows its key
