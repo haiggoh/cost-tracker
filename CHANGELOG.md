@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [0.30.9] — 2026-12-12 — review nits: uv finds any Python >=3.9, door test names a sandbox refusal, keyswitch-dir behaviour pinned
+## [0.31.1] — 2026-12-12 — review nits: uv finds any Python >=3.9 and its found path is ok-checked, door test names a sandbox refusal, keyswitch-dir behaviour pinned
 
 ### Fixed — remaining nits from the 0.30.1–0.30.6 review
 
