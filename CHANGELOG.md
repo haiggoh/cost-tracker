@@ -1,9 +1,9 @@
 # Changelog
 
-## [Unreleased]
+## [0.33.5] — 2026-12-13 — live_key_for_session: the key a long-lived desktop process actually bills
 
 ### Fixed
-- **`key_identity.py` gained `live_key_for_session(env, session_id)`** — the key a long-lived Desktop 3P process actually bills. A Code-tab process keeps the credential it was spawned with (measured 2026-12-13), so the applied config's key only describes processes started after it was applied; right after an on-the-fly keyswitch the probe named the new key while the running app still spent the old one, which free-agents' superseded-notice read as a false "new key" recovery (cancelling takeover holds, standing down the live successor). The keyswitch basis now answers from the switch timeline covering the session's process start; the static-key basis refuses applied entries newer than the process; CLI helper launches and token-env probes are unchanged; an unknown start keeps the legacy probe. 7 new tests, two mutations proven red; 681 tests green on py3.14 and py3.15; `portable/` rebuilt.
+- **`key_identity.py` gained `live_key_for_session(env, session_id)`** — the key a long-lived Desktop 3P process actually bills. A Code-tab process keeps the credential it was spawned with (measured 2026-12-13), so the applied config's key only describes processes started after it was applied; right after an on-the-fly keyswitch the probe named the new key while the running app still spent the old one, which free-agents' superseded-notice read as a false "new key" recovery (cancelling takeover holds, standing down the live successor). The keyswitch basis now answers from the switch timeline covering the session's process start (a covering period with an unknown label is unreadable, never an older key); the static-key basis refuses entries applied after the process start — the apply moment is `max(_meta.json, entry)` mtime, so a switch to a previously-created profile is caught too; CLI helper launches and token-env probes are unchanged; an unknown start keeps the legacy probe. `probe_claude_cli`'s desktop branch passes the switch timeline through. 10 new tests, three mutations proven red; 684 tests green on py3.14 and py3.15; two independent QC dispatches reviewed the diffs; `portable/` rebuilt.
 
 ## [0.33.4] — 2026-12-13 — records from an unlogged earlier process stay unattributed
 
