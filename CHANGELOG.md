@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.33.6] — 2026-12-13 — budget-tally's continued-in scan reads only today's sessions
+
+### Fixed — the SessionStart hook no longer walks every transcript on the machine
+
+- Profiled 2026-12-13: `_find_continued_in_pairs()` walked all of `~/.claude/projects` (~10k dirs,
+  ~3 GB / 3,150 transcripts, read to EOF) on every hook run — ~22 s of the hook's 25 s warm runtime —
+  though its only caller `_dedupe_rewind_pairs()` keeps just the pairs whose BOTH ends are in today's
+  ledger. The hook was killed at its 10 s timeout in 38% of CLI and 60% of desktop sessions, so its
+  cap warning never printed. The scan now takes the candidate session ids and opens only those
+  transcripts (a handful per day); the file holding a continued-in record always belongs to one end
+  of the pair and both ends are in the caller's set, so no used pair is lost (independently reviewed
+  by a validator dispatch, verdict SHIP).
+- New `tests/test_budget_tally_continued_scan.py`: red on the old code (201 fixture transcripts
+  opened), green after the fix, and red again when the candidate argument is dropped
+  (mutation-checked). Full suite: 689 passed. `portable/` rebuilt (`build-portable.py --check` clean).
+
 ## [0.33.5] — 2026-12-13 — live_key_for_session: the key a long-lived desktop process actually bills
 
 ### Fixed
