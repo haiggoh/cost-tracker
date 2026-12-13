@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.33.1] — 2026-12-13 — a $0 gateway figure is an answer, not a missing one
+
 ### Fixed — a key the gateway reports at $0 no longer blanks the gateway view
 
 - `collect()` kept only gateway figures above zero, so a key the gateway reported at exactly
