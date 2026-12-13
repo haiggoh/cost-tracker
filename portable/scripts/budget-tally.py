@@ -1736,11 +1736,19 @@ def format_line(total, pct, remaining, unknown_models, session_scope,
     if unknown_models:
         note = f" (unpriced model(s) excluded: {', '.join(sorted(unknown_models))})"
     key_note = ""
-    if CAP_IS_PER_KEY and LAST_BY_KEY:
+    if CAP_IS_PER_KEY and (LAST_BY_KEY or LAST_EST_BY_KEY):
+        # The figure is THIS key's slice (compute()), so the label says so — never the callers'
+        # all-sessions wording (live 2026-12-13: "all sessions …" over k4vA's slice).
+        session_scope = f"key {_hint_display(CURRENT_KEY_HINT)}"
+        # Each key's ledger slice PLUS its desktop estimate, as in its cap figure; a $0 other key
+        # is noise and dropped, the current key always shown.
+        per_key = {h: LAST_BY_KEY.get(h, 0.0) + LAST_EST_BY_KEY.get(h, 0.0)
+                   for h in set(LAST_BY_KEY) | set(LAST_EST_BY_KEY)}
         # the inferred part is named, as on the status line: it is in the key's figure, not its cap verdict
         rows = [f"{_hint_display(h)} ${amt:.2f}"
                 + (f" (≈${LAST_INFERRED_BY_KEY[h]:.2f} inferred)" if LAST_INFERRED_BY_KEY.get(h, 0) > 0.005 else "")
-                for h, amt in sorted(LAST_BY_KEY.items(), key=lambda kv: -kv[1])]
+                for h, amt in sorted(per_key.items(), key=lambda kv: -kv[1])
+                if amt > 0.005 or h == CURRENT_KEY_HINT]
         if LAST_UNATTRIBUTED > 0:
             rows.append(f"unattributed ${LAST_UNATTRIBUTED:.2f}")
         key_note = " — keys today: " + ", ".join(rows)

@@ -28,6 +28,19 @@
 - The suite no longer inherits a Claude Desktop session's identity (`CLAUDE_CODE_ENTRYPOINT`,
   `KEYSWITCH_CONFIG_DIR`), so no test can reach the real desktop config or credential helper.
 
+## [0.32.4] — 2026-12-13 — fix(budget-tally): the per-key warning names its key and lists the estimated key
+
+### Fixed — the per-key warning says it is per-key, and lists the key that is paying
+
+0.32.3 made the figure THIS key's slice, but the line still read "today's spend (all sessions
+with an entry today)", and "keys today:" listed only ledger rows. A Desktop session whose spend
+was all transcript estimate (live 2026-12-13) showed `keys today: sk-...YxHg $0.00` and never
+the key paying. Now, whenever the per-key slice is used: the scope reads `key sk-...<hint>`; each
+row is that key's ledger + Desktop estimate (the same sum its cap figure uses); and other keys at
+$0 are dropped (the current key is always shown). With no key attribution at all, the aggregate
+keeps its "all sessions" label. Tests: 2 new (one a planted positive), 4 mutations red;
+663/663 on py3.14 and 3.15.
+
 ## [0.32.3] — 2026-12-13 — fix(sessionstart): resolve the paying key through key_identity on Desktop 3P
 
 ### Fixed — the SessionStart cap warning measures THIS session's key on Desktop 3P
