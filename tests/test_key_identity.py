@@ -571,7 +571,9 @@ def test_probe_claude_cli_desktop_session_uses_the_desktop_key(tmp_path):
     ki = load_ki()
     ki.joyia_labels = lambda joyia_home=None, env=None: {"6fWQ": "Joyia-Code3", "k4vA": "Joyia-Code"}
     out = ki.probe_claude_cli(_desktop_session(tmp_path))
-    assert out == {"app": "claude-code", "host": GW, "hint": "6fWQ", "basis": "keyswitch-state"}
+    mtime = (tmp_path / "keyswitch" / "state-desktop").stat().st_mtime
+    assert out == {"app": "claude-code", "host": GW, "hint": "6fWQ", "basis": "keyswitch-state",
+                   "periods": [(mtime, "6fWQ")]}
 
 
 def test_probe_claude_cli_desktop_needs_entrypoint_and_the_same_gateway(tmp_path):
@@ -624,3 +626,97 @@ def test_process_starts_without_a_registry_and_with_a_bad_override(tmp_path):
     assert ki.process_starts(_cfg(tmp_path), env) == {}
     with pytest.raises(ValueError, match="COST_TRACKER_SESSIONS_DIR"):
         ki.record_process_starts(_cfg(tmp_path), _env(tmp_path, COST_TRACKER_SESSIONS_DIR=str(tmp_path / "nope")))
+
+
+# --- 2026-12-13 (K10 guard): a long-lived desktop process bills its SPAWN-TIME key -------------
+# The applied config's keyswitch state (or a swapped static entry) only describes processes
+# started after it was applied; the guard answers PER SESSION from the switch timeline and the
+# process-start log, never from the state alone. Scenario (live 2026-12-13): a keyswitch applied
+# a new key while the app kept running; the probe named the NEW key, the revival classifier read
+# a false "recovered (new key)" and cancelled the takeover hold while the app was still walled.
+
+def test_live_key_returns_the_spawn_time_key_not_the_state(tmp_path):
+    ki = load_ki()
+    ki.joyia_labels = lambda joyia_home=None, env=None: {"6fWQ": "Joyia-Code3", "k4vA": "Joyia-Code"}
+    env = _desktop_session(tmp_path)                       # state-desktop: Joyia-Code3 (6fWQ) NOW
+    _ks_history(tmp_path / "keyswitch", [(1000.0, "Joyia-Code"), (2000.0, "Joyia-Code3")])
+    reg = _registry(tmp_path, (11, "sess-a", 1_500_000))   # the process started BETWEEN the switches
+    env = dict(env, COST_TRACKER_SESSIONS_DIR=str(reg))
+    out = ki.live_key_for_session(env, "sess-a", config_dir=_cfg(tmp_path))
+    assert out["hint"] == "k4vA"                           # the spawn-time key, NOT the state's 6fWQ
+    assert out["basis"] == "keyswitch-state+session"       # the answer is session-corrected
+
+
+def test_live_key_after_the_newest_switch_is_the_state(tmp_path):
+    ki = load_ki()
+    ki.joyia_labels = lambda joyia_home=None, env=None: {"6fWQ": "Joyia-Code3", "k4vA": "Joyia-Code"}
+    env = _desktop_session(tmp_path)
+    _ks_history(tmp_path / "keyswitch", [(1000.0, "Joyia-Code"), (2000.0, "Joyia-Code3")])
+    reg = _registry(tmp_path, (12, "sess-b", 5_000_000))   # started after the newest switch
+    env = dict(env, COST_TRACKER_SESSIONS_DIR=str(reg))
+    out = ki.live_key_for_session(env, "sess-b", config_dir=_cfg(tmp_path))
+    assert out["hint"] == "6fWQ"                           # the state IS this session's key
+
+
+def test_live_key_predating_every_known_key_is_none(tmp_path):
+    ki = load_ki()
+    ki.joyia_labels = lambda joyia_home=None, env=None: {"6fWQ": "Joyia-Code3", "k4vA": "Joyia-Code"}
+    env = _desktop_session(tmp_path)
+    _ks_history(tmp_path / "keyswitch", [(1000.0, "Joyia-Code"), (2000.0, "Joyia-Code3")])
+    reg = _registry(tmp_path, (13, "sess-c", 500_000))     # started BEFORE any known switch
+    env = dict(env, COST_TRACKER_SESSIONS_DIR=str(reg))
+    assert ki.live_key_for_session(env, "sess-c", config_dir=_cfg(tmp_path)) is None  # never guessed
+
+
+def test_live_key_unknown_session_returns_the_uncorrected_probe(tmp_path):
+    ki = load_ki()
+    ki.joyia_labels = lambda joyia_home=None, env=None: {"6fWQ": "Joyia-Code3", "k4vA": "Joyia-Code"}
+    env = _desktop_session(tmp_path)
+    reg = _registry(tmp_path, (11, "sess-a", 1_500_000))
+    env = dict(env, COST_TRACKER_SESSIONS_DIR=str(reg))
+    out = ki.live_key_for_session(env, "sess-unknown", config_dir=_cfg(tmp_path))
+    assert out is not None and out["hint"] == "6fWQ"       # no start known: legacy behaviour
+
+
+def test_live_key_static_entry_postdating_the_start_is_none(tmp_path):
+    ki = load_ki()
+    lib = tmp_path / "configLibrary"
+    lib.mkdir(exist_ok=True)
+    (lib / "aaaa.json").write_text(json.dumps({
+        "inferenceGatewayBaseUrl": "https://" + GW, "inferenceGatewayApiKey": K1}))
+    (lib / "_meta.json").write_text(json.dumps({"appliedId": "aaaa"}))
+    reg = _registry(tmp_path, (11, "sess-a", 1_500_000))
+    env = dict(_desktop_session(tmp_path, label="Joyia-Code9"),
+               COST_TRACKER_SESSIONS_DIR=str(reg),
+               COST_TRACKER_DESKTOP_CONFIG_LIBRARY=str(lib))
+    (lib / "aaaa.json").write_text(json.dumps({
+        "inferenceGatewayBaseUrl": "https://" + GW, "inferenceGatewayApiKey": K1,
+        "inferenceCredentialKind": "apiKey"}))
+    start = 1500.0
+    os.utime(lib / "aaaa.json", (start + 100, start + 100))   # applied AFTER the process started
+    assert ki.live_key_for_session(env, "sess-a", config_dir=_cfg(tmp_path)) is None
+    os.utime(lib / "aaaa.json", (start - 100, start - 100))   # applied BEFORE it: the entry's key is live
+    out = ki.live_key_for_session(env, "sess-a", config_dir=_cfg(tmp_path))
+    assert out is not None and out["hint"] == "aaaa"
+
+
+def test_live_key_cli_keyswitch_session_keeps_the_live_state(tmp_path):
+    """A keyswitch-LAUNCHED terminal session is served by the apiKeyHelper, which follows the
+    live state — no correction may apply there even with a known process start."""
+    ki = load_ki()
+    ki.joyia_labels = lambda joyia_home=None, env=None: {"k4vA": "Joyia-Code"}
+    reg = _registry(tmp_path, (11, "sess-a", 500_000))
+    env = dict(_ks_session(tmp_path), COST_TRACKER_SESSIONS_DIR=str(reg))
+    out = ki.live_key_for_session(env, "sess-a", config_dir=_cfg(tmp_path))
+    assert out is not None and out["hint"] == "k4vA"
+
+
+def test_probe_claude_cli_desktop_passes_the_switch_periods_through(tmp_path):
+    """live_key_for_session needs the switch timeline; probe_claude_cli's desktop branch must
+    not drop it (the exact-shape test above pins the CLI keyswitch branch WITHOUT periods)."""
+    ki = load_ki()
+    ki.joyia_labels = lambda joyia_home=None, env=None: {"6fWQ": "Joyia-Code3", "k4vA": "Joyia-Code"}
+    env = _desktop_session(tmp_path)
+    _ks_history(tmp_path / "keyswitch", [(1000.0, "Joyia-Code"), (2000.0, "Joyia-Code3")])
+    out = ki.probe_claude_cli(env)
+    assert [h for _t, h in out["periods"]] == ["k4vA", "6fWQ"]

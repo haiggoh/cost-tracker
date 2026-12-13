@@ -161,7 +161,10 @@ def probe_claude_cli(env):
     if env.get("CLAUDE_CODE_ENTRYPOINT") == "claude-desktop-3p":
         d = probe_desktop(env=env)
         if d and d.get("host") == host:
-            return {"app": "claude-code", "host": host, "hint": d["hint"], "basis": d["basis"]}
+            out = {"app": "claude-code", "host": host, "hint": d["hint"], "basis": d["basis"]}
+            if "periods" in d:   # the switch timeline: live_key_for_session needs it
+                out["periods"] = d["periods"]
+            return out
     return None
 
 
@@ -413,6 +416,54 @@ def probe_desktop(config_library=None, env=None, keyswitch_dir=None):
             if out is not None:
                 return out
     return None
+
+
+def _applied_entry_mtime(lib):
+    """mtime of the APPLIED configLibrary entry file, or None (no meta / unreadable)."""
+    try:
+        applied = json.loads((pathlib.Path(lib) / "_meta.json").read_text()).get("appliedId")
+        if not isinstance(applied, str) or not applied:
+            return None
+        return (pathlib.Path(lib) / (applied + ".json")).stat().st_mtime
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def live_key_for_session(env=None, session_id=None, config_dir=None, config_library=None):
+    """The key hint the LONG-LIVED process behind <session_id> is actually spending.
+
+    A desktop Code-tab process keeps the credential it was spawned with (measured
+    2026-12-13), so the APPLIED config's key describes only processes started after it
+    was applied. Correction, by probe basis:
+    - keyswitch-state WITH periods (desktop helper-script): the newest period at or
+      before the session's process start; none covers it -> None (never guessed).
+    - static-key (desktop): None when the applied entry file postdates the process start.
+    - keyswitch-state WITHOUT periods (CLI helper launch): the helper serves the live
+      state, and a token-env probe is the spawn credential itself — both are the truth.
+    No process start known for the session -> the uncorrected probe (legacy behaviour)."""
+    env = os.environ if env is None else env
+    probe = probe_claude_cli(env)
+    if not probe or not session_id:
+        return probe
+    starts = process_starts(config_dir, env).get(session_id) or []
+    if not starts:
+        return probe
+    start = max(starts)
+    basis = probe.get("basis")
+    if basis == "keyswitch-state" and probe.get("periods") is not None:
+        live = None
+        for since, hint in probe["periods"]:
+            if since <= start and hint:
+                live = hint   # the newest switch at or before the process start
+        if live is None:
+            return None       # the process predates every known key: unreadable, not guessed
+        return dict(probe, hint=live, basis=basis + "+session")
+    if basis == "static-key":
+        lib = pathlib.Path(config_library).expanduser() if config_library else _desktop_library(env)
+        mtime = _applied_entry_mtime(lib)
+        if mtime is not None and mtime > start:
+            return None       # the applied entry postdates the process: not its credential
+    return probe
 
 
 def desktop_credential_helper(env=None):

@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- **`key_identity.py` gained `live_key_for_session(env, session_id)`** — the key a long-lived Desktop 3P process actually bills. A Code-tab process keeps the credential it was spawned with (measured 2026-12-13), so the applied config's key only describes processes started after it was applied; right after an on-the-fly keyswitch the probe named the new key while the running app still spent the old one, which free-agents' superseded-notice read as a false "new key" recovery (cancelling takeover holds, standing down the live successor). The keyswitch basis now answers from the switch timeline covering the session's process start; the static-key basis refuses applied entries newer than the process; CLI helper launches and token-env probes are unchanged; an unknown start keeps the legacy probe. 7 new tests, two mutations proven red; 681 tests green on py3.14 and py3.15; `portable/` rebuilt.
+
 ## [0.33.3] — 2026-12-13 — door-kit shim no longer loops on itself
 
 ### Fixed
