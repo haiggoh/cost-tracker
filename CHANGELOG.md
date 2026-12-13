@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+## [0.33.0] — 2026-12-13 — a desktop session refreshes the gateway figures through the desktop app's own credential helper
+
+### Added — the desktop app's Code tab can ask the gateway itself
+
+- A Claude Desktop 3P session carries no token in its env (the app injects auth), so it never
+  refreshed the gateway's per-key figures. `bin/gateway_spend.py` now asks the desktop app's own
+  credential helper (the command and arguments the applied configLibrary entry names, e.g.
+  `joyia-keyswitch-helper desktop`) for the token. That happens only when all of these hold:
+  the session is a desktop one, the env holds no token, the entry is the one `_meta.json` applies
+  (never a guessed one), its gateway host is exactly the host being asked, and the helper is an
+  absolute executable that exits 0 with one word. The token goes to curl on stdin, as before,
+  and is never stored. Tested end to end with real curl against a local server; each guard is
+  mutation-checked.
+
+### Known
+
+- The gateway lets only some keys read `/user/info` (one of five here). On any other key the
+  desktop's refresh gets the named route-policy refusal, as a terminal session on that key
+  already does.
+
 ## [0.32.3] — 2026-12-13 — fix(sessionstart): resolve the paying key through key_identity on Desktop 3P
 
 ### Fixed — the SessionStart cap warning measures THIS session's key on Desktop 3P

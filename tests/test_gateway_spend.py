@@ -352,3 +352,95 @@ def test_today_falls_back_to_its_kept_figures_when_the_live_answer_is_stale(tmp_
     data = ct.collect("today", fast=True)
     assert data["by_key_gateway"] == {} and data["gateway_as_of"] is None
     assert data["gateway_error"] == "unreachable"
+
+
+# --- 0.33 (2026-12-12): a desktop session refreshes through the desktop app's credential helper ---
+# All tokens here are fake; the helper is a throwaway script that also leaves a marker when run.
+
+def _desktop_helper(tmp_path, host, exit_code=0):
+    lib = tmp_path / "configLibrary"
+    lib.mkdir(exist_ok=True)
+    marker = tmp_path / "helper-ran"
+    helper = tmp_path / "fake-helper"
+    helper.write_text(f"#!/bin/sh\necho \"$@\" > '{marker}'\nprintf 'sk-fake-helper-0000'\nexit {exit_code}\n")
+    helper.chmod(0o755)
+    (lib / "_meta.json").write_text(json.dumps({"appliedId": "e1"}))
+    (lib / "e1.json").write_text(json.dumps({
+        "inferenceGatewayBaseUrl": f"http://{host}", "inferenceCredentialKind": "helper-script",
+        "inferenceCredentialHelper": str(helper), "inferenceCredentialHelperArgs": ["desktop"]}))
+    return lib, marker
+
+
+def _recording_server(body):
+    import http.server
+    import threading
+    seen = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(self.headers.get("Authorization"))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, seen
+
+
+def _desktop_env(monkeypatch, lib, port):
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "claude-desktop-3p")
+    monkeypatch.setenv("COST_TRACKER_DESKTOP_CONFIG_LIBRARY", str(lib))
+    monkeypatch.setenv("COST_TRACKER_GATEWAY_SPEND_URL", f"http://127.0.0.1:{port}/user/info")
+
+
+def test_a_desktop_session_refreshes_with_the_desktop_helpers_token(gs, monkeypatch, tmp_path):
+    srv, seen = _recording_server(json.dumps(USER_INFO).encode())
+    try:
+        lib, marker = _desktop_helper(tmp_path, f"127.0.0.1:{srv.server_port}")
+        _desktop_env(monkeypatch, lib, srv.server_port)
+        entry = gs.refresh(force=True)                      # real helper, real curl, real server
+    finally:
+        srv.shutdown()
+    assert seen == ["Bearer sk-fake-helper-0000"]
+    assert marker.read_text().strip() == "desktop"          # run with the config's own args
+    assert set(entry["keys"]) == {"3quw", "6fWQ"} and "last_error" not in entry
+    assert "sk-fake-helper" not in open(gs.cache_path()).read()
+
+
+def test_the_helper_is_never_run_for_another_gateway_or_a_non_desktop_session(gs, monkeypatch, tmp_path):
+    srv, seen = _recording_server(json.dumps(USER_INFO).encode())
+    try:
+        lib, marker = _desktop_helper(tmp_path, "gw-other.example.test")   # config names ANOTHER host
+        _desktop_env(monkeypatch, lib, srv.server_port)
+        gs.refresh(force=True)
+        assert not marker.exists() and seen == []           # its token never travels elsewhere
+        lib, marker = _desktop_helper(tmp_path, f"127.0.0.1:{srv.server_port}")
+        monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "cli")                 # a terminal session
+        gs.refresh(force=True)
+        assert not marker.exists() and seen == []
+    finally:
+        srv.shutdown()
+
+
+def test_a_failing_helper_or_no_applied_entry_sends_nothing(gs, monkeypatch, tmp_path):
+    srv, seen = _recording_server(json.dumps(USER_INFO).encode())
+    try:
+        lib, marker = _desktop_helper(tmp_path, f"127.0.0.1:{srv.server_port}", exit_code=1)
+        _desktop_env(monkeypatch, lib, srv.server_port)
+        gs.refresh(force=True)
+        assert marker.exists() and seen == []               # ran, failed: nothing sent
+        (lib / "_meta.json").unlink()                       # no applied entry: never guessed
+        marker.unlink()
+        lib2, _ = _desktop_helper(tmp_path, f"127.0.0.1:{srv.server_port}")
+        (lib2 / "_meta.json").unlink()
+        gs.refresh(force=True)
+        assert not marker.exists() and seen == []
+    finally:
+        srv.shutdown()

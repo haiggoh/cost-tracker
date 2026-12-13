@@ -37,6 +37,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 # that kept spending; upgrade to an age label if users want the last-known figure instead.
 MAX_AGE_S = 600
 TIMEOUT_S = 3
+HELPER_TIMEOUT_S = 5     # the desktop credential helper may itself ask the key store
 # a virtual key limited to llm_api_routes gets 403 on /user/info (live 2026-12-10, Org-Code2)
 ROUTE_DENIED = "this key may not read /user/info (gateway route policy)"
 REFUSED = "the gateway refused /user/info"
@@ -60,6 +61,43 @@ def ttl_s():
         return float(raw)
     except ValueError:
         raise ValueError("COST_TRACKER_GATEWAY_SPEND_TTL_S is not a number: " + raw) from None
+
+
+def _key_identity():
+    import importlib.util
+    from importlib.machinery import SourceFileLoader
+    mod = sys.modules.get("key_identity")
+    if mod is None:
+        loader = SourceFileLoader("key_identity", os.path.join(HERE, "key_identity.py"))
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        sys.modules[loader.name] = mod
+        loader.exec_module(mod)
+    return mod
+
+
+def _desktop_helper_token(env, host):
+    """A Claude Desktop 3P session has no token in its env (the app injects auth), so it could
+    never refresh this cache (2026-12-12: the panel fell back to hour-old figures). Ask the
+    desktop app's own credential helper — the command the app itself runs — but only for the
+    gateway that config names, and never store what it prints. "" when anything is off."""
+    if env.get("CLAUDE_CODE_ENTRYPOINT") != "claude-desktop-3p" or not host:
+        return ""
+    try:
+        helper = _key_identity().desktop_credential_helper(env)
+    except Exception:
+        return ""
+    if not helper or helper[2] != host:
+        return ""
+    path, args, _ = helper
+    if not (os.path.isabs(path) and os.path.isfile(path) and os.access(path, os.X_OK)):
+        return ""
+    try:
+        r = subprocess.run([path, *args], stdin=subprocess.DEVNULL, capture_output=True,
+                           timeout=HELPER_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    out = r.stdout.decode(errors="replace").strip() if r.returncode == 0 else ""
+    return out if out and not any(c.isspace() for c in out) else ""
 
 
 def _proxy_prices():
@@ -115,7 +153,8 @@ def parse_user_info(doc):
 
 def _fetch(url, env):
     """Parsed JSON or None. The credential travels on curl's stdin (`-H @-`), never in argv."""
-    token = env.get("ANTHROPIC_AUTH_TOKEN") or env.get("ANTHROPIC_API_KEY") or ""
+    token = (env.get("ANTHROPIC_AUTH_TOKEN") or env.get("ANTHROPIC_API_KEY")
+             or _desktop_helper_token(env, _proxy_prices().host_of(url)))
     if not token:
         return None
     headers = f"Authorization: Bearer {token}\nx-api-key: {token}\n"

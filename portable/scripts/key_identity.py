@@ -346,6 +346,25 @@ def probe_desktop(config_library=None, env=None, keyswitch_dir=None):
     return None
 
 
+def desktop_credential_helper(env=None):
+    """(helper path, args, gateway host) of the APPLIED Claude Desktop 3P entry when it serves its
+    key through a credential helper, else None. Names only: the helper is never run here. Only the
+    entry _meta.json names counts — a credential is never sent on a guessed entry."""
+    lib = _desktop_library(env)
+    try:
+        applied = json.loads((lib / "_meta.json").read_text()).get("appliedId")
+        doc = json.loads((lib / (applied + ".json")).read_text())
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+    if not isinstance(doc, dict) or doc.get("inferenceCredentialKind") != "helper-script":
+        return None
+    path, args = doc.get("inferenceCredentialHelper"), doc.get("inferenceCredentialHelperArgs") or []
+    if not (isinstance(path, str) and path and isinstance(args, list)
+            and all(isinstance(a, str) for a in args)):
+        return None
+    return path, list(args), _host(doc.get("inferenceGatewayBaseUrl") or "")
+
+
 def _joyia_home(joyia_home=None, env=None):
     env = os.environ if env is None else env
     override = joyia_home or env.get("COST_TRACKER_JOYIA_HOME")
