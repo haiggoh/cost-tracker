@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+## [0.33.4] — 2026-12-13 — records from an unlogged earlier process stay unattributed
+
+### Fixed — a resumed session's pre-logging records are no longer priced on the wrong key
+
+- Measured 2026-12-13: Joyia-Code3 carried a $22 desktop estimate while the gateway had Code3
+  at $0.00 and Joyia-Code2 at its cap. 0.33.1 books each record to the key active when its
+  session's process started, but the live registry forgets a process on exit, so a resumed
+  session's records from its earlier, unlogged process had no known start — and were still
+  priced on the key active at each record's own time, which booked the phantom onto Code3.
+- `budget-tally._estimate_split` now leaves those records unattributed (shown, never judged):
+  before the first logged start the spawning process is unknown. The estimate cache is a new
+  generation (`estimate-cache-v4.json`, schema 4), so the previous rule's answer is never
+  served after an upgrade. Live 2026-12-13: the phantom $22 is gone from `keys`; both new tests
+  were red first against the old code (mutation-checked).
+
+### Corrections
+
+- The 0.32.2 entry's "the desktop helper's 60 s credential TTL rules out a stale key" is false:
+  a Desktop Code-tab process keeps the key it was spawned with (fixed in 0.33.1), and the TTL
+  never reaches a running process. The tagged 0.32.2 text is left as published; this entry
+  corrects it.
+
 ## [0.33.3] — 2026-12-13 — door-kit shim no longer loops on itself
 
 ### Fixed
