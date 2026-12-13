@@ -407,3 +407,28 @@ def test_desktop_unprobeable_key_reads_key_unknown_with_no_cap_verdict(tmp_path,
     assert "key unknown" in line and "no cap verdict" in line, line
     assert "% of daily cap" not in line and "⚠" not in line, line
     assert "of $40 cap" not in line, line
+
+
+# --- 2026-12-13: the per-key line SAYS it is per-key and lists the key that holds the spend ---
+# Live Desktop line, fresh cap day: "today's spend (all sessions with an entry today) ≈ $8.39 of
+# $40 cap … keys today: sk-...YxHg $0.00" — the figure was k4vA's slice, but the label claimed the
+# all-keys aggregate and the rows listed only ledger keys (a $0 one), never the estimated key.
+def test_per_key_line_names_its_key_and_lists_the_estimated_key(tmp_path, monkeypatch, capsys):
+    bt = _load(tmp_path, monkeypatch, ledger={"sid-bbbb": TODAY + " 0.0 0.0 k=wxyz"})
+    code, cw, _sdk = _three_surfaces(tmp_path, monkeypatch)
+    monkeypatch.setattr(bt, "desktop_key_periods", lambda: [(float("-inf"), "abcd")])
+    est = _usd(bt, code) + _usd(bt, cw)
+    line = _line(bt, monkeypatch, capsys)
+    assert bt.LAST_CAP_TOTAL == pytest.approx(est, abs=1e-4)
+    assert "all sessions with an entry today" not in line, line
+    assert f"key {bt._hint_display('abcd')}" in line, line              # the scope names the key
+    assert f"keys today: {bt._hint_display('abcd')} ${est:.2f}" in line, line   # estimate counted
+    assert "wxyz" not in line, line                                     # a $0 other key is noise
+
+
+def test_aggregate_fallback_keeps_the_all_sessions_label(tmp_path, monkeypatch, capsys):
+    """PLANTED POSITIVE: no key attribution anywhere -> the figure IS the aggregate, so the
+    label must keep saying so."""
+    bt = _load(tmp_path, monkeypatch, ledger={"sid-legacy": TODAY + " 4.0 0.0"})
+    line = _line(bt, monkeypatch, capsys)
+    assert "all sessions with an entry today" in line, line
