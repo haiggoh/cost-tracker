@@ -484,3 +484,42 @@ def test_our_own_good_answer_never_consults_keyswitch(gs, monkeypatch):
     monkeypatch.setattr(gs, "_fetch", lambda url, env: USER_INFO)
     entry = gs.refresh(force=True)
     assert "source" not in entry and entry["keys"]["3quw"]["spend_usd"] == 32.21
+
+
+# --- 0.33.1 (2026-12-13): a $0 gateway answer is an answer ---------------------------------
+# Live 00:45Z: the gateway had 6fWQ at $0.00; `if v > 0` dropped it, so its desktop estimate
+# made gateway_complete False and the panel fell back to the floor for every key.
+
+def test_a_zero_gateway_figure_is_kept_and_counts_for_completeness(tmp_path, monkeypatch):
+    monkeypatch.setenv("COST_TRACKER_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gw.example.test")
+    monkeypatch.setenv("COST_TRACKER_NO_SPAWN", "1")
+    ct, _ = load_ct(tmp_path)
+    gs = ct._gateway_spend()
+    from datetime import date, timedelta
+    reset = (date.fromisoformat(ct.TODAY) + timedelta(days=1)).isoformat() + "T00:00:00Z"  # as live
+    zero = {"keys": [_entry("sk-...3quw", 12.0, reset=reset), _entry("sk-...6fWQ", 0.0, reset=reset)]}
+    monkeypatch.setattr(gs, "_fetch", lambda url, env: zero)
+    gs.refresh(force=True)
+    data = ct.collect("today", fast=True)
+    assert data["by_key_gateway"] == {"3quw": 12.0, "6fWQ": 0.0}
+    data["by_key_estimated"] = {"6fWQ": 18.0}           # the desktop estimate the gateway contradicts
+    assert ct.gateway_complete(data)
+    rows = ct.render_key_rows(data)
+    assert any("gateway $0.00" in r for r in rows)          # the estimated key shows the gateway's $0
+    # a $0 key that spent nothing here gets no row of its own
+    del data["by_key_estimated"]["6fWQ"]
+    data["by_key"].pop("6fWQ", None)
+    assert not any("6fWQ" in r for r in ct.render_key_rows(data))
+
+
+def test_a_kept_record_keeps_its_zero_figures_too(tmp_path, monkeypatch):
+    monkeypatch.setenv("COST_TRACKER_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gw.example.test")
+    monkeypatch.setenv("COST_TRACKER_NO_SPAWN", "1")
+    ct, _ = load_ct(tmp_path)
+    gs = ct._gateway_spend()
+    r = ct.TODAY + "T23:59:59+00:00"
+    gs.record_days({"3quw": {"spend_usd": 12.0, "reset_at": r}, "6fWQ": {"spend_usd": 0.0, "reset_at": r}},
+                   time.time() - 3600)                       # no live answer: the kept record serves
+    assert ct.collect("today", fast=True)["by_key_gateway"] == {"3quw": 12.0, "6fWQ": 0.0}

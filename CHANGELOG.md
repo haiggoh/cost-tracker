@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed — a key the gateway reports at $0 no longer blanks the gateway view
+
+- `collect()` kept only gateway figures above zero, so a key the gateway reported at exactly
+  $0.00 looked like a key with no answer. On 2026-12-13 Code3 sat at $0 while its desktop
+  estimate read $20.66, so `gateway_complete` was false and the panel fell back to the floor
+  for every key. A $0 answer is now kept (live, kept-record and past-day figures alike): it
+  counts for completeness and the cap verdict. A key that spent nothing anywhere still gets no
+  row of its own. Live: `gateway_complete` true, Code3 $0.00, totals within 1.6% of ours.
+
 ## [0.33.0] — 2026-12-13 — fresh gateway figures on any key: joyia-keyswitch's reads, and the desktop app's own helper
 
 ### Added — the desktop app's Code tab can ask the gateway itself
