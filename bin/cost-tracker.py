@@ -1956,7 +1956,7 @@ def collect(period="today", since=None, fast=False, days=None, ndays=None,
         gs = _gateway_spend()
         if TODAY in days:
             by_key_gateway = {h: v for h, v in gs.key_spend(
-                today_reset_after=TODAY + "T23:59:59+00:00").items() if v > 0}
+                today_reset_after=TODAY + "T23:59:59+00:00").items() if v >= 0}
             # no figures: say why (a key limited to llm_api_routes may not read /user/info),
             # so a missing gateway column is never silent
             gateway_error = None if by_key_gateway else gs.last_error()
@@ -1964,7 +1964,7 @@ def collect(period="today", since=None, fast=False, days=None, ndays=None,
                 # stale or failed live answer (a desktop session cannot ask at all: no token in
                 # its env): today's last kept figures instead — a floor, shown with its time
                 kept, at = gs.day_key_spend(TODAY)
-                kept = {h: v for h, v in kept.items() if v > 0}
+                kept = {h: v for h, v in kept.items() if v >= 0}
                 if kept:
                     by_key_gateway, gateway_error, gateway_as_of = kept, None, {TODAY: at}
         # past days: the figures the gateway last reported for each (a floor: spend after a
@@ -1981,12 +1981,15 @@ def collect(period="today", since=None, fast=False, days=None, ndays=None,
                 for fig, _at in got.values():
                     for h, v in fig.items():
                         by_key_gateway[h] = by_key_gateway.get(h, 0.0) + v
-                by_key_gateway = {h: v for h, v in by_key_gateway.items() if v > 0}
+                by_key_gateway = {h: v for h, v in by_key_gateway.items() if v >= 0}
                 gateway_as_of = dict(gateway_as_of or {}, **{d: at for d, (_fig, at) in got.items()})
     except Exception:
         by_key_gateway = {}
-    for h in by_key_gateway:
-        by_key.setdefault(h, 0.0)
+    # a $0 answer is still an answer (it decides completeness and the cap verdict) but a key
+    # that spent nothing anywhere gets no row of its own (2026-12-13: 6fWQ at $0 blanked the view)
+    for h, v in by_key_gateway.items():
+        if v > 0:
+            by_key.setdefault(h, 0.0)
     local_sessions = [sid for sid, s in sessions.items() if s["axis"] == "local"]
     zero_sessions = [sid for sid, s in sessions.items() if s["axis"] == "zero"]
     reset_sessions = [sid for sid, s in sessions.items() if s["reset_anchored"]]
@@ -2814,7 +2817,8 @@ def render_key_rows(data, indent="  "):
     # a hint with ONLY inferred spend (Codex-only day, no gateway row for that key)
     # still gets a $0.00 gateway row — visible, never cap-compared
     gateway = data.get("by_key_gateway") or {}
-    for h in list(inferred_only) + list(data.get("by_key_estimated") or {}) + list(gateway):
+    for h in (list(inferred_only) + list(data.get("by_key_estimated") or {})
+              + [g for g, v in gateway.items() if v > 0]):
         by_key.setdefault(h, 0.0)
     if not by_key:
         return []

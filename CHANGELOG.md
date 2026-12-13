@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [0.33.3] — 2026-12-13 — door-kit shim no longer loops on itself
+
+### Fixed
+- **`bin/door-kit` can no longer exec itself.** The shim ended in a bare `exec door-kit "$@"`. When it, or another plugin's identical shim, came first on PATH, it re-exec'd itself forever, and a ship's `door-kit check` gate hung with no output (2026-12-13: 17 min). It is now a verbatim copy of run-to-completion's `install/door-kit-shim.sh` (1.16.1). That shim skips its own directory and every shim on PATH, execs the real tool, and exits 127 with one line when only shims are found.
+
+## [0.33.2] — 2026-12-13 — a $0 gateway figure is an answer, not a missing one
+
+### Fixed — a key the gateway reports at $0 no longer blanks the gateway view
+
+- `collect()` kept only gateway figures above zero, so a key the gateway reported at exactly
+  $0.00 looked like a key with no answer. On 2026-12-13 Code3 sat at $0 while its desktop
+  estimate read $20.66, so `gateway_complete` was false and the panel fell back to the floor
+  for every key. A $0 answer is now kept (live, kept-record and past-day figures alike): it
+  counts for completeness and the cap verdict. A key that spent nothing anywhere still gets no
+  row of its own. Live: `gateway_complete` true, Code3 $0.00, totals within 1.6% of ours.
+
 ## [0.33.1] — 2026-12-13 — a desktop session bills the key its process started with
 
 ### Fixed — desktop spend is booked to the key that really paid it
