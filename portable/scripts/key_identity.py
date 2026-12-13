@@ -425,7 +425,7 @@ def _applied_entry_mtime(lib):
         if not isinstance(applied, str) or not applied:
             return None
         return (pathlib.Path(lib) / (applied + ".json")).stat().st_mtime
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError, TypeError):
         return None
 
 
@@ -451,16 +451,20 @@ def live_key_for_session(env=None, session_id=None, config_dir=None, config_libr
     start = max(starts)
     basis = probe.get("basis")
     if basis == "keyswitch-state" and probe.get("periods") is not None:
-        live = None
-        for since, hint in probe["periods"]:
-            if since <= start and hint:
-                live = hint   # the newest switch at or before the process start
-        if live is None:
-            return None       # the process predates every known key: unreadable, not guessed
-        return dict(probe, hint=live, basis=basis + "+session")
+        # periods ascend (keyswitch_periods sorts; pinned by test); the LAST period at or
+        # before the process start is the spawn-time credential — even when its hint is
+        # None (unknown/ambiguous label at that switch): unreadable, NOT an older key
+        covering = [(since, hint) for since, hint in probe["periods"] if since <= start]
+        if not covering or not covering[-1][1]:
+            return None       # no period covers the start, or the covering one is unnamed
+        return dict(probe, hint=covering[-1][1], basis=basis + "+session")
     if basis == "static-key":
         lib = pathlib.Path(config_library).expanduser() if config_library else _desktop_library(env)
         mtime = _applied_entry_mtime(lib)
+        # mtime None without _meta.json is the legacy glob fallback (no "applied" concept
+        # exists there): nothing to correct against, the probe stands. With _meta.json
+        # present, probe_desktop already failed closed on a broken one, so a reachable
+        # static-key probe always has a readable applied entry and a real mtime.
         if mtime is not None and mtime > start:
             return None       # the applied entry postdates the process: not its credential
     return probe

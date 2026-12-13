@@ -720,3 +720,49 @@ def test_probe_claude_cli_desktop_passes_the_switch_periods_through(tmp_path):
     _ks_history(tmp_path / "keyswitch", [(1000.0, "Joyia-Code"), (2000.0, "Joyia-Code3")])
     out = ki.probe_claude_cli(env)
     assert [h for _t, h in out["periods"]] == ["k4vA", "6fWQ"]
+
+
+def test_live_key_none_hint_period_is_unreadable_not_an_older_key(tmp_path):
+    """QC finding 1 (2026-12-13): a switch at/before the process start whose label is
+    unknown/ambiguous yields a None-hint period. That means UNREADABLE at spawn time —
+    the older period's key must NOT resurrect (it would fake a short revival or a
+    recovery against the wrong key)."""
+    ki = load_ki()
+    ki.joyia_labels = lambda joyia_home=None, env=None: {"6fWQ": "Joyia-Code3", "k4vA": "Joyia-Code"}
+    env = _desktop_session(tmp_path)                       # state: Joyia-Code3 (6fWQ)
+    _ks_history(tmp_path / "keyswitch",
+                [(1000.0, "Joyia-Code"), (1500.0, "Joyia-Code9"), (2000.0, "Joyia-Code3")])
+    # Joyia-Code9 is unknown to joyia_labels -> its period hint is None
+    reg = _registry(tmp_path, (11, "sess-a", 1_600_000))   # spawned under the UNNAMED switch
+    env = dict(env, COST_TRACKER_SESSIONS_DIR=str(reg))
+    assert ki.live_key_for_session(env, "sess-a", config_dir=_cfg(tmp_path)) is None
+    reg2 = _registry(tmp_path, (12, "sess-b", 1_200_000))  # spawned under the named one
+    env2 = dict(env, COST_TRACKER_SESSIONS_DIR=str(reg2))
+    assert ki.live_key_for_session(env2, "sess-b", config_dir=_cfg(tmp_path))["hint"] == "k4vA"
+
+
+def test_live_key_token_env_probe_passes_through_unchanged(tmp_path):
+    """A token-env probe is the spawn credential itself (no basis key): no correction."""
+    ki = load_ki()
+    reg = _registry(tmp_path, (11, "sess-a", 1_000_000))
+    env = _env(tmp_path, ANTHROPIC_BASE_URL="https://" + GW, ANTHROPIC_AUTH_TOKEN=K1,
+               COST_TRACKER_SESSIONS_DIR=str(reg))
+    out = ki.live_key_for_session(env, "sess-a", config_dir=_cfg(tmp_path))
+    assert out == {"app": "claude-code", "host": GW, "hint": "aaaa"}
+
+
+def test_live_key_static_glob_fallback_without_meta_keeps_the_probe(tmp_path):
+    """No _meta.json: probe_desktop's legacy glob picks the first gateway entry; there is
+    no applied-entry timestamp to correct against, so the probe stands (deliberate)."""
+    ki = load_ki()
+    ki.joyia_labels = lambda joyia_home=None, env=None: {}
+    lib = tmp_path / "configLibrary"
+    reg = _registry(tmp_path, (11, "sess-a", 1_000_000))
+    env = dict(_desktop_session(tmp_path), COST_TRACKER_SESSIONS_DIR=str(reg),
+               COST_TRACKER_DESKTOP_CONFIG_LIBRARY=str(lib))
+    # _desktop_session writes a helper-script entry; overwrite it with a STATIC one AFTER
+    (lib / "aaaa.json").write_text(json.dumps({
+        "inferenceGatewayBaseUrl": "https://" + GW, "inferenceGatewayApiKey": K1,
+        "inferenceCredentialKind": "apiKey"}))
+    out = ki.live_key_for_session(env, "sess-a", config_dir=_cfg(tmp_path))
+    assert out is not None and out["hint"] == "aaaa" and out["basis"] == "static-key"
