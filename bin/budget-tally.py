@@ -809,7 +809,7 @@ def _dedupe_rewind_pairs(out):
     the worst case is a slight over-count, not a crash or missing session.
     """
     try:
-        pairs = _find_continued_in_pairs()
+        pairs = _find_continued_in_pairs(set(out))
     except OSError:
         return
     for parent, child in pairs:
@@ -888,14 +888,23 @@ def _ledger_first_cum(sid):
     return None
 
 
-def _find_continued_in_pairs():
-    """Scan transcript files for `continued-in` records, returning [(parent, child), ...]."""
+def _find_continued_in_pairs(candidate_sids=None):
+    """Scan transcript files for `continued-in` records, returning [(parent, child), ...].
+
+    With `candidate_sids`, only transcripts of those sessions are opened. The sole caller
+    (_dedupe_rewind_pairs) keeps a pair only when BOTH ends are in its ledger-today set, and
+    the file holding a continued-in record always belongs to one end of the pair — so the
+    restriction loses nothing. 2026-12-13: the unrestricted walk read every transcript under
+    PROJECTS_DIR (~3 GB / 3,150 files) and cost ~22 s of the SessionStart hook's 25 s."""
     pairs = []
+    wanted = set(candidate_sids) if candidate_sids is not None else None
     for root, _dirs, files in os.walk(PROJECTS_DIR):
         for fname in files:
             if not fname.endswith(".jsonl"):
                 continue
             fpath = os.path.join(root, fname)
+            if wanted is not None and _session_id_of(fpath) not in wanted:
+                continue
             try:
                 with open(fpath, "r", errors="ignore") as f:
                     for line in f:
