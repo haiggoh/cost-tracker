@@ -588,3 +588,39 @@ def test_probe_claude_cli_desktop_needs_entrypoint_and_the_same_gateway(tmp_path
     assert ki.probe_claude_cli(env) is None                # desktop config names another gateway
     # a real token env still wins over the desktop config
     assert ki.probe_claude_cli(_desktop_session(tmp_path, ANTHROPIC_API_KEY=K1))["hint"] == "aaaa"
+
+
+# --- 2026-12-13: a desktop session bills the key its PROCESS started with ------------------------
+# Claude Code's live registry (<config>/sessions/<pid>.json) dates every process; it only lists
+# live ones, so cost-tracker keeps its own log of the starts it has seen.
+def _registry(tmp_path, *entries):
+    reg = tmp_path / "sessions"
+    reg.mkdir(exist_ok=True)
+    for pid, sid, started_ms in entries:
+        (reg / ("%d.json" % pid)).write_text(json.dumps(
+            {"pid": pid, "sessionId": sid, "startedAt": started_ms, "kind": "interactive"}))
+    return reg
+
+
+def test_process_starts_are_recorded_and_survive_the_process(tmp_path):
+    ki = load_ki()
+    reg = _registry(tmp_path, (11, "sess-a", 1000_500), (12, "sess-b", 2000_000))
+    (reg / "junk.json").write_text("{not json")
+    env = _env(tmp_path, COST_TRACKER_SESSIONS_DIR=str(reg))
+    cfg = _cfg(tmp_path)
+    assert ki.record_process_starts(cfg, env) == 2
+    assert ki.record_process_starts(cfg, env) == 0                  # already known: nothing appended
+    (reg / "11.json").unlink()                                      # the process exited
+    _registry(tmp_path, (13, "sess-a", 5000_000))                   # and was resumed in a new one
+    assert ki.record_process_starts(cfg, env) == 1
+    assert ki.process_starts(cfg, env) == {"sess-a": [1000.5, 5000.0], "sess-b": [2000.0]}
+    assert "sk-" not in (cfg / "process-starts.log").read_text()    # ids and times only
+
+
+def test_process_starts_without_a_registry_and_with_a_bad_override(tmp_path):
+    ki = load_ki()
+    env = _env(tmp_path, CLAUDE_CONFIG_DIR=str(tmp_path / "no-such-claude-dir"))
+    assert ki.record_process_starts(_cfg(tmp_path), env) == 0       # no registry: nothing, no crash
+    assert ki.process_starts(_cfg(tmp_path), env) == {}
+    with pytest.raises(ValueError, match="COST_TRACKER_SESSIONS_DIR"):
+        ki.record_process_starts(_cfg(tmp_path), _env(tmp_path, COST_TRACKER_SESSIONS_DIR=str(tmp_path / "nope")))
