@@ -444,3 +444,43 @@ def test_a_failing_helper_or_no_applied_entry_sends_nothing(gs, monkeypatch, tmp
         assert not marker.exists() and seen == []
     finally:
         srv.shutdown()
+
+
+# --- 0.33: joyia-keyswitch's own good read (>= 0.5.0) is adopted when ours fails -------------
+
+def _ks_file(at, host="gw.example.test", contract=1, spend=40.04):
+    d = os.environ["KEYSWITCH_CONFIG_DIR"]                    # a temp dir (conftest)
+    with open(os.path.join(d, "gateway-spend.json"), "w") as f:
+        json.dump({"contract": contract, "host": host, "fetched_at": at,
+                   "keys": [{"key_name": "sk-...3quw", "spend": spend, "max_budget": 40.0,
+                             "budget_duration": "24h", "budget_reset_at": "2026-12-11T00:00:00+00:00"}]}, f)
+
+
+def test_keyswitchs_fresher_read_is_adopted_when_our_own_ask_fails(gs, monkeypatch):
+    monkeypatch.setattr(gs, "_fetch", lambda url, env: {"detail": "not allowed to call this route"})
+    at = time.time() - 90
+    _ks_file(at)
+    entry = gs.refresh(force=True)
+    assert entry["source"] == "keyswitch" and entry["fetched_at"] == at
+    assert entry["checked_at"] > at and "last_error" not in entry       # never re-dated
+    assert gs.key_spend(today_reset_after="2026-12-10T23:59:59+00:00") == {"3quw": 40.04}
+    assert gs.day_key_spend("2026-12-10") == ({"3quw": 40.04}, at)
+
+
+def test_keyswitchs_read_is_ignored_for_another_host_an_older_read_or_another_contract(gs, monkeypatch):
+    monkeypatch.setattr(gs, "_fetch", lambda url, env: USER_INFO)
+    gs.refresh(force=True)                                    # our own good answer, now
+    monkeypatch.setattr(gs, "_fetch", lambda url, env: None)
+    _ks_file(time.time() - 3600)                              # older than ours
+    assert "source" not in gs.refresh(force=True)
+    _ks_file(time.time() + 1, host="gw-other.example.test")
+    assert gs.refresh(force=True)["last_error"] == "unreachable"
+    _ks_file(time.time() + 1, contract=2)
+    assert gs.refresh(force=True)["last_error"] == "unreachable"
+
+
+def test_our_own_good_answer_never_consults_keyswitch(gs, monkeypatch):
+    _ks_file(time.time() + 60, spend=1.0)
+    monkeypatch.setattr(gs, "_fetch", lambda url, env: USER_INFO)
+    entry = gs.refresh(force=True)
+    assert "source" not in entry and entry["keys"]["3quw"]["spend_usd"] == 32.21

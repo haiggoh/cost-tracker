@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [0.33.0] — 2026-12-13 — a desktop session refreshes the gateway figures through the desktop app's own credential helper
+## [0.33.0] — 2026-12-13 — fresh gateway figures on any key: joyia-keyswitch's reads, and the desktop app's own helper
 
 ### Added — the desktop app's Code tab can ask the gateway itself
 
@@ -16,11 +16,17 @@
   and is never stored. Tested end to end with real curl against a local server; each guard is
   mutation-checked.
 
-### Known
+### Added — joyia-keyswitch's own reads fill the gap
 
-- The gateway lets only some keys read `/user/info` (one of five here). On any other key the
-  desktop's refresh gets the named route-policy refusal, as a terminal session on that key
-  already does.
+- The gateway lets only some keys read `/user/info` (one of five here), so on most keys our own
+  ask gets the route-policy refusal. joyia-keyswitch (>= 0.5.0) reads the route every 120 s,
+  walking its keys until one is allowed, and now keeps each good read's per-key figures in its
+  config dir (`gateway-spend.json`: masked key names and numbers under `/user/info`'s own field
+  names, no tokens). When our own ask fails, `refresh()` adopts that read if it is fresher and is
+  for the same gateway host. Its figures keep their own read time, so a stale file still ages
+  out of the live view, and they are filed in the per-day history like our own.
+- The suite no longer inherits a Claude Desktop session's identity (`CLAUDE_CODE_ENTRYPOINT`,
+  `KEYSWITCH_CONFIG_DIR`), so no test can reach the real desktop config or credential helper.
 
 ## [0.32.3] — 2026-12-13 — fix(sessionstart): resolve the paying key through key_identity on Desktop 3P
 

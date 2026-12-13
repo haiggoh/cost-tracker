@@ -275,6 +275,28 @@ def last_error(env=None):
     return entry.get("last_error") if isinstance(entry, dict) else None
 
 
+KEYSWITCH_SPEND_CONTRACT = 1
+
+
+def keyswitch_keys(host, env=None):
+    """(keys, fetched_at) from joyia-keyswitch's last good /user/info read, or None. keyswitch
+    (>= 0.5.0) reads the route every 120 s, walking its keys until one is allowed, and keeps the
+    per-key figures in <its config dir>/gateway-spend.json under /user/info's own field names —
+    so the one parser below reads it. Only for the same gateway host; never carries a token."""
+    env = os.environ if env is None else env
+    d = env.get("KEYSWITCH_CONFIG_DIR") or os.path.expanduser("~/.config/joyia-keyswitch")
+    try:
+        with open(os.path.join(d, "gateway-spend.json")) as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict) or doc.get("contract") != KEYSWITCH_SPEND_CONTRACT \
+            or doc.get("host") != host or not isinstance(doc.get("fetched_at"), (int, float)):
+        return None
+    keys = parse_user_info({"keys": doc.get("keys")})
+    return (keys, float(doc["fetched_at"])) if keys else None
+
+
 def refresh(env=None, force=False):
     """Fetch (unless fresh) and cache. Returns the entry for this gateway, or None when there
     is no gateway to ask. A failed fetch keeps the old keys (they expire by MAX_AGE_S)."""
@@ -290,7 +312,14 @@ def refresh(env=None, force=False):
         return old
     doc = _fetch(url, env)
     keys = parse_user_info(doc) if doc is not None else None
-    if keys is None:
+    fetched = now
+    ks = keyswitch_keys(host, env) if keys is None else None
+    if ks and ks[1] > float(old.get("fetched_at", 0)):
+        # our own ask failed (a route-restricted key, no token) but keyswitch read it fresher;
+        # its figures keep THEIR read time, so a stale keyswitch file still ages out
+        keys, fetched = ks
+        entry = {"keys": keys, "fetched_at": fetched, "source": "keyswitch"}
+    elif keys is None:
         entry: dict = dict(old)
         entry["last_error"] = _why(doc)
     else:
@@ -300,7 +329,7 @@ def refresh(env=None, force=False):
     _write_cache(cache)
     if keys:
         try:
-            record_days(keys, now)
+            record_days(keys, fetched)
         except (OSError, ValueError, KeyError, TypeError):
             pass                 # the history is best-effort; the live cache is already written
     return entry

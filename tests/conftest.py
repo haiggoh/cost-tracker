@@ -14,6 +14,10 @@ def _hermetic_cowork(tmp_path_factory, monkeypatch):
     override per call, so without this the user's real Claude-3p transcripts leak into every
     estimate in the suite."""
     monkeypatch.setenv("COST_TRACKER_COWORK_DIR", str(tmp_path_factory.mktemp("cowork-none")))
+    # a suite run from a Claude Desktop session inherits its identity, which would let the key
+    # probe and the gateway refresh reach the REAL desktop config and credential helper (0.33)
+    monkeypatch.delenv("CLAUDE_CODE_ENTRYPOINT", raising=False)
+    monkeypatch.setenv("KEYSWITCH_CONFIG_DIR", str(tmp_path_factory.mktemp("keyswitch-none")))
 
 
 def _load():
