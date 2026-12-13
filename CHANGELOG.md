@@ -2,6 +2,30 @@
 
 ## [Unreleased]
 
+## [0.33.1] — 2026-12-13 — a desktop session bills the key its process started with
+
+### Fixed — desktop spend is booked to the key that really paid it
+
+Measured 2026-12-13, 37 minutes into the day: the gateway put $34.52 on Joyia-Code2 and $0.00
+on Code3, while cost-tracker booked the desktop estimate to Code3 (the key the switch helper had
+moved to). Yesterday's all-keys total matched the gateway (ours $193.73, gateway $200.60); only
+the split between keys was wrong.
+
+- **Cause.** A Claude Desktop Code-tab session runs as a long-lived `claude` process that keeps
+  the key it was started with. A key switch changes the key for NEW processes only, so the
+  0.31.0 rule (the key active at each record's own time) moved running sessions' spend onto a
+  key they never used.
+- **Fix.** Each desktop record is now booked to the key that was active when its session's
+  process started (latest start before the record). Process starts come from Claude Code's own
+  live registry (`~/.claude/sessions/<pid>.json`, read only); because it forgets a process when
+  it exits, cost-tracker copies the starts it sees into `<config dir>/process-starts.log`
+  (session ids and times only, never a key). A session with no recorded start keeps the
+  previous rule. A desktop with a fixed key is unaffected.
+- `COST_TRACKER_SESSIONS_DIR` points at another registry (tests); set but not a directory, it
+  stops with an error naming it.
+- Live check against the gateway the same night: Joyia-Code2 ours $34.74 vs gateway $37.42
+  (was $3.97), Code3 $0.00 vs $0 (was $20.16), Joyia-Code $2.04 vs $3.41 (was $12.65).
+
 ## [0.33.0] — 2026-12-13 — fresh gateway figures on any key: joyia-keyswitch's reads, and the desktop app's own helper
 
 ### Added — the desktop app's Code tab can ask the gateway itself
