@@ -2,6 +2,32 @@
 
 ## [Unreleased]
 
+## [0.33.0] — 2026-12-13 — fresh gateway figures on any key: joyia-keyswitch's reads, and the desktop app's own helper
+
+### Added — the desktop app's Code tab can ask the gateway itself
+
+- A Claude Desktop 3P session carries no token in its env (the app injects auth), so it never
+  refreshed the gateway's per-key figures. `bin/gateway_spend.py` now asks the desktop app's own
+  credential helper (the command and arguments the applied configLibrary entry names, e.g.
+  `joyia-keyswitch-helper desktop`) for the token. That happens only when all of these hold:
+  the session is a desktop one, the env holds no token, the entry is the one `_meta.json` applies
+  (never a guessed one), its gateway host is exactly the host being asked, and the helper is an
+  absolute executable that exits 0 with one word. The token goes to curl on stdin, as before,
+  and is never stored. Tested end to end with real curl against a local server; each guard is
+  mutation-checked.
+
+### Added — joyia-keyswitch's own reads fill the gap
+
+- The gateway lets only some keys read `/user/info` (one of five here), so on most keys our own
+  ask gets the route-policy refusal. joyia-keyswitch (>= 0.5.0) reads the route every 120 s,
+  walking its keys until one is allowed, and now keeps each good read's per-key figures in its
+  config dir (`gateway-spend.json`: masked key names and numbers under `/user/info`'s own field
+  names, no tokens). When our own ask fails, `refresh()` adopts that read if it is fresher and is
+  for the same gateway host. Its figures keep their own read time, so a stale file still ages
+  out of the live view, and they are filed in the per-day history like our own.
+- The suite no longer inherits a Claude Desktop session's identity (`CLAUDE_CODE_ENTRYPOINT`,
+  `KEYSWITCH_CONFIG_DIR`), so no test can reach the real desktop config or credential helper.
+
 ## [0.32.4] — 2026-12-13 — fix(budget-tally): the per-key warning names its key and lists the estimated key
 
 ### Fixed — the per-key warning says it is per-key, and lists the key that is paying
