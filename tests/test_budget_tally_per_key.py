@@ -309,6 +309,22 @@ def test_desktop_record_bills_the_key_its_process_started_with(tmp_path, monkeyp
     assert unattributed == pytest.approx(0.0, abs=1e-4)
 
 
+# 2026-12-13: records written BEFORE a session's first logged process start came from an earlier
+# process whose spawn was never logged (it ended, and the live registry forgets on exit). Its key is
+# unknown: pricing it on the key active at the record's own time put $22 on Joyia-Code3 while the
+# gateway showed Code3 $0.00 and the real key (Code2) at its cap.
+def test_records_before_the_first_logged_start_have_no_key(tmp_path, monkeypatch):
+    bt = _load(tmp_path, monkeypatch)
+    resumed = _desktop_session(tmp_path, "d4d4", [("10:00", "msg_bdrk_o1", 1000), ("14:00", "msg_bdrk_o2", 2000)])
+    monkeypatch.setattr(bt, "desktop_key_periods", lambda: [(_at("09:00"), "aaaa"), (_at("12:00"), "bbbb")])
+    monkeypatch.setattr(bt, "desktop_process_starts", lambda: {"d4d4": [_at("13:00")]})
+    by_hint, unattributed = bt.estimate_by_key([resumed], day=TODAY)
+    from collections import defaultdict
+    k = bt._price({"claude-sonnet-5-5": defaultdict(int, input=1000)})[0]
+    assert by_hint == {"bbbb": pytest.approx(2 * k, abs=1e-4)}      # the 14:00 record: process of 13:00
+    assert unattributed == pytest.approx(1 * k, abs=1e-4)           # the 10:00 record: spawn unknown
+
+
 def test_tally_window_is_half_open(tmp_path, monkeypatch):
     bt = _load(tmp_path, monkeypatch)
     code, _cw, _sdk = _three_surfaces(tmp_path, monkeypatch)    # one record at 10:00

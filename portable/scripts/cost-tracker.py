@@ -1768,11 +1768,12 @@ def _budget_tally():
 # file and a read checks the schema (dogfood 2026-12-10: Code3's estimate fell into no-key).
 # 0.31 changes WHO a desktop estimate belongs to (per switch period, not the current key), so its
 # cache is a new generation too: its own file, never reading the v2 one (live A/B 2026-12-12).
-ESTIMATE_CACHE_SCHEMA = 3
+# 0.33.2 stops booking records of an unlogged earlier process to the key active at record time: v4.
+ESTIMATE_CACHE_SCHEMA = 4
 
 
 def _estimate_cache_path():
-    return os.path.join(CONFIG_DIR, "estimate-cache-v3.json")
+    return os.path.join(CONFIG_DIR, "estimate-cache-v4.json")
 
 
 def _spawn_estimate_refresh():
