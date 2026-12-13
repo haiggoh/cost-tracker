@@ -792,3 +792,25 @@ def test_estimate_cache_of_the_previous_attribution_rule_is_never_served(tmp_pat
     out = ct.estimate_unseen([ct.TODAY], set(), fast=True)
     assert out["source"] == "pending" and out["uncovered_usd"] == 0.0 and spawned
     assert open(old).read() == before
+
+
+def test_estimate_cache_that_booked_unlogged_spawns_by_record_time_is_never_served(tmp_path, monkeypatch):
+    """0.33.2 leaves the records an unlogged earlier process wrote without a key. The v3 file holds
+    them on the key active at record time (live 2026-12-13: Joyia-Code3 $22 estimated, gateway
+    $0.00), and the fast path serves whatever file the last version wrote."""
+    import time
+    ct, _ = _load(tmp_path)
+    os.makedirs(ct.CONFIG_DIR, exist_ok=True)
+    old = os.path.join(ct.CONFIG_DIR, "estimate-cache-v3.json")
+    key = ",".join([ct.TODAY]) + f"|{ct.LEDGER_DIR}|{ct.HISTORY_PATH}"
+    with open(old, "w") as f:
+        json.dump({"key": key, "schema": 3, "at": time.time(), "value": {
+            "uncovered_usd": 22.35, "uncovered_by_key": {"6fWQ": 22.35}, "uncovered_sessions": [],
+            "classifier_usd": 0.0, "classifier_calls": 0, "outside_usd": 0.0, "by_source": {},
+            "total_usd": 22.35, "source": "estimated"}}, f)
+    before = open(old).read()
+    spawned = []
+    monkeypatch.setattr(ct, "_spawn_estimate_refresh", lambda: spawned.append(1))
+    out = ct.estimate_unseen([ct.TODAY], set(), fast=True)
+    assert out["source"] == "pending" and out["uncovered_usd"] == 0.0 and spawned
+    assert open(old).read() == before

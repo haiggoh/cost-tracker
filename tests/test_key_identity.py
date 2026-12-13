@@ -693,9 +693,12 @@ def test_live_key_static_entry_postdating_the_start_is_none(tmp_path):
         "inferenceGatewayBaseUrl": "https://" + GW, "inferenceGatewayApiKey": K1,
         "inferenceCredentialKind": "apiKey"}))
     start = 1500.0
-    os.utime(lib / "aaaa.json", (start + 100, start + 100))   # applied AFTER the process started
+    # the apply moment is max(_meta.json, entry) — utime BOTH (QC2: a switch rewrites meta only)
+    os.utime(lib / "aaaa.json", (start + 100, start + 100))
+    os.utime(lib / "_meta.json", (start + 100, start + 100))  # applied AFTER the process started
     assert ki.live_key_for_session(env, "sess-a", config_dir=_cfg(tmp_path)) is None
-    os.utime(lib / "aaaa.json", (start - 100, start - 100))   # applied BEFORE it: the entry's key is live
+    os.utime(lib / "aaaa.json", (start - 100, start - 100))
+    os.utime(lib / "_meta.json", (start - 100, start - 100))  # applied BEFORE it: the entry's key is live
     out = ki.live_key_for_session(env, "sess-a", config_dir=_cfg(tmp_path))
     assert out is not None and out["hint"] == "aaaa"
 
@@ -766,3 +769,26 @@ def test_live_key_static_glob_fallback_without_meta_keeps_the_probe(tmp_path):
         "inferenceCredentialKind": "apiKey"}))
     out = ki.live_key_for_session(env, "sess-a", config_dir=_cfg(tmp_path))
     assert out is not None and out["hint"] == "aaaa" and out["basis"] == "static-key"
+
+
+def test_live_key_static_switch_to_an_older_entry_file_is_none(tmp_path):
+    """QC2 finding (2026-12-13): switching Desktop to a profile whose entry FILE predates the
+    process rewrites only _meta.json — max(meta, entry) must catch it, else the probe reports
+    the new profile's key and the hook fakes a 'new key' recovery."""
+    ki = load_ki()
+    ki.joyia_labels = lambda joyia_home=None, env=None: {}
+    lib = tmp_path / "configLibrary"
+    reg = _registry(tmp_path, (11, "sess-a", 1_500_000))
+    env = dict(_desktop_session(tmp_path), COST_TRACKER_SESSIONS_DIR=str(reg),
+               COST_TRACKER_DESKTOP_CONFIG_LIBRARY=str(lib))
+    (lib / "aaaa.json").write_text(json.dumps({
+        "inferenceGatewayBaseUrl": "https://" + GW, "inferenceGatewayApiKey": K1,
+        "inferenceCredentialKind": "apiKey"}))
+    (lib / "_meta.json").write_text(json.dumps({"appliedId": "aaaa"}))
+    start = 1500.0
+    os.utime(lib / "aaaa.json", (start - 100, start - 100))   # entry file predates the process
+    os.utime(lib / "_meta.json", (start + 100, start + 100))   # but it was APPLIED after it
+    assert ki.live_key_for_session(env, "sess-a", config_dir=_cfg(tmp_path)) is None
+    os.utime(lib / "_meta.json", (start - 100, start - 100))   # applied before the process: live
+    out = ki.live_key_for_session(env, "sess-a", config_dir=_cfg(tmp_path))
+    assert out is not None and out["hint"] == "aaaa"

@@ -419,12 +419,17 @@ def probe_desktop(config_library=None, env=None, keyswitch_dir=None):
 
 
 def _applied_entry_mtime(lib):
-    """mtime of the APPLIED configLibrary entry file, or None (no meta / unreadable)."""
+    """mtime when the APPLIED configLibrary entry was applied, or None (no meta / unreadable).
+    A profile switch rewrites _meta.json's appliedId WITHOUT touching the target entry file,
+    so the apply moment is max(_meta.json, <appliedId>.json) — checking the entry alone would
+    miss a switch to a previously-created profile (QC 2026-12-13)."""
     try:
-        applied = json.loads((pathlib.Path(lib) / "_meta.json").read_text()).get("appliedId")
+        meta = pathlib.Path(lib) / "_meta.json"
+        applied = json.loads(meta.read_text()).get("appliedId")
         if not isinstance(applied, str) or not applied:
             return None
-        return (pathlib.Path(lib) / (applied + ".json")).stat().st_mtime
+        entry = pathlib.Path(lib) / (applied + ".json")
+        return max(meta.stat().st_mtime, entry.stat().st_mtime)
     except (OSError, ValueError, AttributeError, TypeError):
         return None
 

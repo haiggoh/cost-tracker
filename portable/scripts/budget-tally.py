@@ -1516,7 +1516,9 @@ def _estimate_split(paths, day=None, skip_sids=None):
         if not ts:
             unknown_start.append(p)
             continue
-        first = [(a, min(b, ts[0]), h) for a, b, h in by_period]            # before any known start
+        # before the first LOGGED start the spawning process is unknown (it ended unlogged, e.g. the
+        # one this resume replaced): its spawn-time key is not the key active at the record's time
+        first = [(a, min(b, ts[0]), None) for a, b, _ in by_period]
         own = [(t, ts[i + 1] if i + 1 < len(ts) else inf, _period_hint(periods, t))
                for i, t in enumerate(ts)]
         jobs.append(([p], first + own))
