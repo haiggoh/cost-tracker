@@ -286,6 +286,75 @@ def keyswitch_periods(profile, env=None, keyswitch_dir=None):
     return [(t, _label_hint(n, labels) if n else None) for t, n in rows]
 
 
+# A desktop Code-tab session is a long-lived `claude` process that keeps the credential it was
+# spawned with (measured 2026-12-13: after two key switches the gateway still billed the spawn-time
+# key). Claude Code's live registry dates each process but forgets it on exit, so its starts are
+# copied into our own log whenever cost-tracker runs.
+PROCESS_STARTS_LOG = "process-starts.log"
+
+
+def _sessions_dir(env):
+    """Claude Code's live-process registry. COST_TRACKER_SESSIONS_DIR set but not a directory
+    fails loudly; otherwise $CLAUDE_CONFIG_DIR/sessions, else ~/.claude/sessions."""
+    evars = os.environ if env is None else env
+    override = evars.get("COST_TRACKER_SESSIONS_DIR")
+    if override:
+        p = pathlib.Path(override).expanduser()
+        if not p.is_dir():
+            raise ValueError("COST_TRACKER_SESSIONS_DIR is not a directory: %s" % p)
+        return p
+    base = evars.get("CLAUDE_CONFIG_DIR")
+    return (pathlib.Path(base).expanduser() if base else pathlib.Path.home() / ".claude") / "sessions"
+
+
+def _live_process_starts(env):
+    """[(start_epoch_s, session_id)] of every live registry entry. Read only."""
+    reg = _sessions_dir(env)
+    out = []
+    for f in sorted(reg.glob("*.json")) if reg.is_dir() else []:
+        try:
+            d = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        sid, ms = (d.get("sessionId"), d.get("startedAt")) if isinstance(d, dict) else (None, None)
+        if isinstance(sid, str) and sid and isinstance(ms, (int, float)) and ms > 0:
+            out.append((ms / 1000.0, sid))
+    return out
+
+
+def _logged_process_starts(config_dir):
+    out = []
+    try:
+        text = (pathlib.Path(config_dir) / PROCESS_STARTS_LOG).read_text()
+    except (OSError, ValueError):
+        return out
+    for line in text.splitlines():
+        t, _, sid = line.strip().partition(" ")
+        try:
+            out.append((float(t), sid.strip()))
+        except ValueError:
+            continue
+    return [(t, s) for t, s in out if s]
+
+
+def record_process_starts(config_dir, env=None):
+    """Append the registry's process starts this log has not seen yet; returns how many."""
+    known = set(_logged_process_starts(config_dir))
+    new = [r for r in _live_process_starts(env) if r not in known]
+    if new:
+        with open(pathlib.Path(config_dir) / PROCESS_STARTS_LOG, "a") as f:
+            f.writelines("%r %s\n" % r for r in new)
+    return len(new)
+
+
+def process_starts(config_dir, env=None):
+    """{session_id: [start_epoch_s, …] ascending}: every process start known for each session."""
+    out = {}
+    for t, sid in set(_logged_process_starts(config_dir)) | set(_live_process_starts(env)):
+        out.setdefault(sid, []).append(t)
+    return {sid: sorted(ts) for sid, ts in out.items()}
+
+
 def _desktop_entry_probe(doc, env, keyswitch_dir):
     """One configLibrary entry -> probe dict, or None."""
     host = _host(doc.get("inferenceGatewayBaseUrl") or "")

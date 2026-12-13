@@ -276,6 +276,39 @@ def test_desktop_estimate_is_split_at_each_logged_switch(tmp_path, monkeypatch):
     assert unattributed == pytest.approx(per_k, abs=1e-4)       # before the first known switch: no key
 
 
+def _desktop_session(tmp_path, sid, recs):
+    path = tmp_path / "projects" / "-Users-x-p" / (sid + ".jsonl")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [json.dumps({"type": "user", "entrypoint": "claude-desktop-3p", "sessionId": sid})]
+    for hhmm, mid, inp in recs:
+        lines.append(json.dumps({"type": "assistant", "entrypoint": "claude-desktop-3p", "sessionId": sid,
+                                 "timestamp": TODAY + "T" + hhmm + ":00Z",
+                                 "message": {"id": mid, "model": "claude-sonnet-5-5",
+                                             "usage": {"input_tokens": inp, "output_tokens": 0}}}))
+    path.write_text("\n".join(lines) + "\n")
+    return str(path)
+
+
+# 2026-12-13: a Code-tab session keeps the key its PROCESS was spawned with — after two switches the
+# gateway still billed the spawn-time key (Code2 $34.52, Code3 $0.00 while state said Code3)
+def test_desktop_record_bills_the_key_its_process_started_with(tmp_path, monkeypatch):
+    bt = _load(tmp_path, monkeypatch)
+    spawned = _desktop_session(tmp_path, "d1d1", [("10:00", "msg_bdrk_p1", 1000), ("14:00", "msg_bdrk_p2", 2000)])
+    resumed = _desktop_session(tmp_path, "d2d2", [("10:00", "msg_bdrk_r1", 4000), ("14:00", "msg_bdrk_r2", 8000)])
+    unknown = _desktop_session(tmp_path, "d3d3", [("14:00", "msg_bdrk_u1", 16000)])
+    monkeypatch.setattr(bt, "desktop_key_periods", lambda: [(_at("09:00"), "aaaa"), (_at("12:00"), "bbbb")])
+    monkeypatch.setattr(bt, "desktop_process_starts",
+                        lambda: {"d1d1": [_at("09:30")], "d2d2": [_at("09:30"), _at("13:00")]})
+    by_hint, unattributed = bt.estimate_by_key([spawned, resumed, unknown], day=TODAY)
+    from collections import defaultdict
+    k = bt._price({"claude-sonnet-5-5": defaultdict(int, input=1000)})[0]
+    # d1d1: both records on aaaa (spawned 09:30); d2d2: 10:00 on aaaa, 14:00 on bbbb (resumed 13:00);
+    # d3d3: no start known -> the key active at the record's own time (bbbb)
+    assert by_hint == {"aaaa": pytest.approx((1 + 2 + 4) * k, abs=1e-4),
+                       "bbbb": pytest.approx((8 + 16) * k, abs=1e-4)}
+    assert unattributed == pytest.approx(0.0, abs=1e-4)
+
+
 def test_tally_window_is_half_open(tmp_path, monkeypatch):
     bt = _load(tmp_path, monkeypatch)
     code, _cw, _sdk = _three_surfaces(tmp_path, monkeypatch)    # one record at 10:00

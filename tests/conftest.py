@@ -14,6 +14,8 @@ def _hermetic_cowork(tmp_path_factory, monkeypatch):
     override per call, so without this the user's real Claude-3p transcripts leak into every
     estimate in the suite."""
     monkeypatch.setenv("COST_TRACKER_COWORK_DIR", str(tmp_path_factory.mktemp("cowork-none")))
+    # same for Claude Code's live-process registry (desktop process starts, 2026-12-13)
+    monkeypatch.setenv("COST_TRACKER_SESSIONS_DIR", str(tmp_path_factory.mktemp("sessions-none")))
 
 
 def _load():

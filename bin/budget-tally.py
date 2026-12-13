@@ -1434,6 +1434,7 @@ def side_spend_note(by_source):
 # rendered) has no known key and stays unattributed — never guessed onto one.
 DESKTOP_ENTRYPOINTS = ("claude-desktop-3p", "local-agent")
 _DESKTOP_PERIODS = []       # one-slot per-process cache: [periods]
+_DESKTOP_STARTS = []        # one-slot per-process cache: [{session_id: [process starts]}]
 
 
 def surface_of(path):
@@ -1470,6 +1471,28 @@ def desktop_key_periods():
     return _DESKTOP_PERIODS[0]
 
 
+def desktop_process_starts():
+    """{session_id: [process start epochs]} — when each desktop session's `claude` process was
+    spawned (key_identity's log + Claude Code's live registry). {} when unknown. Never raises."""
+    if not _DESKTOP_STARTS:
+        try:
+            ki = _load_key_identity()
+            ki.record_process_starts(CONFIG_DIR)
+            starts = ki.process_starts(CONFIG_DIR)
+        except Exception:
+            starts = {}
+        _DESKTOP_STARTS.append(starts)
+    return _DESKTOP_STARTS[0]
+
+
+def _period_hint(periods, t):
+    hint = None
+    for since, h in periods:
+        if since <= t:
+            hint = h
+    return hint
+
+
 def _estimate_split(paths, day=None, skip_sids=None):
     """(by_hint, unattributed_usd, unknown_models, priced_any) for `paths` — the ONE place an
     uncovered estimate is priced, so the per-key split always sums to the total."""
@@ -1478,16 +1501,30 @@ def _estimate_split(paths, day=None, skip_sids=None):
         groups[surface_of(p)].append(p)
     periods = desktop_key_periods() if groups["desktop"] else []
     inf = float("inf")
+    by_period = []
+    if periods:
+        starts = [(-inf, None)] + list(periods)            # before the first known switch: no key
+        by_period = [(t, starts[i + 1][0] if i + 1 < len(starts) else inf, h)
+                     for i, (t, h) in enumerate(starts)]
+    # a desktop session bills the key active when its PROCESS started, not when a record was
+    # written: a running Code-tab process keeps its spawn-time credential across key switches
+    proc = desktop_process_starts() if periods else {}
+    jobs = [(groups["other"], [(-inf, inf, None)])]
+    unknown_start = []
+    for p in groups["desktop"]:
+        ts = proc.get(_session_id_of(p))
+        if not ts:
+            unknown_start.append(p)
+            continue
+        first = [(a, min(b, ts[0]), h) for a, b, h in by_period]            # before any known start
+        own = [(t, ts[i + 1] if i + 1 < len(ts) else inf, _period_hint(periods, t))
+               for i, t in enumerate(ts)]
+        jobs.append(([p], first + own))
+    jobs.append((unknown_start, by_period or [(-inf, inf, None)]))
     by_hint, unattributed, unknown, priced_any = {}, 0.0, set(), False
-    for surface, ps in groups.items():
+    for ps, slices in jobs:
         if not ps:
             continue
-        if surface == "desktop" and periods:
-            starts = [(-inf, None)] + list(periods)        # before the first known switch: no key
-            slices = [(t, starts[i + 1][0] if i + 1 < len(starts) else inf, h)
-                      for i, (t, h) in enumerate(starts)]
-        else:
-            slices = [(-inf, inf, None)]
         for a, b, hint in slices:
             if a >= b:
                 continue
