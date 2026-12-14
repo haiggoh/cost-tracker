@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.35.2] — 2026-12-14 — a terminal resume of a desktop session no longer counts yesterday twice
+
+### Fixed — the desktop estimate's "28–66% high" was one session counted twice
+
+- **Measured 2026-12-13.** Desktop session 4e07a35f was resumed once in a terminal at 01:42Z. That
+  single statusline render wrote the session's restored cumulative, $58.97, with baseline 0. Its
+  transcript holds $43.62 of 12-12 spend, which 12-12's estimate already counted, plus $16.14 of
+  12-13. The history reader booked the whole $58.97 to 12-13, so 12-12 was counted twice. The
+  session then counted as covered for 12-13, so its later desktop records were left out of the
+  estimate. At 02:17Z that read $212.76 against the gateway's $163.89 (+29.8%, the waypoint's
+  "+28%"); with this fix the same moment replays to $172.89.
+- **Fix.** A session's first-ever history row above zero with no carry-in is checked against its
+  transcript. If the transcript has a billed reply dated before that day, the row is not that
+  day's spend. The day leaves the ledger, so the transcript estimate prices all of it, and
+  `doctor` lists it as `restored-counter-carry-in`. A first render after a billed turn, or a row
+  that survived the history rotation, has nothing billed before its day and is kept (9 of the 10
+  such sessions in the live history).
+- Live 12-13 after the fix: ours $197.49 vs gateway $202.24 (was $223.70). Joyia-Code-M4m's ledger
+  slice falls from $96.19 to $37.22 list ($40.94 billed vs the gateway's $40.78).
+- Ruled out with evidence: no free-lane or local record is priced (every priced id on 12-12..14
+  is a gateway id), and no message id appears in two transcripts. Two new tests each went red
+  under their own mutation of the transcript check.
+
 ## [0.35.1] — 2026-12-14 — the band's divider sits beneath it, between it and ponytail's band
 
 ### Fixed
