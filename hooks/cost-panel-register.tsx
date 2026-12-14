@@ -153,13 +153,15 @@ export const register: Register = (on) => {
 
   // The band above the prompt: the key in use on its meter, today's totals, Refresh and Panel.
   // Other mods share this slot (ponytail's band draws ours beneath its own row): a dim rule and a
-  // blank row set ours apart on BOTH sides, whichever order the engine runs us in (user 2026-12-14).
+  // blank row above ours set it apart (user 2026-12-14).
+  // shortcut: separated on top only — next(e) hands back an opaque { type: 'engine' } even for another
+  // mod's row, so a rule beneath would also sit on an empty prompt; revisit if a mod ever draws below us.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
     // next(e) rejects only when nothing answers beneath (the test kit): the band still draws
     const below = await next(e).catch(() => undefined)
     const reply = (await read($, snap)) ?? { data: null, error: 'cost: loading…' }
-    await refreshSoon($)
+    await refreshSoon($) // the draw's last await: see the pane's note
     const ui = $.ui.resolve(e)
     const { Box, Button, Text } = ui
     const m = costModel(reply)
@@ -181,13 +183,12 @@ export const register: Register = (on) => {
         <Button key="cost-panel" label="Panel" onPress={() => void togglePane($)} />
       </Box>
     )
+    // no width on the Box that holds `below`: the engine refuses its own node under a sized Box
     return (
-      <Box flexDirection="column" width={width}>
+      <Box flexDirection="column">
         {rule('rule-top')}
         {gap('gap-top')}
         {mine}
-        {below && gap('gap-below')}
-        {below && rule('rule-below')}
         {below}
       </Box>
     )
@@ -195,20 +196,22 @@ export const register: Register = (on) => {
 
   on('command.run', { command: 'cost-panel' }, async ($) => {
     await reload($)
-    return togglePane($)
+    return { text: await togglePane($) }
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const ui = $.ui.resolve(e)
     const { Box, Button, Text } = ui
     const reply = (await read($, snap)) ?? { data: null, error: 'loading…' }
+    const updated = await read($, lastRefresh)
+    // LAST await of the draw: the refresh it may start writes state, and a write while ui.render
+    // is still dispatching is denied (drawing is pure) — so nothing below may await
     await refreshSoon($)
     // A desktop widget is a glance: clicks may not reach it, so no refresh button.
     if (e.props.placement === 'widget') {
       return <Text dimColor>{glanceRow(reply)}</Text>
     }
     const m = costModel(reply)
-    const updated = await read($, lastRefresh)
     const caption = (k: string, t: string) => <Text key={k} dimColor size="caption" weight="medium">{t}</Text>
     const section = (k: string, title: string, rows: RenderChildren[]) => (
       <Box key={k} flexDirection="column">

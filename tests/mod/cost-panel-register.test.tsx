@@ -17,6 +17,7 @@ import { CLI_RUNNER } from '../../hooks/cost-panel-view'
 const EXIT2 = 2
 const EXIT1 = 1
 const EXIT0 = 0
+const PANE_ROWS = 14
 
 const STATUS = {
   today_utc: '2026-12-10',
@@ -46,8 +47,9 @@ const result = (exitCode: number, stdout = '') => ({
 })
 
 // The fake engine: answers the CLI and ui calls, records what the mod asked.
-const engine = (on: On, o: { binExists?: boolean } = {}) => {
+const engine = (on: On, o: { binExists?: boolean; status?: object } = {}) => {
   const binExists = o.binExists ?? true
+  const status = o.status ?? STATUS
   const rec = {
     runs: [] as string[][],
     opens: [] as Record<string, unknown>[],
@@ -58,7 +60,7 @@ const engine = (on: On, o: { binExists?: boolean } = {}) => {
     const isBin = e.argv.some(a => a.includes('/bin/'))
     if (e.argv.some(a => a.endsWith('cost-tracker'))) {
       if (isBin && !binExists) return result(EXIT2)
-      return result(EXIT0, JSON.stringify(e.argv.includes('session-info') ? SESSION : STATUS))
+      return result(EXIT0, JSON.stringify(e.argv.includes('session-info') ? SESSION : status))
     }
     return result(EXIT1, 'unknown')
   })
@@ -113,8 +115,9 @@ test('/cost-panel opens the pane and reads per-key data via statusline --fast --
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
   await runPanel($ as never)
   expect(rec.opens.map(o => o.id)).toContain('cost-panel')
-  // layout B is at most 4 rows: the pane asks for exactly that, no scrolling
-  expect(rec.opens.filter(o => o.id === 'cost-panel').every(o => o.rows === 4)).toBe(true)
+  // the GUI pane (0.35.0): header, session, this key, other keys, rule, total — the inline seat asks
+  // for all of it, no scrolling
+  expect(rec.opens.filter(o => o.id === 'cost-panel').every(o => o.rows === PANE_ROWS)).toBe(true)
   const runs = statuslineRuns(rec)
   expect(runs.length).toBeGreaterThan(0)
   expect(runs[0].slice(-3)).toEqual(['statusline', '--fast', '--json'])
@@ -133,7 +136,9 @@ test('the loaded data reaches the screen: per-key row, not "no snapshot availabl
   expect(screen).toContain('YxHg')
   expect(screen).not.toContain('no snapshot available')
   expect(screen).not.toContain('loading')
-  expect(screen).toContain('▸ YxHg $12.32/$40 (≈$1.32 est.)') // layout B: the current key, estimate inline
+  // the current key's meter carries its name and figure; the estimate is its own caption beside it
+  expect(screen).toContain('▸ YxHg $12.32/$40')
+  expect(screen).toContain('≈$1.32 est.')
   expect(screen).not.toContain('Cowork') // retired 'not counted' row
 })
 
@@ -217,8 +222,10 @@ test('the band above the prompt shows the panel head row on terminal and desktop
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
   for (const surface of ['terminal', 'desktop']) {
     const screen = await bandText($ as never, surface)
-    expect(screen).toContain('▸ YxHg $12.32/$40 (≈$1.32 est.)')
+    expect(screen).toContain('▸ YxHg $12.32/$40')
+    expect(screen).toContain('≈$1.32 est.')
     expect(screen).not.toContain('claude-opus-5-5') // the session block stays in the pane
+    expect(screen).not.toContain('💸') // the mark is the panel's alone (user 2026-12-14)
   }
 })
 
@@ -226,4 +233,74 @@ test('the band yields to a survey', async ($, on) => {
   engine(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
   expect(await bandText($ as never, 'terminal', { hasSurvey: true })).not.toContain('YxHg')
+})
+
+// --- the GUI band and pane (0.35.0, user 2026-12-14) --------------------------------------------
+type Found = { type: string; text?: string; props?: Record<string, unknown> }
+type Mounted = { findAll: (q: { type: string }) => Promise<Found[]>; press: (t: { key: string }) => Promise<unknown> }
+const mountBand = async ($: { ui: { mount: (t: never) => Promise<unknown> } }, surface = 'terminal') =>
+  (await $.ui.mount({ ...BAND, surface } as never)) as Mounted
+const isRule = (t: Found) => /^─+$/.test(t.text ?? '')
+// two known keys at $40: the in-use key at 75 % of its cap, the gateway holding every key's spend
+const TWO_KEYS = {
+  ...STATUS, markup: 1, billed_usd: 42, by_key: { YxHg: 30, Ab12: 12 }, by_key_inferred: {}, by_key_estimated: {},
+  by_key_gateway: { YxHg: 30, Ab12: 12 }, gateway_complete: true,
+  key_caps: { YxHg: { cap_usd: 40, approx: false }, Ab12: { cap_usd: 40, approx: false } },
+  key_short_labels: { YxHg: 'YxHg', Ab12: 'key3' },
+}
+
+test('band: a dim rule and a blank row above it; core\'s own drawing beneath gets no second rule', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  const texts = await (await mountBand($ as never)).findAll({ type: 'Text' })
+  expect(isRule(texts[0] as Found)).toBe(true)
+  expect(texts[0]?.props?.dimColor).toBe(true)
+  expect(texts.filter(isRule).length).toBe(1)
+})
+
+test('band: another mod beneath in the slot is still drawn (we stack, never replace)', async ($, on) => {
+  engine(on)
+  on('ui.render', { component: 'AbovePrompt' }, ($$, e) => {
+    const { Text } = $$.ui.resolve(e)
+    return <Text>another mod's row</Text>
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  const texts = await (await mountBand($ as never)).findAll({ type: 'Text' })
+  const at = texts.findIndex(t => t.text === "another mod's row")
+  expect(at).toBeGreaterThan(texts.findIndex(t => t.text === 'all keys')) // ours first, theirs beneath
+  expect(isRule(texts[0] as Found)).toBe(true)
+})
+
+test('band: Refresh and Panel buttons; Panel toggles the pane', async ($, on) => {
+  const rec = engine(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  const band = await mountBand($ as never)
+  const labels = (await band.findAll({ type: 'Button' })).map(b => b.props?.label)
+  expect(labels).toEqual(['Refresh', 'Panel'])
+  await band.press({ key: 'cost-panel' })
+  expect(rec.panes.map(p => p.id)).toContain('cost-panel')
+  await band.press({ key: 'cost-panel' })
+  expect(rec.panes.map(p => p.id)).not.toContain('cost-panel')
+})
+
+test('meter: its colour follows the cap state, and the figure always stands beside it', async ($, on) => {
+  engine(on, { status: TWO_KEYS })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  // mobile keeps Progress as itself (the kit draws it as Box and Text elsewhere)
+  const meters = await (await mountBand($ as never, 'mobile')).findAll({ type: 'Progress' })
+  expect(meters.length).toBe(1)
+  // the engine hands a surface the fraction: $30 of $40 = 0.75, past NEAR_CAP so it warns
+  expect(meters[0]?.props).toMatchObject({ label: '▸ YxHg', value: 0.75, valueText: '$30.00/$40', color: 'warning' })
+})
+
+test('pane: a title-size header with the mark, the key sections, and the gateway total against the summed caps', async ($, on) => {
+  engine(on, { status: TWO_KEYS })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await runPanel($ as never)
+  const texts = await ((await renderPane($ as never)) as Mounted).findAll({ type: 'Text' })
+  const byText = (t: string) => texts.find(x => x.text === t)
+  expect(byText('💸 Cost')?.props).toMatchObject({ size: 'title', weight: 'bold' })
+  expect(byText('THIS KEY')?.props).toMatchObject({ size: 'caption' })
+  expect(byText('OTHER KEYS TODAY')).toBeDefined()
+  expect(texts.some(t => t.text === '$42.00/$80')).toBe(true) // the gateway sum, two known caps summed
 })
