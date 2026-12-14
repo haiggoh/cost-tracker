@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.34.2] — 2026-12-14 — the cost panel's state types contract; plugin validate passes
+
+### Fixed — `claude plugin validate` no longer fails on the cost panel mod
+- The mod keeps three `$.state` values (the snapshot, the refreshing flag, the last refresh time)
+  that no types contract declared, so `claude plugin validate` failed with three "is not declared"
+  errors (the engine still loaded the module). `types/index.d.ts` now declares them in
+  `interface PluginState`, named by `plugin.json` `"types"`.
+- The validator requires the contract to be self-contained (it refuses an import), so the snapshot
+  types (`Statusline`, `SessionInfo`, `Reply`, `KeyCap`, `KeyRefusal`) moved into it unchanged; the
+  view imports and re-exports them, so callers are unchanged.
+- `claude plugin validate .` is now part of the ship gate, so the gap cannot return unnoticed.
+  Three mutations (contract missing, a key dropped, an import added) all fail it. The portable
+  build copies the contract and `portable/` validates too. Against the engine's own types the
+  module goes from 19 type errors to 2; the two left are unrelated and tracked separately.
+
 ## [0.34.1] — 2026-12-14 — a past-day report no longer blanks the estimate rows
 
 ### Fixed — `keys`, the status line and the panel flickered to "pending"
