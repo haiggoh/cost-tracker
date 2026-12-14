@@ -131,7 +131,7 @@ COMPONENTS = [
      "adaptation_class": "native-unchanged", "evidence_level": "source-inspected",
      "surfaces": {"chat": False, "cowork": True, "code": True},
      "notes": "pure view model imported by the register module; no engine imports"},
-    {"path": "types/index.d.ts", "kind": "types",
+    {"path": "types/index.d.ts", "kind": "library",
      "adaptation_class": "native-unchanged", "evidence_level": "source-inspected",
      "surfaces": {"chat": False, "cowork": True, "code": True},
      "notes": "the mod's $.state contract, named by plugin.json \"types\"; self-contained"},
