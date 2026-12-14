@@ -170,7 +170,7 @@
     "types/index.d.ts": "939c5d244240d8556997e4d3ccb892f6e219ba57e80032f74c1dc42a38f893ef"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "ca1150a3fd2863bba4b2cd1ed010b9bc5e4a2deb",
+  "source_commit": "7e25dbb0891a2f09bb2c18165c027d9a576f7b60",
   "source_repo": "haiggoh/cost-tracker",
   "transform_version": "1"
 }

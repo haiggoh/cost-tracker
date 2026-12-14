@@ -304,3 +304,14 @@ test('pane: a title-size header with the mark, the key sections, and the gateway
   expect(byText('OTHER KEYS TODAY')).toBeDefined()
   expect(texts.some(t => t.text === '$42.00/$80')).toBe(true) // the gateway sum, two known caps summed
 })
+
+// The engine shows a command.run hook's `{ text }` as /cost-panel's output; a bare string is not
+// that shape (tsc against the engine's types refused it), so the open/close replies are pinned here.
+test('/cost-panel answers with { text } on open and on close', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  const opened = await runPanel($ as never)
+  expect(opened.text).toMatch(/opened/)
+  const closed = await runPanel($ as never)
+  expect(closed.text).toMatch(/closed/)
+})

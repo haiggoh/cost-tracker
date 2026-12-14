@@ -35,6 +35,14 @@
   cap, the separator, the buttons and the panel's header. Each was seen to fail when its rule was
   broken.
 
+## [0.34.3] — 2026-12-14 — /cost-panel prints its reply; tsc clean
+
+### Fixed — `/cost-panel` showed no reply; the two type errors against the engine's types are gone
+- The command hook returned a bare string, which the engine does not display, so "cost panel
+  opened" / "cost panel closed" never appeared. It now returns `{ text }` (red-first test
+  `/cost-panel answers with { text } on open and on close`).
+- The pane's list rows use a string key. `tsc` against the engine's own types: 2 errors -> 0.
+
 ## [0.34.2] — 2026-12-14 — the cost panel's state types contract; plugin validate passes
 
 ### Fixed — `claude plugin validate` no longer fails on the cost panel mod
