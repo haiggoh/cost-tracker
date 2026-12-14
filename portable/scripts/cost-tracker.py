@@ -1030,7 +1030,7 @@ def _chain_lines(*sources):
         yield from s
 
 
-def read_history(apply_corrections=True, deltas_out=None, archive_since=None):
+def read_history(apply_corrections=True, deltas_out=None, archive_since=None, unanchored_out=None):
     """Group history rows by (session_id, utc_date), LAST row per group wins.
 
     Rows are cumulative snapshots, so summing rows would multiply-count a
@@ -1065,6 +1065,7 @@ def read_history(apply_corrections=True, deltas_out=None, archive_since=None):
     streams = {}       # sid -> [ {last, ts, pid, dead, day} ]
     pid_stream = {}    # (sid, pid) -> stream
     pid_rows = set()   # (sid, pid) with any row so far, zero rows included (0.26.0)
+    sid_rows = set()   # sids with any row so far, zero rows included
     seen_cum = {}      # (sid, day) -> cum values seen THAT day (exact-restore rule)
     sid_nonzero = set()
     day_sum = {}       # (sid, day) -> sum of stream deltas booked on that day
@@ -1142,6 +1143,13 @@ def read_history(apply_corrections=True, deltas_out=None, archive_since=None):
             pid_first = pid is not None and (sid, pid) not in pid_rows
             if pid is not None:
                 pid_rows.add((sid, pid))
+            # A session's FIRST row above 0 with no carry-in: either its first render came after a
+            # billed turn, or a counter restored from processes history never saw — the caller asks
+            # the transcript which (_merged_records).
+            if (unanchored_out is not None and sid not in sid_rows and rec.cum > 0.0
+                    and not (rec.baseline or 0.0) > 0.0):
+                unanchored_out.add((sid, day))
+            sid_rows.add(sid)
             # field 6 (raw pre-gate cost) marks a local render: cost was zeroed
             # but the phantom kept accruing, so the axis is legible after the fact.
             if len(parts) >= 6:
@@ -1602,7 +1610,8 @@ def _merged_records(fast=False):
     # Cost measured that day: 20,357 rows / 1.9 MB, sub-second CPU. `fast` still skips
     # the slow side-spend work in collect().
     deltas = []
-    hist_groups, hist_bad = read_history(deltas_out=deltas)
+    unanchored = set()
+    hist_groups, hist_bad = read_history(deltas_out=deltas, unanchored_out=unanchored)
 
     quarantined = [
         {"source": "ledger", "session_id": r.session_id, "reason": r.reason, "raw": r.raw}
@@ -1666,7 +1675,46 @@ def _merged_records(fast=False):
             # whenever a live ledger file wins the merge (0.23.1)
             r.key_split_inferred = prior.key_split_inferred
         merged[key] = r
+    # A first row restoring a counter of earlier, unrendered processes is not its day's spend
+    # (4e07a35f 2026-12-13: a desktop session resumed once in a terminal rendered $58.97 with
+    # yesterday's $43.62 inside; booked whole, yesterday counted twice and the day's later desktop
+    # records were dropped as "covered"). The transcript decides: billed before that day -> the
+    # day leaves the ledger, so the transcript estimate prices all of it. Shown, never hidden.
+    for key in sorted(unanchored):
+        if key in merged and _billed_before(*key):
+            rec = merged.pop(key)
+            quarantined.append({"source": "history", "session_id": key[0],
+                                "reason": "restored-counter-carry-in",
+                                "raw": f"{key[1]} cum {rec.cum:.4f} baseline 0"})
     return merged, quarantined, deltas
+
+
+def _billed_before(sid, day):
+    """True when `sid`'s transcript holds a gateway-billed reply dated before UTC `day`.
+    Records are in time order, so the first billed one decides; reading stops there."""
+    # shortcut: Code-tab/CLI tree only (Cowork's VM copies are not searched); extend if a Cowork
+    # session ever renders a statusline
+    for path in glob.glob(os.path.join(TRANSCRIPTS_DIR, "*", glob.escape(sid) + ".jsonl")):
+        try:
+            f = open(path, "r", errors="ignore")
+        except OSError:
+            continue
+        with f:
+            for line in f:
+                if '"assistant"' not in line or '"usage"' not in line:
+                    continue
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                msg = d.get("message") or {}
+                ts = d.get("timestamp") or ""
+                if (d.get("type") != "assistant" or not msg.get("usage") or not ts
+                        or msg.get("model") == "<synthetic>"
+                        or _budget_tally().is_local_message_id(msg.get("id"))):
+                    continue
+                return ts[:10] < day
+    return False
 
 
 # --- spend the ledger cannot see ------------------------------------------------------------
