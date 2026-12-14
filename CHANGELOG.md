@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.34.0] — 2026-12-14 — cost panel opens on desktop + one-line band
+
+### Fixed — the cost panel now opens by itself in the desktop app
+- The 0.26 launch default (`e.surface === 'desktop'` at `session.start`) never fired: a desktop
+  session starts with no surface attached, so `e.surface` is `null` there and the app joins later.
+  The panel now also opens on `session.attach` for a desktop surface, leaving an already-open pane
+  alone (the pattern the waypoints pane uses since 0.21). The terminal keeps it on demand
+  (`/cost-panel`).
+
+### Added — a one-line band above the prompt
+- An `AbovePrompt` row on every surface showing the panel's head row: the key this session pays
+  with, its spend against its cap, and today's all-keys figure (`headRow()` in the view). It yields
+  to a survey, and it shares the pane's snapshot and its single-flight 30 s refresh, so it adds no
+  second producer and no poller. The snapshot now loads at `session.start` on every surface.
+- Stacking the cost and waypoints panes vertically is not possible on this platform: the engine
+  shows one docked pane at a time with the rest as tabs. Minimized panes (desktop widgets) do
+  stack, and the band keeps the cost head row in view while another pane is shown.
+- Tests: an attach after a null-surface start opens the pane, an attach leaves an open pane alone,
+  the band shows the head row on terminal and desktop, the band yields to a survey, plus a
+  `headRow` view test; 5 mutations, all RED. Full gate green (689 pytest + shell, node, mod suites).
+
 ## [0.33.6] — 2026-12-13 — budget-tally's continued-in scan reads only today's sessions
 
 ### Fixed — the SessionStart hook no longer walks every transcript on the machine
