@@ -1030,53 +1030,78 @@ def tally(paths, day=None, skip_sids=None, window=None):
     for path in sorted(set(paths)):
         if skip_sids and _session_id_of(path) in skip_sids:
             continue
-        try:
-            f = open(path, "r", errors="ignore")
-        except OSError:
-            continue
-        with f:
-            for line in f:
-                line = line.strip()
-                if not line:
+        for d, model, mid, inp, out, w5, w1, cr in _assistant_rows(path):
+            if not _record_is_today(d, day):
+                continue
+            if is_local_message_id(mid):
+                continue
+            if mid:
+                if mid in seen_ids:
                     continue
-                try:
-                    d = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if d.get("type") != "assistant":
-                    continue
-                if not _record_is_today(d, day):
-                    continue
-                msg = d.get("message") or {}
-                model = msg.get("model")
-                u = msg.get("usage") or {}
-                if not model or not u:
-                    continue
-                mid = msg.get("id")
-                if is_local_message_id(mid):
-                    continue
-                if mid:
-                    if mid in seen_ids:
-                        continue
-                    seen_ids.add(mid)
-                # After the id is claimed: a response split by a switch is the FIRST record's, once.
-                if window and not _record_in_window(d, window):
-                    continue
-                cc = u.get("cache_creation") or {}
-                w5 =cc.get("ephemeral_5m_input_tokens", 0) or 0
-                w1 = cc.get("ephemeral_1h_input_tokens", 0) or 0
-                if not cc:
-                    # Older/SDK records give only the flat total; it is a 5-minute write.
-                    w5 = u.get("cache_creation_input_tokens", 0) or 0
-                usage[model]["input"] += u.get("input_tokens", 0) or 0
-                usage[model]["output"] += u.get("output_tokens", 0) or 0
-                usage[model]["cache_write_5m"] += w5
-                usage[model]["cache_write_1h"] += w1
-                usage[model]["cache_read"] += u.get("cache_read_input_tokens", 0) or 0
-                if not is_priced(model) and not is_non_billable(model):
-                    unknown_models.add(model)
-                SEEN_MODELS.add(model)
+                seen_ids.add(mid)
+            # After the id is claimed: a response split by a switch is the FIRST record's, once.
+            if window and not _record_in_window(d, window):
+                continue
+            usage[model]["input"] += inp
+            usage[model]["output"] += out
+            usage[model]["cache_write_5m"] += w5
+            usage[model]["cache_write_1h"] += w1
+            usage[model]["cache_read"] += cr
+            if not is_priced(model) and not is_non_billable(model):
+                unknown_models.add(model)
+            SEEN_MODELS.add(model)
     return usage, unknown_models
+
+
+_ROWS_CACHE = {}
+
+
+def _assistant_rows(path):
+    """The priced-candidate rows of one transcript, parsed ONCE per process: _estimate_split
+    calls tally() once per key-period slice, and re-parsing every transcript per slice cost
+    ~3.4 s of the SessionStart hook's 10 s budget (2026-12-14). Keyed by mtime+size so a file
+    that changes is re-read. Each row keeps only {"timestamp"} of the record (all the date and
+    window filters read) plus the usage fields, so the cache stays small."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return []
+    key = (path, st.st_mtime_ns, st.st_size)
+    rows = _ROWS_CACHE.get(key)
+    if rows is not None:
+        return rows
+    rows = []
+    try:
+        f = open(path, "r", errors="ignore")
+    except OSError:
+        return rows
+    with f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                d = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if d.get("type") != "assistant":
+                continue
+            msg = d.get("message") or {}
+            model = msg.get("model")
+            u = msg.get("usage") or {}
+            if not model or not u:
+                continue
+            cc = u.get("cache_creation") or {}
+            w5 = cc.get("ephemeral_5m_input_tokens", 0) or 0
+            w1 = cc.get("ephemeral_1h_input_tokens", 0) or 0
+            if not cc:
+                # Older/SDK records give only the flat total; it is a 5-minute write.
+                w5 = u.get("cache_creation_input_tokens", 0) or 0
+            rows.append(({"timestamp": d.get("timestamp")}, model, msg.get("id"),
+                         u.get("input_tokens", 0) or 0, u.get("output_tokens", 0) or 0,
+                         w5, w1, u.get("cache_read_input_tokens", 0) or 0))
+    _ROWS_CACHE[key] = rows
+    return rows
 
 
 def _price(usage):

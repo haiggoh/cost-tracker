@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.33.7] — 2026-12-14 — budget-tally parses each transcript once per run
+
+### Changed — SessionStart hook: no re-parse per key-period slice
+
+- `_estimate_split()` calls `tally()` once per key-period / desktop process-start slice, and
+  every call re-opened and re-parsed the same transcripts (106 calls and ~384k `json.loads`
+  in one run), the largest remaining cost of the 10 s SessionStart hook after 0.33.6.
+  `tally()` now reads each transcript once per process into compact rows (timestamp, model,
+  message id, token counts) and applies its filters to those rows in the original order; the
+  cache is keyed by path, mtime and size, so a changed file is re-read. On a frozen snapshot of
+  142 real transcripts the per-key split is identical to 0.33.6 and `_estimate_split` runs in
+  2.98 s instead of 6.66 s; a repeat `tally()` on the same files drops from 2.91 s to 0.02 s.
+
 ## [0.33.6] — 2026-12-13 — budget-tally's continued-in scan reads only today's sessions
 
 ### Fixed — the SessionStart hook no longer walks every transcript on the machine
