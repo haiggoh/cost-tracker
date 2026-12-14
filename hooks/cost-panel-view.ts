@@ -27,9 +27,9 @@ export interface PanelRow {
 
 const CENTS = 2;
 /** below half a cent a slice rounds to $0.00 — not worth a row (same as the CLI) */
-const HALF_CENT = 0.005;
+export const HALF_CENT = 0.005;
 
-const usd = (v: number): string => `$${v.toFixed(CENTS)}`;
+export const usd = (v: number): string => `$${v.toFixed(CENTS)}`;
 
 /** CLI stdout -> Reply. Anything that is not the statusline JSON is an error, never zeros. */
 export function parseStatusline(stdout: string): Reply {

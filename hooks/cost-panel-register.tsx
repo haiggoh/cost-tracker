@@ -4,16 +4,27 @@
 // the engine seats plugin panes: Claude Code terminal, the Claude desktop app's Code tab,
 // and ChatGPT desktop's Codex mode where mods run.
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { ElementTable, EngineInterface, Register, RenderChildren } from 'claude-code'
 import {
-  CLI_RUNNER, glanceRow, headRow, panelRows, parseSessionInfo, parseStatusline, SESSION_INFO_ARGV, STATUSLINE_ARGV,
-  type Reply, type SessionInfo,
+  CLI_RUNNER, capText, costModel, glanceRow, HALF_CENT, parseSessionInfo, parseStatusline, resetLabel,
+  SESSION_INFO_ARGV, sessionRows, STATUSLINE_ARGV, usd, VERDICT_TEXT,
+  type CapState, type CostModel, type KeyLine, type Reply, type SessionInfo,
 } from './cost-panel-view'
 
 const PANE = 'cost-panel'
 const REFRESH_MS = 30_000 // only while the pane is mounted; one in-flight max
-const PANE_ROWS = 4 // layout B: session, repo, current key, others — no scrolling
+// header, session (2), this key, other keys, rule, total, with a blank row between groups
+const PANE_ROWS = 14
 const LAYOUT_DIRS = ['bin', 'scripts'] as const // marketplace vs portable layout
+const MS_PER_S = 1000
+// a dim rule as wide as any surface draws: wrap="clip" cuts it at the edge (Box adds no top border)
+const RULE_CELLS = 400
+const RULE = '─'.repeat(RULE_CELLS)
+/** The meter's fill per cap state — always beside the figure, never the only sign (color-not-only). */
+const METER_COLOR: Record<CapState, string> = { ok: 'success', near: 'warning', reached: 'error', early: 'warning' }
+const VERDICT_COLOR: Partial<Record<CapState, string>> = { reached: 'error', early: 'warning' }
+const METER_COLS = 12 // the bar's width in cells; the figures sit beside it
+const METER_GAPS = 2 // one cell between the label, the bar and the figure
 
 const snap = atom({ plugin: 'cost-tracker', key: 'cost-panel-snapshot' } as const, null as Reply | null)
 const refreshing = atom({ plugin: 'cost-tracker', key: 'cost-panel-refreshing' } as const, false)
@@ -61,6 +72,60 @@ const refresh = async ($: EngineInterface) => {
   }
 }
 
+// The band's Panel button and /cost-panel do the same: open the pane, or close it when it is open.
+const togglePane = async ($: EngineInterface): Promise<string> => {
+  if ((await $.ui.panes()).some(p => p.id === PANE)) {
+    await $.ui.close({ id: PANE })
+    return 'cost panel closed'
+  }
+  const r = await $.ui.open({ id: PANE, title: 'Cost', rows: PANE_ROWS })
+  return 'reason' in r && r.reason
+    ? `No surface draws the panel here yet (${r.reason})`
+    : 'cost panel opened beside the conversation'
+}
+
+const refreshSoon = async ($: EngineInterface) => {
+  // at most every REFRESH_MS and only while something draws; never a standing poller
+  if (!(await read($, refreshing)) && Date.now() - (await read($, lastRefresh)) > REFRESH_MS) void refresh($)
+}
+
+/** One key: its meter (the native control draws the name and the figures beside the bar), then the
+ *  verdict word and the floor's notes. The meter's colour always comes with text (color-not-only). */
+const keyCells = (ui: ElementTable, k: KeyLine, inUse: boolean) => {
+  const { Box, Progress, Text } = ui
+  const figure = `${usd(k.spend)}${capText(k.cap, k.approx)}`
+  const name = `${inUse ? '▸ ' : ''}${k.name}`
+  const verdict = k.state ? VERDICT_TEXT[k.state]?.trim() : undefined
+  return [
+    k.cap === null
+      ? <Text key={`${k.id}-name`} weight="semibold" color={inUse ? 'suggestion' : undefined}>{name}</Text>
+      : (
+        <Box key={`${k.id}-meter`} width={METER_COLS + name.length + figure.length + METER_GAPS}>
+          <Progress label={name} value={k.spend} max={k.cap} valueText={figure}
+            color={k.state ? METER_COLOR[k.state] : 'subtle'} />
+        </Box>
+      ),
+    k.cap === null && <Text key={`${k.id}-usd`} tabular>{figure}</Text>,
+    verdict && k.state && <Text key={`${k.id}-verdict`} bold color={VERDICT_COLOR[k.state]}>{verdict}</Text>,
+    k.est > HALF_CENT && <Text key={`${k.id}-est`} dimColor size="caption">≈{usd(k.est)} est.</Text>,
+    k.inferred > 0 && <Text key={`${k.id}-inf`} dimColor size="caption">≈{usd(k.inferred)} inferred</Text>,
+  ]
+}
+
+/** Today's spend over all keys, then the gateway's own sum against the known keys' caps summed. */
+const totalCells = (ui: ElementTable, m: CostModel) => {
+  const { Text } = ui
+  const g = m.gateway
+  return [
+    <Text key="t-label" dimColor>today</Text>,
+    <Text key="t-usd" tabular weight="semibold">{usd(m.billed)}</Text>,
+    <Text key="t-all" dimColor>all keys</Text>,
+    g && <Text key="g-label" dimColor>gateway</Text>,
+    g && <Text key="g-usd" tabular weight="semibold">{usd(g.spend)}<Text dimColor>{capText(g.cap, g.approx)}</Text></Text>,
+    g && g.asOf !== '' && <Text key="g-asof" dimColor size="caption">{g.asOf.trim()}</Text>,
+  ]
+}
+
 export const register: Register = (on) => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
@@ -86,57 +151,104 @@ export const register: Register = (on) => {
     return next(e)
   })
 
-  // One line above the prompt: the panel's head row (current key, $/cap, today's all keys).
+  // The band above the prompt: the key in use on its meter, today's totals, Refresh and Panel.
+  // Other mods share this slot (ponytail's band draws ours beneath its own row): a dim rule and a
+  // blank row set ours apart on BOTH sides, whichever order the engine runs us in (user 2026-12-14).
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
+    // next(e) rejects only when nothing answers beneath (the test kit): the band still draws
+    const below = await next(e).catch(() => undefined)
     const reply = (await read($, snap)) ?? { data: null, error: 'cost: loading…' }
-    if (!(await read($, refreshing)) && Date.now() - (await read($, lastRefresh)) > REFRESH_MS) {
-      void refresh($)
-    }
-    const { Text } = $.ui.resolve(e)
-    const row = headRow(reply)
-    return <Text bold={row.bold} dimColor={!row.bold} wrap="truncate">{row.text}</Text>
+    await refreshSoon($)
+    const ui = $.ui.resolve(e)
+    const { Box, Button, Text } = ui
+    const m = costModel(reply)
+    // bodyColumns counts terminal cells; a graphical surface draws Buttons wider than their cells
+    const width = e.surface === 'terminal' ? e.props.bodyColumns : undefined
+    const rule = (k: string) => <Text key={k} dimColor wrap="clip">{RULE}</Text>
+    const gap = (k: string) => <Box key={k} height={1} />
+    const cells = m.kind === 'keys'
+      ? [
+        ...(m.current ? keyCells(ui, m.current, true) : [<Text key="unknown" dimColor>key unknown</Text>]),
+        ...(m.showTotal || !m.current ? totalCells(ui, m) : []),
+      ]
+      : [<Text key="msg" dimColor wrap="truncate">{m.kind === 'error' ? m.error : m.windows}</Text>]
+    const mine = (
+      <Box key="cost-band" flexDirection="row" alignItems="center" gap={2} width={width}>
+        {cells}
+        <Box flexGrow={1} />
+        <Button key="cost-refresh" plain label="Refresh" onPress={() => void refresh($)} />
+        <Button key="cost-panel" label="Panel" onPress={() => void togglePane($)} />
+      </Box>
+    )
+    return (
+      <Box flexDirection="column" width={width}>
+        {rule('rule-top')}
+        {gap('gap-top')}
+        {mine}
+        {below && gap('gap-below')}
+        {below && rule('rule-below')}
+        {below}
+      </Box>
+    )
   })
 
-  on('command.run', { command: 'cost-panel' }, async ($, e) => {
+  on('command.run', { command: 'cost-panel' }, async ($) => {
     await reload($)
-    const panes = await $.ui.panes()
-    if (panes.some(p => p.id === PANE)) {
-      await $.ui.close({ id: PANE })
-      return 'cost panel closed'
-    }
-    const r = await $.ui.open({ id: PANE, title: 'Cost', rows: PANE_ROWS })
-    return 'reason' in r && r.reason
-      ? `No surface draws the panel here yet (${r.reason})`
-      : 'cost panel opened beside the conversation'
+    return togglePane($)
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Button, Text } = await $.ui.resolve(e)
+    const ui = $.ui.resolve(e)
+    const { Box, Button, Text } = ui
     const reply = (await read($, snap)) ?? { data: null, error: 'loading…' }
-    // Refresh at most every REFRESH_MS and only while mounted; never a standing poller.
-    if (!(await read($, refreshing)) && Date.now() - (await read($, lastRefresh)) > REFRESH_MS) {
-      void refresh($)
-    }
+    await refreshSoon($)
     // A desktop widget is a glance: clicks may not reach it, so no refresh button.
     if (e.props.placement === 'widget') {
       return <Text dimColor>{glanceRow(reply)}</Text>
     }
-    const rows = panelRows(reply)
+    const m = costModel(reply)
+    const updated = await read($, lastRefresh)
+    const caption = (k: string, t: string) => <Text key={k} dimColor size="caption" weight="medium">{t}</Text>
+    const section = (k: string, title: string, rows: RenderChildren[]) => (
+      <Box key={k} flexDirection="column">
+        {caption(`${k}-title`, title)}
+        {rows}
+      </Box>
+    )
+    const keyRow = (k: KeyLine, inUse: boolean) => (
+      <Box key={k.id} flexDirection="row" alignItems="center" gap={2}>{keyCells(ui, k, inUse)}</Box>
+    )
+    const unattributed = m.unattributed > HALF_CENT && (
+      <Box key="unattributed" flexDirection="row" gap={2}>
+        <Text dimColor>unattributed</Text>
+        <Text tabular>{usd(m.unattributed)}</Text>
+      </Box>
+    )
+    const body = m.kind === 'keys'
+      ? [
+        section('this-key', 'THIS KEY', [m.current ? keyRow(m.current, true) : <Text key="unknown" dimColor>key unknown</Text>]),
+        (m.others.length > 0 || unattributed) &&
+          section('other-keys', 'OTHER KEYS TODAY', [...m.others.map(k => keyRow(k, false)), unattributed]),
+        <Text key="rule" dimColor wrap="clip">{RULE}</Text>,
+        <Box key="total" flexDirection="row" alignItems="center" gap={2}>{totalCells(ui, m)}</Box>,
+      ]
+      : [<Text key="msg" color={m.kind === 'error' ? 'error' : undefined}>{m.kind === 'error' ? m.error : m.windows}</Text>]
     return (
-      <Box flexDirection="column">
-        {rows.map((r, i) => (
-          <Text key={i} bold={r.bold} dimColor={r.dim}>
-            {r.text}
-          </Text>
-        ))}
-        <Button
-          onPress={() => {
-            void refresh($)
-          }}
-        >
-          refresh (no inference)
-        </Button>
+      <Box flexDirection="column" gap={1}>
+        <Box key="header" flexDirection="row" alignItems="center" gap={2}>
+          <Text size="title" weight="bold">💸 Cost</Text>
+          <Box flexGrow={1} />
+          {typeof updated === 'number' && updated > 0 &&
+            <Text dimColor size="caption">updated {resetLabel(updated / MS_PER_S)}</Text>}
+          <Button key="cost-refresh" plain label="Refresh" onPress={() => void refresh($)} />
+        </Box>
+        {reply.session && (
+          <Box key="session" flexDirection="column">
+            {sessionRows(reply.session).map((r, i) => <Text key={`s${i}`} dimColor size="footnote">{r.text}</Text>)}
+          </Box>
+        )}
+        {body}
       </Box>
     )
   })
