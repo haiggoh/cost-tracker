@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.34.1] — 2026-12-14 — a past-day report no longer blanks the estimate rows
+
+### Fixed — `keys`, the status line and the panel flickered to "pending"
+- The estimate cache is one shared entry that fast readers only ever ask for today. Every
+  non-fast estimate (a multi-day `report`, `calibrate`, `--breakdown`) overwrote it with its own
+  days, so the next fast read refused it and showed zero until a refresh rebuilt it seconds
+  later. The cache is now written only for a today-only request (red-first test:
+  `test_a_multi_day_or_past_day_report_does_not_evict_todays_cache`).
+
 ## [0.34.0] — 2026-12-14 — cost panel opens on desktop + one-line band
 
 ### Fixed — the cost panel now opens by itself in the desktop app

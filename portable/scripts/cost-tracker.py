@@ -1861,6 +1861,10 @@ def estimate_unseen(days, covered_sids, fast=False):
                                  + out["outside_usd"], 4)
     except Exception as e:  # an estimate must never break the report or the statusline
         return dict(zero, source=f"unavailable ({type(e).__name__})")
+    if sorted(days) != [TODAY]:
+        # One shared entry, and fast readers only ever ask for today: a past/multi-day report
+        # must not evict it (the estimate rows would read "pending" until the next refresh).
+        return out
     try:
         os.makedirs(CONFIG_DIR, exist_ok=True)
         tmp = _estimate_cache_path() + ".tmp"

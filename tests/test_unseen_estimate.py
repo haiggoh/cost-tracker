@@ -128,6 +128,19 @@ def test_the_fast_path_never_scans_and_serves_the_cache(tmp_path):
     assert abs(fast["estimated_uncovered_usd"] - ONE_MSG) < 1e-6
 
 
+def test_a_multi_day_or_past_day_report_does_not_evict_todays_cache(tmp_path):
+    """The cache holds one entry that fast readers (status line, panel, `keys`) ask for with
+    today only. A non-fast report over other days must not overwrite it, or the estimate rows
+    vanish ("pending") until the next refresh."""
+    _write(tmp_path, "sdk-3.jsonl", [_asst("msg_bdrk_7", TS)])
+    ct, _bt_mod, _ = _bt(tmp_path)
+    assert ct.main(["statusline", "--refresh-estimate"]) == 0
+    ct.collect(days=["2000-01-01", DAY])  # multi-day, non-fast: scans and used to write the cache
+    ct.collect(days=["2000-01-01"])       # past day only
+    fast = ct.collect("today", fast=True)
+    assert abs(fast["estimated_uncovered_usd"] - ONE_MSG) < 1e-6
+
+
 def test_stale_classifier_estimate_is_flagged_when_it_alone_overshoots_the_gateway(tmp_path):
     ct, _bt_mod, _ = _bt(tmp_path)
     def row(day, ledger, cls, gw):
