@@ -103,12 +103,15 @@ export const register: Register = (on) => {
     const panes = await $.ui.panes()
     if (panes.some(p => p.id === PANE)) {
       await $.ui.close({ id: PANE })
-      return 'cost panel closed'
+      return { text: 'cost panel closed' }
     }
     const r = await $.ui.open({ id: PANE, title: 'Cost', rows: PANE_ROWS })
-    return 'reason' in r && r.reason
-      ? `No surface draws the panel here yet (${r.reason})`
-      : 'cost panel opened beside the conversation'
+    // the engine shows `{ text }` as the command's output; a bare string showed nothing
+    return {
+      text: 'reason' in r && r.reason
+        ? `No surface draws the panel here yet (${r.reason})`
+        : 'cost panel opened beside the conversation',
+    }
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
@@ -126,7 +129,7 @@ export const register: Register = (on) => {
     return (
       <Box flexDirection="column">
         {rows.map((r, i) => (
-          <Text key={i} bold={r.bold} dimColor={r.dim}>
+          <Text key={String(i)} bold={r.bold} dimColor={r.dim}>
             {r.text}
           </Text>
         ))}

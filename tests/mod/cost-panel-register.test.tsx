@@ -227,3 +227,14 @@ test('the band yields to a survey', async ($, on) => {
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
   expect(await bandText($ as never, 'terminal', { hasSurvey: true })).not.toContain('YxHg')
 })
+
+// The engine shows a command.run hook's `{ text }` as /cost-panel's output; a bare string is not
+// that shape (tsc against the engine's types refused it), so the open/close replies are pinned here.
+test('/cost-panel answers with { text } on open and on close', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  const opened = await runPanel($ as never)
+  expect(opened.text).toMatch(/opened/)
+  const closed = await runPanel($ as never)
+  expect(closed.text).toMatch(/closed/)
+})
