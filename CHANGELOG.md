@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.35.4] — 2026-12-14 — budget-tally: the per-key cap verdict uses the gateway's own figure when its cache is fresh
+
+### Fixed
+- **The headline numerator is no longer the local undercount.** On a gateway connection with a fresh `gateway-spend.json` entry for the current key, `compute()` takes the GATEWAY's own `$` for that key (via `key_spend()` — a pure cache read, no network at read time) as the per-key verdict figure, and the headline says so: `key abcd: $40.44 on the gateway's own books of $40 cap (~$0.00 left)` — gateway dollars against the gateway's cap directly, no fee/gap steps (the figure is already on the gateway axis). The local ledger/recon stays as the named basis rows. This closes the 2026-12-14 undercount (local $194.87 vs gateway-authoritative $202.40 across 5 keys) for the per-key verdict. Without a fresh gateway entry, behavior is unchanged (0.35.3 semantics).
+
+### Tests
+- New RED-first test: fresh gateway cache for the current key -> LAST_CAP_TOTAL is the gateway figure ($40.44), pct = figure/cap directly, headline carries the figure and no fee step. Fallback control: no cache -> local slice (existing tests). Mutation (preference disabled) RED, restore green. per-key file 24 passed on the py3.14 gate AND `uv --python 3.15`; ledger shell suite 119/0.
+
 ## [0.35.3] — 2026-12-14 — budget-tally: no cap verdict when no spend is attributed to any key on a per-key cap
 
 ### Fixed

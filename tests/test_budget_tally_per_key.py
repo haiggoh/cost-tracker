@@ -155,6 +155,27 @@ def test_no_hinted_rows_at_all_gets_no_cap_verdict(tmp_path, monkeypatch, capsys
     assert "no cap verdict" in line and "of $40 cap" not in line, line
 
 
+def test_gateway_figure_preferred_for_the_key_verdict(tmp_path, monkeypatch, capsys):
+    """2026-12-14 (0.35.4): when the GATEWAY's own cache is fresh, the per-key verdict uses
+    the gateway's figure, not the local ledger slice — the local ledger+recon undercounts
+    real spend (observed 2026-12-14: local $194.87 vs the gateway's $202.40 across 5 keys).
+    key_spend() reads a cache only; no network here."""
+    import time as _t
+    bt = _load(tmp_path, monkeypatch, ledger=TWO_KEYS)
+    assert bt.CURRENT_KEY_HINT == "abcd"
+    (tmp_path / "config" / "gateway-spend.json").write_text(json.dumps(
+        {"llmgw.joyia.p7s1.io": {"fetched_at": _t.time(),
+                                 "keys": {"abcd": {"spend_usd": 40.44, "cap_usd": 40.0,
+                                                   "reset_at": "2026-11-30T00:00:00Z"}}}}))
+    bt.compute()
+    assert bt.LAST_CAP_TOTAL == pytest.approx(40.44)      # the gateway's figure, not local $30
+    total, pct, remaining, *_ = bt.compute()
+    assert pct == pytest.approx(40.44 / 40.0)             # gateway-$ vs the gateway's cap directly
+    line = _line(bt, monkeypatch, capsys)
+    assert "gateway" in line and "$40.44" in line, line
+    assert "fee" not in line, line                         # gateway figure is already gateway-$
+
+
 def test_hinted_key_with_no_attributed_rows_gets_no_cap_verdict(tmp_path, monkeypatch, capsys):
     """The 2026-12-14 false alarm, pinned: the cap is PER KEY and this session's key is
     known, but today's rows carry no key hint at all — so the aggregate may span OTHER

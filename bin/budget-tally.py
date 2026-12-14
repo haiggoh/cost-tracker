@@ -172,6 +172,27 @@ def _load_key_identity():
     return _KI_MODULE
 
 
+_GS_MODULE = None
+
+
+def _load_gateway_spend():
+    """bin/gateway_spend.py loaded once by path. key_spend() reads its CACHE only — it never
+    touches the network at read time — so preferring the gateway's own figure here is free."""
+    global _GS_MODULE
+    if _GS_MODULE is None:
+        import importlib.util
+        from importlib.machinery import SourceFileLoader
+        here = os.path.dirname(os.path.realpath(__file__))
+        loader = SourceFileLoader("gateway_spend_bt", os.path.join(here, "gateway_spend.py"))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        if spec is None or spec.loader is None:
+            raise ImportError("cannot load gateway_spend.py")
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        _GS_MODULE = mod
+    return _GS_MODULE
+
+
 def _current_key_hint(conn):
     """This session's paying key as a last-4 hint — via key_identity.probe_claude_cli, the
     same probe the statusline runs per render: the env token on a gateway connection, the
@@ -210,6 +231,8 @@ LAST_EST_BY_KEY = {}        # {hint: usd} of the transcript estimate (desktop su
 # The figure the cap is measured against: this session's key slice on a per-key cap,
 # else the whole aggregate. Set by compute().
 LAST_CAP_TOTAL = None
+LAST_GATEWAY_BASED = False   # 0.35.4: the per-key verdict uses the gateway's own figure
+LAST_GATEWAY_FIGURE = None   #    (LAST_CAP_TOTAL set to it), not the local ledger slice
 
 WARN_PCT = float(os.environ.get("BUDGET_TALLY_WARN_PCT", "0.75"))
 STAMP_PATH = os.environ.get("BUDGET_TALLY_STAMP", os.path.expanduser("~/.claude/.budget-tally-warned"))
@@ -1683,6 +1706,23 @@ def compute():
                           - LAST_INFERRED_BY_KEY.get(CURRENT_KEY_HINT, 0.0)
                           + LAST_EST_BY_KEY.get(CURRENT_KEY_HINT, 0.0))
         key_slice_found = True
+    global LAST_GATEWAY_BASED, LAST_GATEWAY_FIGURE
+    LAST_GATEWAY_BASED = False
+    LAST_GATEWAY_FIGURE = None
+    if key_slice_found and CURRENT_KEY_HINT and CONNECTION.get("kind") == "gateway":
+        # 0.35.4: the GATEWAY's own figure for this key beats the local ledger+recon slice —
+        # observed 2026-12-14: local $194.87 vs the gateway's $202.40 across 5 keys. The
+        # figure is already on the gateway axis, so it compares against CAP_USD, never
+        # against the list-price-adjusted EFFECTIVE_CAP_USD.
+        try:
+            gw = _load_gateway_spend().key_spend(today_reset_after=TODAY + "T23:59:59+00:00")
+            v = gw.get(CURRENT_KEY_HINT)
+            if isinstance(v, (int, float)) and v >= 0:
+                LAST_CAP_TOTAL = float(v)
+                LAST_GATEWAY_BASED = True
+                LAST_GATEWAY_FIGURE = float(v)
+        except Exception:
+            pass
     if CAP_KIND_IS_PER_KEY and not key_slice_found:
         # Per-key cap but no spend attributed to ANY key today (2026-12-14: hint known,
         # zero hinted rows — e.g. a multi-key gateway whose rows carry no k= token, where
@@ -1693,8 +1733,9 @@ def compute():
         pct = None
         remaining = None
     else:
-        pct = LAST_CAP_TOTAL / EFFECTIVE_CAP_USD if EFFECTIVE_CAP_USD else 0.0
-        remaining = (EFFECTIVE_CAP_USD - LAST_CAP_TOTAL) if EFFECTIVE_CAP_USD else None
+        cap_axis = CAP_USD if LAST_GATEWAY_BASED else EFFECTIVE_CAP_USD
+        pct = LAST_CAP_TOTAL / cap_axis if cap_axis else 0.0
+        remaining = (cap_axis - LAST_CAP_TOTAL) if cap_axis else None
 
     current_session_total = 0.0
     cur = current_session_path()
@@ -1858,6 +1899,16 @@ def format_line(total, pct, remaining, unknown_models, session_scope,
         fee_note = f", fee ×{MARKUP:.2f}" if MARKUP != 1.0 else ""
         return (f"budget-tally: today's spend ({session_scope}) ≈ ${total * MARKUP:.2f} — "
                 f"{why}, no cap verdict ({basis}{side_spend_note(LAST_BY_SOURCE)}{fee_note}{note})")
+    if LAST_GATEWAY_BASED and LAST_GATEWAY_FIGURE is not None:
+        # 0.35.4: the headline IS the gateway's own figure for this key — already on the
+        # gateway axis, so no fee/gap steps apply; the local ledger stays as the named basis.
+        pct_g = (LAST_GATEWAY_FIGURE / CAP_USD) if CAP_USD else 0.0
+        prefix = (f"⚠️ WARNING — {pct_g * 100:.0f}% of daily cap used: "
+                  if warn and pct_g >= WARN_PCT else "budget-tally: ")
+        headline = (f"{prefix}key {_hint_display(CURRENT_KEY_HINT)}: ${LAST_GATEWAY_FIGURE:.2f} on the "
+                    f"gateway's own books of ${CAP_USD:.0f} cap "
+                    f"(~${max(0.0, CAP_USD - LAST_GATEWAY_FIGURE):.2f} left)")
+        return (f"{headline} — local ledger: {basis}{side_spend_note(LAST_BY_SOURCE)}{note}{key_note}")
     prefix = (f"⚠️ WARNING — {pct * 100:.0f}% of daily cap used: "
               if warn and pct is not None and pct >= WARN_PCT else "budget-tally: ")
     # Both figures on the GATEWAY axis when a fee applies: the user is measured against the
