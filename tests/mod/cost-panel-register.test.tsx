@@ -237,7 +237,9 @@ test('the band yields to a survey', async ($, on) => {
 
 // --- the GUI band and pane (0.35.0, user 2026-12-14) --------------------------------------------
 type Found = { type: string; text?: string; props?: Record<string, unknown> }
-type Mounted = { findAll: (q: { type: string }) => Promise<Found[]>; press: (t: { key: string }) => Promise<unknown> }
+type Tree = { type: string; props?: Record<string, unknown>; children?: Tree[] }
+type Mounted = { findAll: (q: { type: string }) => Promise<Found[]>; press: (t: { key: string }) => Promise<unknown>;
+  drawn: () => Promise<Tree> }
 const mountBand = async ($: { ui: { mount: (t: never) => Promise<unknown> } }, surface = 'terminal') =>
   (await $.ui.mount({ ...BAND, surface } as never)) as Mounted
 const isRule = (t: Found) => /^─+$/.test(t.text ?? '')
@@ -249,13 +251,19 @@ const TWO_KEYS = {
   key_short_labels: { YxHg: 'YxHg', Ab12: 'key3' },
 }
 
-test('band: a dim rule and a blank row above it; core\'s own drawing beneath gets no second rule', async ($, on) => {
+test('band: our row, then a blank row, then one dim rule — nothing above it (ours sits above ponytail\'s)', async ($, on) => {
   engine(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
-  const texts = await (await mountBand($ as never)).findAll({ type: 'Text' })
-  expect(isRule(texts[0] as Found)).toBe(true)
-  expect(texts[0]?.props?.dimColor).toBe(true)
-  expect(texts.filter(isRule).length).toBe(1)
+  const band = await mountBand($ as never)
+  const texts = await band.findAll({ type: 'Text' })
+  expect(isRule(texts[0] as Found)).toBe(false)                       // nothing drawn above our row
+  const rules = texts.filter(isRule)
+  expect(rules.length).toBe(1)
+  expect(rules[0]?.props?.dimColor).toBe(true)
+  expect(texts.indexOf(rules[0] as Found)).toBeGreaterThan(texts.findIndex(t => t.text === 'all keys'))
+  // the order of the band's own blocks: our row, the blank row, the rule, then what lies beneath
+  const kids = (await band.drawn()).children ?? []
+  expect(kids.map(k => (k.props?.key as string | undefined) ?? k.type).slice(0, 3)).toEqual(['cost-band', 'gap-below', 'Text'])
 })
 
 test('band: another mod beneath in the slot is still drawn (we stack, never replace)', async ($, on) => {
@@ -268,7 +276,7 @@ test('band: another mod beneath in the slot is still drawn (we stack, never repl
   const texts = await (await mountBand($ as never)).findAll({ type: 'Text' })
   const at = texts.findIndex(t => t.text === "another mod's row")
   expect(at).toBeGreaterThan(texts.findIndex(t => t.text === 'all keys')) // ours first, theirs beneath
-  expect(isRule(texts[0] as Found)).toBe(true)
+  expect(isRule(texts[at - 1] as Found)).toBe(true)                    // the rule sits between the two
 })
 
 test('band: Refresh and Panel buttons; Panel toggles the pane', async ($, on) => {
