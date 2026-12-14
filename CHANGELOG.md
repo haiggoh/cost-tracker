@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.35.3] — 2026-12-14 — budget-tally: no cap verdict when no spend is attributed to any key on a per-key cap
+
+### Fixed
+- **The 2026-12-14 false alarm is gone.** On a per-key-cap gateway, when today's rows carry no key hint at all, the all-sessions aggregate was still judged against THIS key's $40 cap — observed live as `$194.87 of $40 cap, ~$0.00 left` (~487%) on a 5-key gateway. Now `compute()` tracks whether any spend was attributed to a key (`key_slice_found`); with a per-key cap and no attributed rows there is **no denominator and no verdict** — the aggregate is still shown (never a silent $0), the line says `per-key cap but no spend attributed to any key today, no cap verdict`. The pre-existing `key unknown` path is unchanged. Root cause and the separate numerator issue (local ledger $194.87 vs gateway-authoritative $202.40 — gateway_spend.py knows the gateway sees spend the local ledger misses) are waypointed.
+
+### Tests
+- New RED-first test pins the exact observed shape (hint known, zero attributed rows -> pct None, no `of $40 cap` in the line); the old aggregate-fallback test was re-pinned to the new no-verdict semantics; mutation (guard neutered) turns 3 tests RED, restore green. File: tests/test_budget_tally_per_key.py 23 passed on the 3.14 gate interpreter AND via `uv run --python 3.15`.
+
 ## [0.35.2] — 2026-12-14 — a terminal resume of a desktop session no longer counts yesterday twice
 
 ### Fixed — the desktop estimate's "28–66% high" was one session counted twice

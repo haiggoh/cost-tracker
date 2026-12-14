@@ -47,7 +47,9 @@ lacks() {  # $1 = label, $2 = haystack, $3 = needle that must be ABSENT
 }
 
 mkdir -p "$TMP/mk-ledger" "$TMP/empty-projects"
-echo "2026-09-10 32.43 0" > "$TMP/mk-ledger/aaaaaaaa-0000-0000-0000-000000000001"
+# 0.35.3: the row carries the session key's hint (k=abcd) so the per-key cap path below
+# keeps a verdict — since 2026-12-14 an UNhinted row on a per-key cap gets no cap verdict.
+echo "2026-09-10 32.43 0 k=abcd" > "$TMP/mk-ledger/aaaaaaaa-0000-0000-0000-000000000001"
 
 # 0.12.0: the daily cap is a GATEWAY's, learned from its refusal. Every pre-0.12 assertion below
 # now runs on an (unregistered) gateway endpoint WITH a learned $40 — the shape it was written for.
@@ -92,6 +94,17 @@ nohint="$(TALLY_API_KEY= tally_line "{\"contract\":1,$CAP}")"
 contains "unknown key: the line says key unknown" "$nohint" 'key unknown, no cap verdict'
 lacks "unknown key: no percentage of the cap" "$nohint" 'of daily cap'
 lacks "unknown key: no cap denominator" "$nohint" 'of $40 cap'
+
+# 2026-12-14 (0.35.3): per-key cap, session key KNOWN, but the day's rows carry no k= hint —
+# the aggregate may span other keys on a multi-key gateway, so it gets NO cap verdict
+# (was: '$194.87 of $40 cap, ~$0.00 left', a ~487% false alarm, seen live).
+cp "$TMP/mk-ledger/aaaaaaaa-0000-0000-0000-000000000001" "$TMP/mk-ledger-row-hinted"
+printf '2026-09-10 32.43 0\n' > "$TMP/mk-ledger/aaaaaaaa-0000-0000-0000-000000000001"
+unattr="$(tally_line "{\"contract\":1,$CAP}")"
+contains "unattributed rows: no cap verdict, reason named" "$unattr" 'per-key cap but no spend attributed to any key today, no cap verdict'
+lacks "unattributed rows: no single-key denominator" "$unattr" 'of $40 cap'
+lacks "unattributed rows: no percentage" "$unattr" 'of daily cap'
+cp "$TMP/mk-ledger-row-hinted" "$TMP/mk-ledger/aaaaaaaa-0000-0000-0000-000000000001"
 
 # THE DISCRIMINANT for strangers: a direct Anthropic connection never sees a $40 it does not
 # have — neither the old hard default nor this machine's learned gateway cap.

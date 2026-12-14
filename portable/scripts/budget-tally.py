@@ -1675,17 +1675,21 @@ def compute():
     # at all, the aggregate keeps the old meaning.
     global LAST_CAP_TOTAL
     LAST_CAP_TOTAL = total
+    key_slice_found = False
     if CAP_IS_PER_KEY and (LAST_BY_KEY or LAST_EST_BY_KEY):
         # the key's ledger slice PLUS its desktop transcript estimate (0.29.0): both are on
         # the key the gateway caps. Its inferred part is a guess — shown, never judged (2026-12-11).
         LAST_CAP_TOTAL = (LAST_BY_KEY.get(CURRENT_KEY_HINT, 0.0)
                           - LAST_INFERRED_BY_KEY.get(CURRENT_KEY_HINT, 0.0)
                           + LAST_EST_BY_KEY.get(CURRENT_KEY_HINT, 0.0))
-    if CAP_KIND_IS_PER_KEY and not CURRENT_KEY_HINT:
-        # Per-key cap but this session's key is unknown: judge NOTHING against the cap —
-        # the all-keys aggregate is not this key's verdict (the 439% false alarm) and a
-        # per-key % would be fake. pct None = no verdict, like the statusline's
-        # "key unknown" rule (2026-11-29).
+        key_slice_found = True
+    if CAP_KIND_IS_PER_KEY and not key_slice_found:
+        # Per-key cap but no spend attributed to ANY key today (2026-12-14: hint known,
+        # zero hinted rows — e.g. a multi-key gateway whose rows carry no k= token, where
+        # the aggregate spans OTHER keys and was judged against this key's $40 cap,
+        # printing '$194.87 of $40 cap, ~$0.00 left'). The aggregate is not this key's
+        # verdict: no denominator, like the key-unknown rule (2026-11-29). The no-hint
+        # case lands here too — without a hint there is no per-key cap to judge at all.
         pct = None
         remaining = None
     else:
@@ -1844,13 +1848,16 @@ def format_line(total, pct, remaining, unknown_models, session_scope,
         return (f"budget-tally: today's spend ({session_scope}) ≈ ${total * MARKUP:.2f} "
                 f"({what}{fee_note}; {basis}{side_spend_note(LAST_BY_SOURCE)}){note}")
     if pct is None:
-        # Per-key cap but this session's key could not be resolved (e.g. an unprobeable
-        # Desktop 3P credential helper): say "key unknown" and give NO cap verdict — no
-        # denominator, no % (the statusline's rule, 2026-11-29: a denominator is only ever
-        # said of the key known to be in use).
+        # Per-key cap but no cap verdict is possible: either this session's key could not be
+        # resolved (e.g. an unprobeable Desktop 3P credential helper) -> "key unknown", or the
+        # key IS known but no spend today is attributed to any key (2026-12-14), so the
+        # aggregate may span other keys. Either way: no denominator, no % (the statusline's
+        # rule, 2026-11-29: a denominator is only ever said of the key known to be in use).
+        why = ("key unknown" if not CURRENT_KEY_HINT
+               else "per-key cap but no spend attributed to any key today")
         fee_note = f", fee ×{MARKUP:.2f}" if MARKUP != 1.0 else ""
         return (f"budget-tally: today's spend ({session_scope}) ≈ ${total * MARKUP:.2f} — "
-                f"key unknown, no cap verdict ({basis}{side_spend_note(LAST_BY_SOURCE)}{fee_note}{note})")
+                f"{why}, no cap verdict ({basis}{side_spend_note(LAST_BY_SOURCE)}{fee_note}{note})")
     prefix = (f"⚠️ WARNING — {pct * 100:.0f}% of daily cap used: "
               if warn and pct is not None and pct >= WARN_PCT else "budget-tally: ")
     # Both figures on the GATEWAY axis when a fee applies: the user is measured against the

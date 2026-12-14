@@ -140,15 +140,37 @@ def test_legacy_unhinted_rows_are_shown_unattributed_not_charged(tmp_path, monke
     assert "unattributed" in line and "$5.00" in line, line
 
 
-def test_no_hinted_rows_at_all_keeps_the_aggregate(tmp_path, monkeypatch, capsys):
-    """Without any key attribution there is nothing to split: the cap falls back to the
-    all-sessions aggregate (the pre-0.25.2 behaviour), never to a silent $0."""
+def test_no_hinted_rows_at_all_gets_no_cap_verdict(tmp_path, monkeypatch, capsys):
+    """2026-12-14 change: without any key attribution there is nothing to split, but on a
+    PER-KEY cap the all-sessions aggregate is NOT one key's verdict (a multi-key gateway's
+    unattributed rows span every key — observed live as '$194.87 of $40 cap, ~$0.00 left').
+    The aggregate is still SHOWN (never a silent $0) but carries no denominator: pct None."""
     bt = _load(tmp_path, monkeypatch, ledger={"sid-legacy": TODAY + " 42.0 0.0"})
     bt.compute()
     assert bt.LAST_BY_KEY == {}
-    assert bt.LAST_CAP_TOTAL == pytest.approx(42.0)
-    total, pct, *_ = bt.compute()
-    assert pct == pytest.approx(42.0 / bt.EFFECTIVE_CAP_USD)
+    assert bt.LAST_CAP_TOTAL == pytest.approx(42.0)   # the aggregate is still the shown figure
+    total, pct, remaining, *_ = bt.compute()
+    assert pct is None and remaining is None           # ...but no cap verdict against one key
+    line = _line(bt, monkeypatch, capsys)
+    assert "no cap verdict" in line and "of $40 cap" not in line, line
+
+
+def test_hinted_key_with_no_attributed_rows_gets_no_cap_verdict(tmp_path, monkeypatch, capsys):
+    """The 2026-12-14 false alarm, pinned: the cap is PER KEY and this session's key is
+    known, but today's rows carry no key hint at all — so the aggregate may span OTHER
+    keys' spend (a multi-key gateway) and is NOT this key's verdict. Before the fix that
+    aggregate was judged against this key's own cap ('$194.87 of $40 cap, ~$0.00 left',
+    a ~487% false alarm, seen live). Now: no denominator, no verdict — the same rule the
+    2026-11-29 key-unknown case already honours."""
+    bt = _load(tmp_path, monkeypatch, ledger={"sid-legacy": TODAY + " 194.87 0.0"})
+    assert bt.CURRENT_KEY_HINT == "abcd"          # the key IS known...
+    bt.compute()
+    assert bt.LAST_BY_KEY == {}                   # ...but no row today carries a key hint
+    total, pct, remaining, *_ = bt.compute()
+    assert pct is None and remaining is None
+    line = _line(bt, monkeypatch, capsys)
+    assert "no cap verdict" in line, line
+    assert "of $40 cap" not in line, line          # no single-key denominator anywhere
 
 
 # --- 0.29.0 Task 4: desktop Code-tab and Cowork estimates count on the desktop key ---------
