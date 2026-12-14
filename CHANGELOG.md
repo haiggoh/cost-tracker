@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.35.0] — 2026-12-14 — the cost band and panel get a real GUI: meters, buttons, type hierarchy
+
+### Changed
+
+- **The band above the prompt is laid out, not a line of text.** The key in use sits on a native
+  meter: the key's name and figure, with a bar that fills against its cap. The bar is green below
+  70 % of the cap, amber from 70 % and red once the cap is reached. The words "CAP REACHED" still
+  show, so colour is never the only sign. Today's all-keys total follows, then **Refresh** and
+  **Panel** buttons on the right; Panel opens or closes the cost panel.
+- **The band is set apart from other mods in the same slot.** A dim rule and a blank row sit above
+  it, so it no longer reads as a second line of ponytail's band. It also stops dropping a mod
+  drawn beneath it: it stacks that mod's row under its own, as ponytail does.
+- **The cost panel is a GUI too.** It has a title-size "💸 Cost" header, the time of the last
+  update and a Refresh button. Then come the session lines, a "THIS KEY" section with its meter,
+  an "OTHER KEYS TODAY" section (figures only, never a cap verdict), a rule and the totals. Money
+  uses tabular digits so the columns line up. The desktop app draws the text sizes; the terminal
+  shows one size, with bold and dim for hierarchy.
+
+### Added
+
+- **The gateway total stands against the summed caps.** With more than one key known, the total
+  reads "gateway $Y/$Z", where Z is the known keys' caps added together: the whole budget
+  for the day. With one key, the sum would only repeat that key's cap, so it is left out.
+
+### Fixed
+
+- `/cost-panel` returns its message the way the engine's command API expects (`{ text }`).
+
+### Internal
+
+- One model (`costModel`) decides every figure; the text rows (`panelRows`) and the GUI both draw
+  from it, so they cannot drift apart. New node and plugin tests cover the cap states, the summed
+  cap, the separator, the buttons and the panel's header. Each was seen to fail when its rule was
+  broken.
+
 ## [0.34.2] — 2026-12-14 — the cost panel's state types contract; plugin validate passes
 
 ### Fixed — `claude plugin validate` no longer fails on the cost panel mod
