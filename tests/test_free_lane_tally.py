@@ -137,7 +137,23 @@ def test_free_lane_line_uses_gateway_all_keys_figure_when_cached(tmp_path, monke
     bt.main_session_start()
     line = capsys.readouterr().out
     assert "$81.03" in line and "combined" in line, line          # 40.06 + 40.97, of $80 combined
+    assert "2 keys" in line and "1 keys" not in line, line
     assert "of $40 cap" not in line, line
+
+
+def test_free_lane_single_key_no_plural(tmp_path, monkeypatch, capsys):
+    """The standard single-key case reads '1 key', not '1 keys' (the key count is computed
+    from the gateway cache, never hardcoded — pluralise correctly for the common user)."""
+    import time as _t
+    bt = _load(tmp_path, cap_usd=40.0, ledger={"s1": [TODAY, 10.0, 0]})
+    monkeypatch.setattr(bt, "spawn_proxy_price_refresh", lambda: None)
+    monkeypatch.setattr(bt, "spawn_price_sync", lambda *a, **k: None)
+    (tmp_path / "config" / "gateway-spend.json").write_text(json.dumps(
+        {"llmgw.joyia.p7s1.io": {"fetched_at": _t.time(), "keys": {
+            "aaaa": {"spend_usd": 12.34, "cap_usd": 40.0, "reset_at": "2026-11-30T00:00:00Z"}}}}))
+    bt.main_session_start()
+    line = capsys.readouterr().out
+    assert "1 key ×" in line and "1 keys" not in line, line
 
 
 def test_free_lane_line_falls_back_to_local_without_gateway_cache(tmp_path, monkeypatch, capsys):

@@ -1874,7 +1874,7 @@ def _format_free_lane(total, unknown_models, ledger_total, recon_total):
     if gw_all is not None:
         return (f"budget-tally: free lane — this session costs $0; today's gateway spend "
                 f"(other sessions) ≈ ${gw_all:.2f} on the gateway's own books of "
-                f"${gw_cap:.0f} combined ({gw_n} keys × per-key cap) — {basis}{side}{fee}{note}")
+                f"${gw_cap:.0f} combined ({gw_n} key{'s' if gw_n != 1 else ''} × per-key cap) — {basis}{side}{fee}{note}")
     return (f"budget-tally: free lane — this session costs $0; today's gateway spend "
             f"(other sessions) ≈ ${billed:.2f}{cap} — {basis}{side}{fee}{note}")
 
