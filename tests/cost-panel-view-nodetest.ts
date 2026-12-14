@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  CLI_RUNNER, glanceRow, headRow, panelRows, parseSessionInfo, parseStatusline, resetLabel, SESSION_INFO_ARGV, STATUSLINE_ARGV,
+  CLI_RUNNER, costModel, glanceRow, headRow, NEAR_CAP, panelRows, parseSessionInfo, parseStatusline, resetLabel, SESSION_INFO_ARGV, STATUSLINE_ARGV,
   type SessionInfo, type Statusline,
 } from "../hooks/cost-panel-view.ts";
 
@@ -86,7 +86,8 @@ test("inferred spend is shown but never the reason for CAP REACHED (the CLI's by
 
 test("every spending key has a gateway figure -> the total carries the gateway sum", () => {
   const all = rowsOf({ ...cur, by_key_gateway: { YxHg: 40.5, "6fWQ": 1.7 } });
-  assert.match(all[0], / · today \$12\.50 all keys · gateway \$42\.20$/);
+  // two known keys: the gateway sum stands against their caps summed ($40 + ≈$40, user 2026-12-13)
+  assert.match(all[0], / · today \$12\.50 all keys · gateway \$42\.20\/≈\$80$/);
   assert.doesNotMatch(rowsOf({ ...cur, by_key_gateway: { YxHg: 40.5 } })[0], /gateway \$/);
 });
 
@@ -94,7 +95,7 @@ test("gateway_complete: every key shows the gateway's own figure, even one the f
   // 2026-12-12: the floor booked Code3's whole day to no key while the gateway had $40.05 for it
   const gw = { ...cur, gateway_complete: true, by_key_gateway: { YxHg: 25.05, "6fWQ": 40.05 } };
   const t = rowsOf(gw);
-  assert.equal(t[0], "▸ key-M4m $25.05/$40 · today $12.50 all keys · gateway $65.10");
+  assert.equal(t[0], "▸ key-M4m $25.05/$40 · today $12.50 all keys · gateway $65.10/≈$80");
   assert.equal(t[1], "  others: key3 $40.05");
   // not complete: the floor as before, the gateway still judges the current key's cap
   const floor = rowsOf({ ...gw, gateway_complete: false });
@@ -106,7 +107,7 @@ test("a kept (not live) gateway answer carries its time on the total", () => {
   const at = new Date(2026, 11, 12, 22, 29).getTime() / 1000;          // local 22:29
   const kept = { ...cur, gateway_complete: true, by_key_gateway: { YxHg: 25.05, "6fWQ": 40.05 },
     gateway_as_of: { [cur.today_utc]: at } };
-  assert.match(rowsOf(kept)[0], / · gateway \$65\.10 as of 22:29$/);
+  assert.match(rowsOf(kept)[0], / · gateway \$65\.10\/≈\$80 as of 22:29$/);
   assert.doesNotMatch(rowsOf({ ...kept, gateway_as_of: null })[0], /as of/);    // live answer
 });
 
@@ -277,4 +278,42 @@ test("resetLabel matches the status line: weekday only when the reset is > 18 h 
   assert.equal(resetLabel(at(7), now), "03:00");         // 7 h away, past midnight: no weekday
   assert.equal(resetLabel(at(2), now), "22:00");
   assert.equal(resetLabel(at(30), now), "Sun 02:00");    // 30 h away: weekday
+});
+
+// --- costModel (0.35.0): the one decision both the text rows and the GUI draw from
+test("costModel: the key in use is ok, near (from NEAR_CAP of its cap) or reached", () => {
+  const state = (gw: number) => costModel({ data: { ...cur, by_key_gateway: { YxHg: gw } } }).current?.state;
+  assert.equal(state(11), "ok");                       // $11 of $40
+  assert.equal(state(NEAR_CAP * 40), "near");          // exactly 70 %
+  assert.equal(state(30), "near");
+  assert.equal(state(40.5), "reached");
+  const early = { ...cur, key_refusals: { YxHg: { cost_usd: 12, at: "10:00", premature: true, serving: 2 } } };
+  assert.equal(costModel({ data: early }).current?.state, "early");
+});
+
+test("costModel: other keys carry figures only, never a cap verdict (user 2026-11-29)", () => {
+  const m = costModel({ data: { ...cur, gateway_complete: true, by_key_gateway: { YxHg: 5, "6fWQ": 41 } } });
+  assert.equal(m.others.length, 1);
+  assert.equal(m.others[0].name, "key3");
+  assert.equal(m.others[0].state, null);
+  assert.equal(m.others[0].cap, 40);                   // its cap is known, for the meter's scale
+});
+
+test("costModel: the summed cap needs more than one known key", () => {
+  const two = costModel({ data: { ...cur, gateway_complete: true, by_key_gateway: { YxHg: 5, "6fWQ": 1 } } });
+  assert.deepEqual([two.gateway?.spend, two.gateway?.cap, two.gateway?.approx], [6, 80, true]);
+  const one = costModel({ data: { ...cur, key_caps: { YxHg: { cap_usd: 40, approx: false } },
+    gateway_complete: true, by_key_gateway: { YxHg: 5, "6fWQ": 1 } } });
+  assert.equal(one.gateway?.cap, null);
+  assert.doesNotMatch(panelRows({ data: { ...cur, key_caps: { YxHg: { cap_usd: 40, approx: false } },
+    gateway_complete: true, by_key_gateway: { YxHg: 5, "6fWQ": 1 } } })[0].text, /gateway \$6\.00\//);
+  assert.equal(costModel({ data: cur }).gateway, null); // not complete: no gateway total at all
+});
+
+test("costModel: error and windows kinds carry their own text, no key lines", () => {
+  assert.deepEqual([costModel({ data: null, error: "boom" }).kind, costModel({ data: null, error: "boom" }).error],
+    ["error", "boom"]);
+  const w = costModel({ data: { ...base, by_key: {}, by_key_inferred: {}, key_caps: {}, statusline_segment: "$1.00" } });
+  assert.equal(w.kind, "windows");
+  assert.equal(w.current, null);
 });
