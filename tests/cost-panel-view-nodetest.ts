@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  CLI_RUNNER, glanceRow, panelRows, parseSessionInfo, parseStatusline, resetLabel, SESSION_INFO_ARGV, STATUSLINE_ARGV,
+  CLI_RUNNER, glanceRow, headRow, panelRows, parseSessionInfo, parseStatusline, resetLabel, SESSION_INFO_ARGV, STATUSLINE_ARGV,
   type SessionInfo, type Statusline,
 } from "../hooks/cost-panel-view.ts";
 
@@ -140,6 +140,17 @@ test("parseStatusline: JSON in, null + reason out for text (the old 'no shared s
   const bad = parseStatusline("shared_snapshot: no shared scope configured\n");
   assert.equal(bad.data, null);
   assert.match(bad.error ?? "", /unreadable/);
+});
+
+test("band head row = the panel's head row (current key, $/cap, all keys), never the session rows", () => {
+  const data = { ...base, current_key: "YxHg" };
+  const panel = panelRows({ data, session }).map(r => r.text);
+  const head = headRow({ data, session });
+  assert.ok(head.text.startsWith("▸ YxHg "), head.text);
+  assert.ok(head.text.includes("/$40") && head.text.includes("all keys"), head.text);
+  assert.ok(panel.includes(head.text)); // the same row the pane shows
+  assert.ok(!head.text.includes("claude-opus-5-5")); // the session block stays in the pane
+  assert.equal(headRow({ data: null, error: "boom" }).text, "boom");
 });
 
 test("widget glance line: amount/cap, no button", () => {

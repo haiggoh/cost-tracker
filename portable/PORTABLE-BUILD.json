@@ -127,8 +127,8 @@
     ".claude-plugin/plugin.json": "e4d4a93a2df812b6c5c9ef532162c19ade42e2bf90e107532d432458b86e6376",
     "commands/cost-today.md": "36018b49f7f931f95f830e42cf7ee5088db379ea6b9e0f61d2a3cb1ff5f9d211",
     "docs/history-and-incidents.md": "e7624dbf940eec702e8d46aa9b38c6eb2d6bf31de4fd55f382dbf542b742319a",
-    "hooks/cost-panel-register.tsx": "4f611a1ce2f9ab3cb09d25a94bd248ed5b49a1f41e75bbf0dedb5585de22f7f0",
-    "hooks/cost-panel-view.ts": "a126c82ae2d0fdf77796fcf6b67f3ded915a955f4e4037dba533b340f1cbf353",
+    "hooks/cost-panel-register.tsx": "3a4eaa5915b566c1cd4602456764e4fd8a7eaf02706598be1e4e9d54348ec07c",
+    "hooks/cost-panel-view.ts": "aa60eb4ecb2f6b1ae2b9f5f072be9c3fa2357f0b444235cf57f1eb135abc7ea2",
     "hooks/hooks.json": "24fb673ea740fc30095e44f5beaacfe44f7ab084f235d3ced058c0503075903c",
     "hooks/session-end-reconcile.py": "91835e3a623f3be564786528a5c038e6c1abd9598fd0d1a116812ed74de3e174",
     "lib/door/door-kit.json": "67b231cde9e59d1f5219b0bc2b3ace1dc0ec6d63da8a98b1dda3db528537d42a",
@@ -157,7 +157,7 @@
     "skills/cost-tracker/SKILL.md": "9b15ef9f2198ec1618995a832031af390d32062d51ba432ce9469aa0db09f133"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "e7abd0e74f7848302ee2fb312617b1ddf029e627",
+  "source_commit": "08266f2f222f981384fd549dd4b921f72423b8a1",
   "source_repo": "haiggoh/cost-tracker",
   "transform_version": "1"
 }

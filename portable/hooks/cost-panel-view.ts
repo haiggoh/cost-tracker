@@ -221,6 +221,13 @@ export function panelRows(reply: Reply): PanelRow[] {
   ];
 }
 
+/** The band's one line above the prompt: the panel's head row (current key, $/cap, today's all
+ *  keys), i.e. panelRows without the session block. Pure; exported for tests. */
+export function headRow(reply: Reply): PanelRow {
+  // panelRows always yields a row once the session block is dropped; the ?? satisfies the index type
+  return panelRows({ ...reply, session: null })[0] ?? { text: "no cost data available" };
+}
+
 /** One-line glance for surfaces that seat the pane as a widget (clicks may not reach it). */
 export function glanceRow(reply: Reply): string {
   const s = reply.data;

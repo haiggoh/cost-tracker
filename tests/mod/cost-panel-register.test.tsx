@@ -75,6 +75,7 @@ const engine = (on: On, o: { binExists?: boolean } = {}) => {
   })
   on('ui.panes', () => ({ value: rec.panes.map(p => ({ ...p })) }) as never)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.attach', (_, e) => ({ clientId: e.clientId }))
   mock.clock(on)
   return rec
 }
@@ -179,4 +180,50 @@ test('widget placement renders the glance line, not the full pane with button', 
              scroll: { offset: 0, bodyRows: 1 }, view: {} },
   } as never)) as { unmount: () => Promise<void>; text?: () => string }
   await mounted.unmount()
+})
+
+// A desktop session starts with NO surface (the app attaches after session.start), so the
+// launch default must also ride session.attach — the 0.33.x panel never opened on desktop.
+test('a desktop that attaches after session.start opens the pane', async ($, on) => {
+  const rec = engine(on)
+  await $.session.start({ cwd: '/', surface: null, isInteractive: true } as never)
+  expect(rec.opens.map(o => o.id)).not.toContain('cost-panel')
+  await $.session.attach({ surface: 'desktop', clientId: 'desktop:default' } as never)
+  expect(rec.opens.map(o => o.id)).toContain('cost-panel')
+})
+
+test('a desktop attach leaves an already-open pane alone', async ($, on) => {
+  const rec = engine(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true } as never)
+  await $.session.attach({ surface: 'desktop', clientId: 'desktop:default' } as never)
+  expect(rec.opens.filter(o => o.id === 'cost-panel').length).toBe(1)
+})
+
+const BAND = {
+  plugin: 'cost-tracker',
+  component: 'AbovePrompt',
+  props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12, bodyColumns: 100,
+           scroll: { offset: 0, bodyRows: 12 }, view: {} },
+}
+
+const bandText = async ($: { ui: { mount: (t: never) => Promise<unknown> } }, surface: string, props = {}) => {
+  const ui = (await $.ui.mount({ ...BAND, surface, props: { ...BAND.props, ...props } } as never).catch(() => null)) as
+    { findAll: (q: { type: string }) => Promise<unknown[]> } | null
+  return ui ? JSON.stringify(await ui.findAll({ type: 'Text' })) : ''
+}
+
+test('the band above the prompt shows the panel head row on terminal and desktop', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  for (const surface of ['terminal', 'desktop']) {
+    const screen = await bandText($ as never, surface)
+    expect(screen).toContain('▸ YxHg $12.32/$40 (≈$1.32 est.)')
+    expect(screen).not.toContain('claude-opus-5-5') // the session block stays in the pane
+  }
+})
+
+test('the band yields to a survey', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  expect(await bandText($ as never, 'terminal', { hasSurvey: true })).not.toContain('YxHg')
 })

@@ -6,7 +6,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import {
-  CLI_RUNNER, glanceRow, panelRows, parseSessionInfo, parseStatusline, SESSION_INFO_ARGV, STATUSLINE_ARGV,
+  CLI_RUNNER, glanceRow, headRow, panelRows, parseSessionInfo, parseStatusline, SESSION_INFO_ARGV, STATUSLINE_ARGV,
   type Reply, type SessionInfo,
 } from './cost-panel-view'
 
@@ -70,12 +70,32 @@ export const register: Register = (on) => {
     // Seat-aware launch (user 2026-11-22): the engine's session.start event carries the
     // surface. Desktop apps (Claude desktop Code tab, ChatGPT desktop Codex mode where
     // mods run) get the pane ON by default; the terminal TUI keeps it optional —
-    // /cost-panel opens it on demand there.
-    if (e.surface === 'desktop') {
-      await reload($)
+    // /cost-panel opens it on demand there. The band above the prompt draws on every surface,
+    // so the snapshot loads at start everywhere.
+    await reload($)
+    if (e.surface === 'desktop') await $.ui.open({ id: PANE, title: 'Cost', rows: PANE_ROWS })
+    return next(e)
+  })
+
+  // A desktop session starts with no surface (the app attaches after session.start, so
+  // e.surface is null there): the launch default rides the attach. An open pane is left alone.
+  on('session.attach', { surface: 'desktop' }, async ($, e, next) => {
+    if (!(await $.ui.panes()).some(p => p.id === PANE)) {
       await $.ui.open({ id: PANE, title: 'Cost', rows: PANE_ROWS })
     }
     return next(e)
+  })
+
+  // One line above the prompt: the panel's head row (current key, $/cap, today's all keys).
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (e.props.hasSurvey) return next(e)
+    const reply = (await read($, snap)) ?? { data: null, error: 'cost: loading…' }
+    if (!(await read($, refreshing)) && Date.now() - (await read($, lastRefresh)) > REFRESH_MS) {
+      void refresh($)
+    }
+    const { Text } = $.ui.resolve(e)
+    const row = headRow(reply)
+    return <Text bold={row.bold} dimColor={!row.bold} wrap="truncate">{row.text}</Text>
   })
 
   on('command.run', { command: 'cost-panel' }, async ($, e) => {
