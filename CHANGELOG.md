@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.35.1] — 2026-12-14 — the band's divider sits beneath it, between it and ponytail's band
+
+### Fixed
+
+- **The blank row and the dim rule now sit beneath the cost band, not above it.** 0.35.0 assumed
+  the cost band was drawn below ponytail's band. It is drawn above it, so the divider separated
+  the band from the transcript and left it touching ponytail's row. The band now draws its row,
+  then a blank row, then the rule, so ponytail's band starts under the rule. With no other band
+  beneath, the rule sits just above the prompt: a row cannot see what follows it, and a list hook
+  can only hide, reorder or wrap whole rows. The band test now pins this order, and it fails when
+  the 0.35.0 order is put back.
+
 ## [0.35.0] — 2026-12-14 — the cost band and panel get a real GUI: meters, buttons, type hierarchy
 
 ### Changed
