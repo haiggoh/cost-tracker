@@ -152,10 +152,10 @@ export const register: Register = (on) => {
   })
 
   // The band above the prompt: the key in use on its meter, today's totals, Refresh and Panel.
-  // Other mods share this slot (ponytail's band draws ours beneath its own row): a dim rule and a
-  // blank row above ours set it apart (user 2026-12-14).
-  // shortcut: separated on top only — next(e) hands back an opaque { type: 'engine' } even for another
-  // mod's row, so a rule beneath would also sit on an empty prompt; revisit if a mod ever draws below us.
+  // Other mods draw their own rows in this band, stacked by AbovePromptList in chain order; ours sits
+  // ABOVE ponytail's (user 2026-12-14), so a blank row and a dim rule close ours off beneath it.
+  // shortcut: drawn even when no row follows (a row cannot see its neighbours, and a list hook may
+  // only hide, reorder or wrap whole rows), so with no other band the rule sits on the prompt.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
     // next(e) rejects only when nothing answers beneath (the test kit): the band still draws
@@ -186,9 +186,9 @@ export const register: Register = (on) => {
     // no width on the Box that holds `below`: the engine refuses its own node under a sized Box
     return (
       <Box flexDirection="column">
-        {rule('rule-top')}
-        {gap('gap-top')}
         {mine}
+        {gap('gap-below')}
+        {rule('rule-below')}
         {below}
       </Box>
     )
