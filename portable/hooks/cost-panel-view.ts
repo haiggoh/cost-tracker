@@ -11,76 +11,13 @@ export const CLI_RUNNER = "sh";
 /** argv after the cost-tracker entry point; the mod and the spawn-seam test both use it. */
 export const STATUSLINE_ARGV = ["statusline", "--fast", "--json"] as const;
 
-export interface KeyCap { cap_usd: number; approx: boolean }
-export interface KeyRefusal { cost_usd: number; at: string; premature?: boolean; serving?: number }
-
-export interface Statusline {
-  today_utc: string;
-  billed_usd: number;
-  cap_usd: number | null;
-  markup: number;
-  /** per-key ledger spend, list axis (x markup = gateway $) */
-  by_key: Record<string, number>;
-  /** the inferred (untagged-prefix) part of by_key, same axis */
-  by_key_inferred: Record<string, number>;
-  /** the CLI's key_verdict_total per key (list axis): what CAP REACHED is judged on, inferred
-   *  excluded (absent before 0.30.9 — then the shown figure is judged) */
-  by_key_verdict?: Record<string, number>;
-  /** desktop-transcript estimate per key, on top of by_key (absent before 0.29) */
-  by_key_estimated?: Record<string, number>;
-  /** the gateway's OWN spend for today's window, already gateway $ (absent before 0.29) */
-  by_key_gateway?: Record<string, number>;
-  /** cost-tracker's gateway_complete: the gateway's figures hold every key's spend (absent before 0.32) */
-  gateway_complete?: boolean;
-  /** {day: epoch s} when the gateway figures are its last KEPT answer, not a live one (absent before 0.32.1) */
-  gateway_as_of?: Record<string, number> | null;
-  key_caps: Record<string, KeyCap>;
-  key_labels: Record<string, string>;
-  key_refusals: Record<string, KeyRefusal>;
-  unattributed_usd: number;
-  estimated_uncovered_usd: number;
-  /** the part of estimated_uncovered_usd no key claims, list $ (absent before 0.29) */
-  estimated_no_key_usd?: number;
-  /** why the gateway gave no figures (e.g. this key may not read /user/info); null after a good answer */
-  gateway_error?: string | null;
-  /** the key THIS session pays with (the status line's), or null when unknowable (absent before 0.30.2) */
-  current_key?: string | null;
-  /** the status line's own short labels (key-M4m …), so both surfaces name a key alike */
-  key_short_labels?: Record<string, string>;
-  /** rolling windows from the last status-line payload, unexpired only (subscription 5h/7d,
-   *  apps-gateway spend_limit); resets_at in epoch seconds */
-  rate_limits?: Record<string, { used_percentage?: number; resets_at: number }>;
-  /** the status line's own segment, shown when there is no per-key data */
-  statusline_segment?: string | null;
-}
+import type { KeyCap, KeyRefusal, Reply, SessionInfo, Statusline } from "../types";
+// the snapshot types live in the $.state contract (types/index.d.ts, which must be self-contained);
+// re-exported so the register module and the tests keep importing them from here
+export type { KeyCap, KeyRefusal, Reply, SessionInfo, Statusline };
 
 /** argv after the cost-tracker entry point; the mod appends `--session <id>`. */
 export const SESSION_INFO_ARGV = ["session-info", "--json"] as const;
-
-/** `cost-tracker session-info --json`: the session's transcript; null = this surface cannot supply it. */
-export interface SessionInfo {
-  model: string | null;
-  effort: string | null;
-  ctx_tokens: number | null;
-  ctx_pct: number | null;
-  rate_5h_pct: number | null;
-  rate_7d_pct: number | null;
-  ended_at: string | null;
-  session_usd: number | null;
-  dir: string | null;
-  branch: string | null;
-  worktree: string | null;
-  lines_added: number | null;
-  lines_removed: number | null;
-  source: string;
-}
-
-export interface Reply {
-  data: Statusline | null;
-  error?: string;
-  /** the status-line block above the key rows; absent when session-info had nothing */
-  session?: SessionInfo | null;
-}
 
 export interface PanelRow {
   text: string;
