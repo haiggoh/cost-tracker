@@ -27,9 +27,9 @@ export interface PanelRow {
 
 const CENTS = 2;
 /** below half a cent a slice rounds to $0.00 — not worth a row (same as the CLI) */
-const HALF_CENT = 0.005;
+export const HALF_CENT = 0.005;
 
-const usd = (v: number): string => `$${v.toFixed(CENTS)}`;
+export const usd = (v: number): string => `$${v.toFixed(CENTS)}`;
 
 /** CLI stdout -> Reply. Anything that is not the statusline JSON is an error, never zeros. */
 export function parseStatusline(stdout: string): Reply {
@@ -86,12 +86,59 @@ export function resetLabel(epochS: number, now = new Date()): string {
   return `${d.toLocaleDateString("en-US", { weekday: "short" })} ${hm}`;
 }
 
-/** data -> display rows (layout B, user 2026-12-11): the session's two status-line rows, the key
- *  THIS session pays with exactly as the status line shows it plus today's all-keys total, and one
- *  line for every other key. Pure; exported for tests. */
-export function panelRows(reply: Reply): PanelRow[] {
+/** Where a key stands against its own cap: drives the meter's colour and the verdict word. */
+export type CapState = "ok" | "near" | "reached" | "early";
+/** From this share of the cap on, the meter warns (it never decides CAP REACHED). */
+export const NEAR_CAP = 0.7;
+
+/** One key's line, gateway $. `state` is set for the key in use alone: CAP REACHED is only said
+ *  of the key known to be in use (user 2026-11-29), so the other keys carry figures only. */
+export interface KeyLine {
+  id: string;
+  name: string;
+  spend: number;
+  cap: number | null;
+  approx: boolean;
+  state: CapState | null;
+  /** the floor's estimate / inferred parts (0 when the gateway's own figure is shown) */
+  est: number;
+  inferred: number;
+}
+
+/** Today's spend over every key, and the gateway's own sum when it holds every key's spend. */
+export interface GatewayTotal {
+  spend: number;
+  /** the known keys' caps summed — only when more than one key is known (else it repeats a key's) */
+  cap: number | null;
+  approx: boolean;
+  /** " as of HH:MM" for a kept (not live) answer, else "" */
+  asOf: string;
+}
+
+/** Everything the panel and the band show, decided once; panelRows and the mod's drawing both
+ *  read it, so the text rows and the GUI can never tell two stories. Pure; exported for tests. */
+export interface CostModel {
+  /** error: no data; windows: no per-key data (subscription, plain key); keys: per-key spend */
+  kind: "error" | "windows" | "keys";
+  error?: string;
+  /** (C) the rolling windows + the status line's own $ segment, already one line */
+  windows?: string;
+  /** null = this session's key is unknown */
+  current: KeyLine | null;
+  /** every other key with spend, biggest first */
+  others: KeyLine[];
+  /** gateway $ */
+  unattributed: number;
+  billed: number;
+  /** false for (A): one key whose figure IS the all-keys total */
+  showTotal: boolean;
+  gateway: GatewayTotal | null;
+}
+
+export function costModel(reply: Reply): CostModel {
+  const none = { current: null, others: [], unattributed: 0, billed: 0, showTotal: true, gateway: null };
   const s = reply.data;
-  if (!s) return [{ text: reply.error ?? "no cost data available", bold: true }];
+  if (!s) return { ...none, kind: "error", error: reply.error ?? "no cost data available" };
   const estimated = s.by_key_estimated ?? {};
   const gateway = s.by_key_gateway ?? {};
   const keys = new Set([...Object.keys(s.by_key), ...Object.keys(s.by_key_inferred), ...Object.keys(estimated),
@@ -106,22 +153,32 @@ export function panelRows(reply: Reply): PanelRow[] {
       || floorSpend(h) + (s.by_key_inferred[h] ?? 0) * s.markup <= HALF_CENT));
   // 2026-12-12: the floor booked $50.76 to no key while the gateway had every key's own figure
   const spend = (h: string) => (gwComplete ? gateway[h] ?? 0 : floorSpend(h));
-  const gwSum = Object.values(gateway).reduce((a, v) => a + v, 0);
-  // caps are per key, so the all-keys total is never divided by one of them
+  // caps are per key, so the all-keys total is never divided by one of them; the SUM of the known
+  // keys' caps is the day's whole budget (user 2026-12-13), shown once more than one key is known
+  const caps = Object.values(s.key_caps ?? {});
   // a kept (not live) gateway answer says how old it is: it is a floor of the day so far
   const keptAt = s.gateway_as_of?.[s.today_utc];
-  const asOf = keptAt === undefined ? "" : ` as of ${resetLabel(keptAt)}`;
-  const total = `today ${usd(s.billed_usd)} all keys${gwComplete ? ` · gateway ${usd(gwSum)}${asOf}` : ""}`;
+  const total: GatewayTotal | null = gwComplete ? {
+    spend: Object.values(gateway).reduce((a, v) => a + v, 0),
+    cap: caps.length > 1 ? caps.reduce((a, c) => a + c.cap_usd, 0) : null,
+    approx: caps.some(c => c.approx),
+    asOf: keptAt === undefined ? "" : ` as of ${resetLabel(keptAt)}`,
+  } : null;
+  const base = { ...none, billed: s.billed_usd, gateway: total, unattributed: s.unattributed_usd * s.markup };
   // (C) no per-key data at all (claude.ai subscription, plain API key): rolling windows + the
   // status line's own $ segment — no key, no daily all-keys framing
   if (!keys.size && !s.current_key) {
     const windows = Object.entries(s.rate_limits ?? {}).filter(([w]) => w in WINDOW_NAMES).map(([w, v]) =>
       `${WINDOW_NAMES[w]}${v.used_percentage === undefined ? "" : ` ${pct(v.used_percentage)}`} (resets ${resetLabel(v.resets_at)})`);
-    const text = join([...windows, s.statusline_segment || `today ${usd(s.billed_usd)}`]);
-    return [...(reply.session ? sessionRows(reply.session) : []), { text }];
+    return { ...base, kind: "windows", windows: join([...windows, s.statusline_segment || `today ${usd(s.billed_usd)}`]) };
   }
+  const line = (h: string, shown: number): KeyLine => ({
+    id: h, name: name(h), spend: shown, cap: s.key_caps[h]?.cap_usd ?? null, approx: s.key_caps[h]?.approx ?? false,
+    state: null, est: 0, inferred: 0,
+  });
   const cur = s.current_key || null;
-  let head: PanelRow = { text: `key unknown · ${total}` };
+  let current: KeyLine | null = null;
+  let showTotal = true;
   if (cur) {
     const shown = spend(cur);
     const cap = s.key_caps[cur];
@@ -132,29 +189,63 @@ export function panelRows(reply: Reply): PanelRow[] {
     const floor = s.by_key_verdict?.[cur] === undefined ? floorSpend(cur) : s.by_key_verdict[cur] * s.markup;
     const judged = gw === undefined ? floor : Math.max(floor, gw);
     const reached = !premature && (ref !== undefined || (cap !== undefined && !cap.approx && judged >= cap.cap_usd));
-    // the est./inferred notes describe the floor; a gateway figure has no such parts
-    const est = gwComplete ? 0 : (estimated[cur] ?? 0) * s.markup;
-    const inferred = gwComplete ? 0 : (s.by_key_inferred[cur] ?? 0) * s.markup;
-    const verdict = [{ on: reached, text: " CAP REACHED" }, { on: premature, text: " early refusal" }]
-      .find(v => v.on)?.text ?? "";
-    const parts = [
-      `▸ ${name(cur)} ${usd(shown)}${cap ? `/${cap.approx ? "≈" : ""}$${cap.cap_usd.toFixed(0)}` : ""}`,
-      est > HALF_CENT ? ` (≈${usd(est)} est.)` : "",
-      inferred > 0 ? ` (≈${usd(inferred)} inferred)` : "",
-      verdict,
-    ];
+    const near = cap !== undefined && judged >= NEAR_CAP * cap.cap_usd;
+    current = {
+      ...line(cur, shown),
+      state: ([["reached", reached], ["early", premature], ["near", near]] as const)
+        .find(([, on]) => on)?.[0] ?? "ok",
+      // the est./inferred notes describe the floor; a gateway figure has no such parts
+      est: gwComplete ? 0 : (estimated[cur] ?? 0) * s.markup,
+      inferred: gwComplete ? 0 : (s.by_key_inferred[cur] ?? 0) * s.markup,
+    };
     // (A) one key and nothing else: the all-keys total would only repeat the key's figure
-    const repeats = keys.size === 1 && Math.abs(s.billed_usd - shown) < HALF_CENT;
-    head = { text: repeats ? parts.join("") : `${parts.join("")} · ${total}`, bold: reached };
+    showTotal = !(keys.size === 1 && Math.abs(s.billed_usd - shown) < HALF_CENT);
   }
-  // CAP REACHED is only said of the key known to be in use (user 2026-11-29): figures only here
   const others = [...keys].filter(h => h !== cur && spend(h) > HALF_CENT)
-    .sort((a, b) => spend(b) - spend(a) || a.localeCompare(b)).map(h => `${name(h)} ${usd(spend(h))}`);
-  if (s.unattributed_usd * s.markup > HALF_CENT) others.push(`unattributed ${usd(s.unattributed_usd * s.markup)}`);
+    .sort((a, b) => spend(b) - spend(a) || a.localeCompare(b)).map(h => line(h, spend(h)));
+  return { ...base, kind: "keys", current, others, showTotal };
+}
+
+/** The verdict word after the key in use; "near" and "ok" have none (the meter's colour says it). */
+export const VERDICT_TEXT: Partial<Record<CapState, string>> = { reached: " CAP REACHED", early: " early refusal" };
+
+/** "/$40", "/≈$40", or "" with no cap — the status line's spelling. */
+export const capText = (cap: number | null, approx: boolean): string =>
+  cap === null ? "" : `/${approx ? "≈" : ""}$${cap.toFixed(0)}`;
+
+/** The all-keys total as one line: today's spend, then the gateway's own sum against the summed caps. */
+export function totalText(m: CostModel): string {
+  const g = m.gateway;
+  return `today ${usd(m.billed)} all keys${g ? ` · gateway ${usd(g.spend)}${capText(g.cap, g.approx)}${g.asOf}` : ""}`;
+}
+
+/** data -> display rows (layout B, user 2026-12-11): the session's two status-line rows, the key
+ *  THIS session pays with exactly as the status line shows it plus today's all-keys total, and one
+ *  line for every other key. The text form of costModel; pure; exported for tests. */
+export function panelRows(reply: Reply): PanelRow[] {
+  const m = costModel(reply);
+  if (m.kind === "error") return [{ text: m.error ?? "no cost data available", bold: true }];
+  const session = reply.session ? sessionRows(reply.session) : [];
+  if (m.kind === "windows") return [...session, { text: m.windows ?? "" }];
+  const total = totalText(m);
+  let head: PanelRow = { text: `key unknown · ${total}` };
+  const c = m.current;
+  if (c) {
+    const verdict = (c.state && VERDICT_TEXT[c.state]) ?? "";
+    const own = [
+      `▸ ${c.name} ${usd(c.spend)}${capText(c.cap, c.approx)}`,
+      c.est > HALF_CENT ? ` (≈${usd(c.est)} est.)` : "",
+      c.inferred > 0 ? ` (≈${usd(c.inferred)} inferred)` : "",
+      verdict,
+    ].join("");
+    head = { text: m.showTotal ? `${own} · ${total}` : own, bold: c.state === "reached" };
+  }
+  const others = m.others.map(k => `${k.name} ${usd(k.spend)}`);
+  if (m.unattributed > HALF_CENT) others.push(`unattributed ${usd(m.unattributed)}`);
   return [
-    ...(reply.session ? sessionRows(reply.session) : []),
+    ...session,
     head,
-    ...(others.length ? [{ text: `  ${cur ? "others" : "keys"}: ${others.join(" · ")}`, dim: true }] : []),
+    ...(others.length ? [{ text: `  ${c ? "others" : "keys"}: ${others.join(" · ")}`, dim: true }] : []),
   ];
 }
 
