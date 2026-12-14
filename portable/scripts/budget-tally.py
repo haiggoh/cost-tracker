@@ -193,6 +193,31 @@ def _load_gateway_spend():
     return _GS_MODULE
 
 
+def _gateway_all_keys_today():
+    """(sum of the gateway's $ today across all cached keys, combined per-key cap, key
+    count), or (None, 0.0, 0) when no fresh entry covers today. CACHE READ ONLY — this never
+    touches the network (a free lane has no gateway URL in its env, so probe the whole
+    cache, not one host)."""
+    try:
+        gs = _load_gateway_spend()
+        now = time.time()
+        floor = datetime.fromisoformat(TODAY + "T23:59:59+00:00").timestamp()
+        total = cap = 0.0
+        n = 0
+        for entry in gs.read_cache().values():
+            if not isinstance(entry, dict) or now - float(entry.get("fetched_at", 0)) > gs.MAX_AGE_S:
+                continue
+            for k in (entry.get("keys") or {}).values():
+                r = gs._ts(k.get("reset_at"))
+                if r is not None and r > floor:
+                    total += float(k.get("spend_usd") or 0.0)
+                    cap += float(k.get("cap_usd") or 0.0)
+                    n += 1
+        return (total, cap, n) if n else (None, 0.0, 0)
+    except Exception:
+        return (None, 0.0, 0)
+
+
 def _current_key_hint(conn):
     """This session's paying key as a last-4 hint — via key_identity.probe_claude_cli, the
     same probe the statusline runs per render: the env token on a gateway connection, the
@@ -1842,6 +1867,14 @@ def _format_free_lane(total, unknown_models, ledger_total, recon_total):
     cap = ""
     if CAP_USD:
         cap = f" of ${CAP_USD:.0f} cap (~${max(0.0, CAP_USD - billed):.2f} left)"
+    # 0.35.5: with a fresh gateway cache, the free-lane line shows the GATEWAY's own all-keys
+    # figure against the COMBINED per-key caps — never the aggregate against one key's $40
+    # (observed 2026-12-14: '$194.90 of $40 cap' on a 5-key gateway).
+    gw_all, gw_cap, gw_n = _gateway_all_keys_today()
+    if gw_all is not None:
+        return (f"budget-tally: free lane — this session costs $0; today's gateway spend "
+                f"(other sessions) ≈ ${gw_all:.2f} on the gateway's own books of "
+                f"${gw_cap:.0f} combined ({gw_n} keys × per-key cap) — {basis}{side}{fee}{note}")
     return (f"budget-tally: free lane — this session costs $0; today's gateway spend "
             f"(other sessions) ≈ ${billed:.2f}{cap} — {basis}{side}{fee}{note}")
 

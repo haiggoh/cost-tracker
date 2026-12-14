@@ -121,6 +121,35 @@ def test_free_session_gets_the_learned_cap_as_denominator(tmp_path):
     assert bt.CAP_USD == pytest.approx(40.0)
 
 
+def test_free_lane_line_uses_gateway_all_keys_figure_when_cached(tmp_path, monkeypatch, capsys):
+    """2026-12-14 (0.35.5): the free-lane SessionStart line must not frame the gateway's
+    all-keys spend against ONE key's $40 cap ('$194.90 of $40 cap' — the misleading line a
+    live session saw). With a fresh gateway-spend cache it shows the gateway's own all-keys
+    figure and the COMBINED cap (sum of per-key caps)."""
+    import time as _t
+    bt = _load(tmp_path, cap_usd=40.0, ledger={"s1": [TODAY, 10.0, 0]})
+    monkeypatch.setattr(bt, "spawn_proxy_price_refresh", lambda: None)
+    monkeypatch.setattr(bt, "spawn_price_sync", lambda *a, **k: None)
+    (tmp_path / "config" / "gateway-spend.json").write_text(json.dumps(
+        {"llmgw.joyia.p7s1.io": {"fetched_at": _t.time(), "keys": {
+            "aaaa": {"spend_usd": 40.06, "cap_usd": 40.0, "reset_at": "2026-11-30T00:00:00Z"},
+            "bbbb": {"spend_usd": 40.97, "cap_usd": 40.0, "reset_at": "2026-11-30T00:00:00Z"}}}}))
+    bt.main_session_start()
+    line = capsys.readouterr().out
+    assert "$81.03" in line and "combined" in line, line          # 40.06 + 40.97, of $80 combined
+    assert "of $40 cap" not in line, line
+
+
+def test_free_lane_line_falls_back_to_local_without_gateway_cache(tmp_path, monkeypatch, capsys):
+    """Control: no gateway cache -> the old local wording is unchanged (never a silent $0)."""
+    bt = _load(tmp_path, cap_usd=40.0, ledger={"s1": [TODAY, 10.0, 0]})
+    monkeypatch.setattr(bt, "spawn_proxy_price_refresh", lambda: None)
+    monkeypatch.setattr(bt, "spawn_price_sync", lambda *a, **k: None)
+    bt.main_session_start()
+    line = capsys.readouterr().out
+    assert "of $40 cap" in line, line
+
+
 def test_free_lane_line_attributes_the_spend_to_other_sessions(tmp_path, monkeypatch, capsys):
     """The reported line must say WHO owns the money: this session costs $0, the figure is the
     day's gateway spend from other sessions, and it carries no warning prefix."""

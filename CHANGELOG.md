@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.35.5] — 2026-12-14 — budget-tally free-lane line: the gateway's all-keys figure vs the COMBINED cap when the cache is fresh
+
+### Fixed
+- **The free-lane SessionStart line no longer frames the gateway's all-keys spend against ONE key's $40 cap** (the line a live free session saw: `$194.90 of $40 cap (~$0.00 left)` on a 5-key gateway). With a fresh `gateway-spend.json` cache, `_format_free_lane` now shows the GATEWAY's own all-keys figure for today against the combined per-key caps: `≈ $202.40 on the gateway's own books of $200 combined (5 keys × per-key cap)`. Cache read only — no network (a free lane has no gateway URL in its env, so the helper sums the whole cache). Without a fresh entry the previous local wording is unchanged.
+
+### Tests
+- RED-first test (fresh cache: `$81.03`, "combined", and no `of $40 cap`) plus a no-cache fallback control; mutation (helper disabled) RED, restore green. free-lane file 9 passed, per-key 24 passed, together 33 on the py3.14 gate AND `uv --python 3.15`; ledger shell suite 119/0.
+
 ## [0.35.4] — 2026-12-14 — budget-tally: the per-key cap verdict uses the gateway's own figure when its cache is fresh
 
 ### Fixed
