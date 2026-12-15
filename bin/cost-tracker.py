@@ -2412,6 +2412,133 @@ def daily_totals(days):
     return out
 
 
+
+# 0.36.0: the per-day series behind the panel's 7 / 30 day view. Building it walks a month of
+# transcripts (~10 s for 7 days, ~30 s for 30), so the panel never computes it: `range --fast`
+# answers from a per-window cache and starts one detached rebuild when a slot is stale.
+RANGE_WINDOWS = (7, 30)
+RANGE_TTL_S = {7: 900, 30: 3600}
+RANGE_CONTRACT = 1
+
+
+def range_days(n):
+    """The last `n` UTC days, oldest first. A day the gateway kept a per-key record for reads that
+    record's sum (a floor: spend after its last fetch is missing); any other day reads ledger +
+    estimate times the fee. cap_usd = the known keys' caps summed, null with fewer than two."""
+    days = period_days(None, ndays=n)
+    totals = daily_totals(days)
+    data = collect("today", fast=True)
+    markup = float(data.get("markup") or MARKUP_IDENTITY)
+    caps = data.get("key_caps") or {}
+    gs = _gateway_spend()
+    rows = []
+    for d in days:
+        kept, _at = gs.day_key_spend(d)
+        if kept:
+            rows.append({"day": d, "usd": round(sum(kept.values()), 4), "source": "gateway"})
+        else:
+            t = totals.get(d) or {}
+            usd = (t.get("ours_usd", 0.0) + t.get("estimated_usd", 0.0)) * markup
+            rows.append({"day": d, "usd": round(usd, 4), "source": "estimate"})
+    total = sum(r["usd"] for r in rows)
+    return {"contract": RANGE_CONTRACT, "n": n, "generated_at": int(time.time()), "days": rows,
+            "cap_usd": (round(sum(c["cap_usd"] for c in caps.values()), 4)
+                        if len(caps) > 1 else None),
+            "total_usd": round(total, 4),
+            "avg_usd": round(total / len(rows), 4) if rows else 0.0,
+            "peak_day": max(rows, key=lambda r: r["usd"])["day"] if rows else None}
+
+
+def _range_cache_path():
+    return os.path.join(CONFIG_DIR, "range-cache-v1.json")
+
+
+def _range_lock_path(n):
+    return os.path.join(CONFIG_DIR, "range-cache-v1.%d.lock" % n)
+
+
+def _read_range_cache():
+    try:
+        with open(_range_cache_path()) as f:
+            doc = json.load(f)
+        return doc if isinstance(doc, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_range_slot(n, value):
+    # Re-read just before writing, so a rebuild of the other window that finished meanwhile is kept.
+    # shortcut: two rebuilds landing in the same instant can still drop one slot; it is rebuilt on
+    # the next stale read. Upgrade to a file lock if a third writer appears.
+    doc = _read_range_cache()
+    doc[str(n)] = {"at": time.time(), "value": value}
+    try:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        tmp = _range_cache_path() + ".%d.tmp" % os.getpid()
+        with open(tmp, "w") as f:
+            json.dump(doc, f)
+        os.replace(tmp, _range_cache_path())
+    except OSError:
+        pass
+
+
+def _spawn_range_refresh(n):
+    """One detached `range --days N --refresh` per window; a lock younger than the TTL means one
+    is already running. COST_TRACKER_NO_SPAWN=1 disables it."""
+    if os.environ.get("COST_TRACKER_NO_SPAWN") == "1":
+        return
+    lock = _range_lock_path(n)
+    try:
+        if os.path.exists(lock) and time.time() - os.path.getmtime(lock) < RANGE_TTL_S[n]:
+            return
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        open(lock, "w").close()
+        subprocess.Popen([sys.executable, os.path.realpath(__file__), "range", "--days", str(n),
+                          "--refresh"],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass
+
+
+def cmd_range(args):
+    n = args.days
+    if args.fast:
+        slot = _read_range_cache().get(str(n))
+        at = slot.get("at") if isinstance(slot, dict) else None
+        value = slot.get("value") if isinstance(slot, dict) else None
+        if not isinstance(at, (int, float)) or not (0 <= time.time() - at < RANGE_TTL_S[n]):
+            _spawn_range_refresh(n)
+        if not isinstance(value, dict):
+            try:
+                since = os.path.getmtime(_range_lock_path(n))
+            except OSError:
+                since = time.time()
+            value = {"contract": RANGE_CONTRACT, "n": n, "pending": True, "since": int(since)}
+    else:
+        try:
+            value = range_days(n)
+            _write_range_slot(n, value)
+        finally:
+            if args.refresh:
+                try:
+                    os.remove(_range_lock_path(n))
+                except OSError:
+                    pass
+        if args.refresh:
+            return 0
+    if args.json:
+        print(json.dumps(value))
+    elif value.get("pending"):
+        print("cost-tracker: the %d-day view is being built; ask again shortly" % n)
+    else:
+        for r in value["days"]:
+            print("%s  $%9.2f  %s" % (r["day"], r["usd"], r["source"]))
+        print("total $%.2f   avg $%.2f/day   peak %s" % (value["total_usd"], value["avg_usd"],
+                                                        value["peak_day"]))
+    return 0
+
+
 # Stale-estimate detector. Anthropic is moving auto-mode classifier checks server-side at NO
 # charge (code.claude.com/docs/en/auto-mode-classifier-billing); a session only gets that once
 # its gateway passes `safeguards` / `safeguard_results` through. When that happens here, the
@@ -3968,6 +4095,16 @@ def main(argv=None):
                     help="with --reconstruct: store the result in key-corrections.json "
                          "(an existing file is backed up first; other days are kept)")
 
+    rg = sub.add_parser("range", help="spend per UTC day over the last 7 or 30 days "
+                                      "(gateway record where kept, else ledger + estimate)")
+    rg.add_argument("--days", type=int, choices=RANGE_WINDOWS, required=True)
+    rg.add_argument("--json", action="store_true")
+    rg.add_argument("--fast", action="store_true",
+                    help="answer from the cache only; a stale or missing slot starts one "
+                         "background rebuild (prints a pending shape until it lands)")
+    rg.add_argument("--refresh", action="store_true",
+                    help="rebuild this window's cache slot and print nothing")
+
     sub.add_parser("menu",
                    help="interactive selector for the routine subcommands (an interactive "
                         "terminal only; COST_TRACKER_NO_MENU=1 forces the plain CLI)")
@@ -3997,6 +4134,8 @@ def main(argv=None):
     # not be slowed by.
     if cmd == "session-info":
         return cmd_session_info(args)
+    if cmd == "range":
+        return cmd_range(args)
 
     since = getattr(args, "since", None)
     if since:
