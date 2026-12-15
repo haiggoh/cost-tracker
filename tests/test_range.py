@@ -6,6 +6,7 @@ value (or a pending shape) and starts one detached rebuild when the slot is miss
 """
 import io
 import json
+import os
 import time
 from contextlib import redirect_stderr, redirect_stdout
 
@@ -56,6 +57,9 @@ def test_gateway_day_wins_and_estimate_fills_the_rest(tmp_path, monkeypatch):
                                    WEEK[5]: {"aaaa": 40.0},
                                    WEEK[6]: {"aaaa": 1.25, "bbbb": 0.75}})
     v = ct.range_days(7)
+    assert set(v) == {"contract", "n", "generated_at", "days", "cap_usd", "total_usd", "avg_usd",
+                      "peak_day"}
+    assert isinstance(v["generated_at"], int) and abs(v["generated_at"] - time.time()) < 5
     assert v["contract"] == 1 and v["n"] == 7
     assert [r["day"] for r in v["days"]] == WEEK
     assert [r["source"] for r in v["days"]] == ["estimate"] * 4 + ["gateway"] * 3
@@ -74,6 +78,8 @@ def test_kept_day_missing_a_key_is_labelled_gateway_floor(tmp_path, monkeypatch)
 
 
 def test_summed_cap_null_with_one_key(tmp_path, monkeypatch):
+    none = _ct(tmp_path, monkeypatch, caps={})
+    assert none.range_days(7)["cap_usd"] is None
     one = _ct(tmp_path, monkeypatch, caps={"aaaa": {"cap_usd": 40.0, "approx": False}})
     assert one.range_days(7)["cap_usd"] is None
     two = _ct(tmp_path, monkeypatch, caps={"aaaa": {"cap_usd": 40.0, "approx": False},
@@ -109,33 +115,85 @@ def test_writing_30_does_not_evict_7(tmp_path, monkeypatch):
     assert doc["n"] == 7 and len(doc["days"]) == 7 and doc["days"][0]["usd"] == 3.0
 
 
+def _record_spawns(ct, monkeypatch):
+    spawns = []
+    monkeypatch.delenv("COST_TRACKER_NO_SPAWN", raising=False)
+    monkeypatch.setattr(ct.subprocess, "Popen", lambda argv, **kw: spawns.append((argv, kw)))
+    return spawns
+
+
 def test_stale_slot_spawns_one_rebuild(tmp_path, monkeypatch):
-    ct = _ct(tmp_path, monkeypatch)
+    ct = _ct(tmp_path, monkeypatch, totals={WEEK[6]: (4.0, 0.25)})
     assert _run(ct, "range", "--days", "7", "--json")[0] == 0
     cache = tmp_path / "config" / "range-cache-v1.json"
     doc = json.loads(cache.read_text())
     doc["7"]["at"] -= ct.RANGE_TTL_S[7] + 5                       # the slot is now stale
     cache.write_text(json.dumps(doc))
-    spawns = []
-    monkeypatch.delenv("COST_TRACKER_NO_SPAWN", raising=False)
-    monkeypatch.setattr(ct.subprocess, "Popen", lambda argv, **kw: spawns.append(argv))
+    spawns = _record_spawns(ct, monkeypatch)
     for _ in range(2):
         rc, out, _ = _run(ct, "range", "--days", "7", "--fast", "--json")
-        assert rc == 0 and json.loads(out)["n"] == 7               # the stale value, not pending
+        doc = json.loads(out)
+        assert rc == 0 and "pending" not in doc                   # the stale value, not pending
+        assert doc["days"][-1]["usd"] == 4.25
     assert len(spawns) == 1
-    assert spawns[0][-3:] == ["--days", "7", "--refresh"]
+    argv, kw = spawns[0]
+    assert argv[-3:] == ["--days", "7", "--refresh"]
+    assert kw["start_new_session"] is True                        # detached: outlives the panel
+    assert all(kw[s] is ct.subprocess.DEVNULL for s in ("stdin", "stdout", "stderr"))
     assert (tmp_path / "config" / "range-cache-v1.7.lock").exists()
 
 
 def test_refresh_writes_the_slot_and_drops_the_lock(tmp_path, monkeypatch):
     """The spawned child's own argv, fed back through main (the spawn seam)."""
     ct = _ct(tmp_path, monkeypatch, totals={WEEK[6]: (1.0, 1.0)})
-    spawns = []
-    monkeypatch.delenv("COST_TRACKER_NO_SPAWN", raising=False)
-    monkeypatch.setattr(ct.subprocess, "Popen", lambda argv, **kw: spawns.append(argv))
+    spawns = _record_spawns(ct, monkeypatch)
     _run(ct, "range", "--days", "7", "--fast", "--json")
-    child = spawns[0][spawns[0].index("range"):]
-    assert _run(ct, *child)[0] == 0
+    argv = spawns[0][0]
+    assert _run(ct, *argv[argv.index("range"):]) == (0, "", "")   # the child prints nothing
     assert not (tmp_path / "config" / "range-cache-v1.7.lock").exists()
     rc, out, _ = _run(ct, "range", "--days", "7", "--fast", "--json")
     assert json.loads(out)["days"][-1]["usd"] == 2.0
+
+
+def test_locks_are_per_window(tmp_path, monkeypatch):
+    ct = _ct(tmp_path, monkeypatch)
+    spawns = _record_spawns(ct, monkeypatch)
+    for n in ("7", "30", "7", "30"):                               # cold cache: both pending
+        assert json.loads(_run(ct, "range", "--days", n, "--fast", "--json")[1])["pending"] is True
+    assert [a[a.index("--days") + 1] for a, _ in spawns] == ["7", "30"]
+
+
+def test_a_crashed_rebuild_stops_blocking_after_the_lock_timeout(tmp_path, monkeypatch):
+    """A killed 30-day rebuild leaves its lock behind: the lock may only block a respawn for as
+    long as a rebuild could take (RANGE_LOCK_S), never for the slot's hour-long TTL."""
+    ct = _ct(tmp_path, monkeypatch)
+    assert ct.RANGE_LOCK_S < ct.RANGE_TTL_S[30]
+    spawns = _record_spawns(ct, monkeypatch)
+    lock = tmp_path / "config" / "range-cache-v1.30.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.touch()
+    young = time.time() - ct.RANGE_LOCK_S + 60
+    os.utime(lock, (young, young))
+    doc = json.loads(_run(ct, "range", "--days", "30", "--fast", "--json")[1])
+    assert spawns == [] and doc["since"] == int(young)            # a live rebuild: wait for it
+    old = time.time() - ct.RANGE_LOCK_S - 60
+    os.utime(lock, (old, old))
+    doc = json.loads(_run(ct, "range", "--days", "30", "--fast", "--json")[1])
+    assert len(spawns) == 1 and doc["since"] >= int(time.time()) - 2   # respawned, clock restarts
+
+
+def test_no_spawn_env_disables_the_rebuild(tmp_path, monkeypatch):
+    ct = _ct(tmp_path, monkeypatch)
+    spawns = _record_spawns(ct, monkeypatch)
+    monkeypatch.setenv("COST_TRACKER_NO_SPAWN", "1")
+    assert json.loads(_run(ct, "range", "--days", "7", "--fast", "--json")[1])["pending"] is True
+    assert spawns == [] and not (tmp_path / "config" / "range-cache-v1.7.lock").exists()
+
+
+def test_plain_output_is_a_table(tmp_path, monkeypatch):
+    ct = _ct(tmp_path, monkeypatch, totals={WEEK[6]: (1.0, 0.5)})
+    rc, out, _ = _run(ct, "range", "--days", "7")
+    lines = out.splitlines()
+    assert rc == 0 and len(lines) == 8
+    assert lines[6].split() == [WEEK[6], "$", "1.50", "estimate"]
+    assert lines[7] == "total $1.50   avg $0.21/day   peak %s" % WEEK[6]

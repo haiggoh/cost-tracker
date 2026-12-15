@@ -2418,6 +2418,10 @@ def daily_totals(days):
 # answers from a per-window cache and starts one detached rebuild when a slot is stale.
 RANGE_WINDOWS = (7, 30)
 RANGE_TTL_S = {7: 900, 30: 3600}
+# How long a rebuild's lock blocks another: as long as a rebuild could take, NOT the slot's TTL —
+# a killed 30-day rebuild would otherwise leave the panel pending for an hour (M2 premortem).
+# Live builds take ~17 s (7 days) and ~30 s (30 days); the panel's error line appears at the same 600 s.
+RANGE_LOCK_S = 600
 RANGE_CONTRACT = 1
 
 
@@ -2483,13 +2487,13 @@ def _write_range_slot(n, value):
 
 
 def _spawn_range_refresh(n):
-    """One detached `range --days N --refresh` per window; a lock younger than the TTL means one
-    is already running. COST_TRACKER_NO_SPAWN=1 disables it."""
+    """One detached `range --days N --refresh` per window; a lock younger than RANGE_LOCK_S means
+    one is already running. COST_TRACKER_NO_SPAWN=1 disables it."""
     if os.environ.get("COST_TRACKER_NO_SPAWN") == "1":
         return
     lock = _range_lock_path(n)
     try:
-        if os.path.exists(lock) and time.time() - os.path.getmtime(lock) < RANGE_TTL_S[n]:
+        if os.path.exists(lock) and time.time() - os.path.getmtime(lock) < RANGE_LOCK_S:
             return
         os.makedirs(CONFIG_DIR, exist_ok=True)
         open(lock, "w").close()
