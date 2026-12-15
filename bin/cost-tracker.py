@@ -3765,7 +3765,41 @@ def reconstruct_days(since, until):
 
 SESSION_INFO_KEYS = ("model", "effort", "ctx_tokens", "ctx_pct", "rate_5h_pct",
                      "rate_7d_pct", "ended_at", "session_usd", "dir", "branch",
-                     "worktree", "lines_added", "lines_removed", "source")
+                     "worktree", "lines_added", "lines_removed", "source",
+                     "session_kind", "session_saved_usd")
+
+# 0.37.0: which lane a session runs on, decided from its base URL by the status line's own rule
+# (bin/statusline-render.sh: _url_in_free_api_band + its local ports). Loopback only.
+_LOOPBACK_HOSTS = ("localhost", "127.0.0.1")
+_LOCAL_PORTS = range(8000, 8011)          # local-model servers, 8000-8010
+_PROXY_BAND_DEFAULT = (4141, 4190)        # free-agents' remote proxy band
+_FREE_KINDS = ("local", "free_api")
+
+
+def _band_bound(env, name, default):
+    """A proxy-band bound from the session env; a set but non-numeric value falls back."""
+    v = env.get(name, "")
+    return int(v) if v.isascii() and v.isdigit() else default
+
+
+def session_kind(base_url, env=os.environ):
+    """local | free_api | cloud | unknown for a session's ANTHROPIC_BASE_URL. A URL the mod
+    could not read is "unknown", which draws the paid view (what 0.36.0 does)."""
+    url = base_url or ""
+    scheme, sep, rest = url.partition("://")
+    if not sep or scheme not in ("http", "https"):
+        return "unknown"
+    host, _, port = rest.split("/", 1)[0].split("?", 1)[0].partition(":")
+    if host in _LOOPBACK_HOSTS and port.isascii() and port.isdigit():
+        lo = _band_bound(env, "LA_REMOTE_PROXY_PORT_MIN", _PROXY_BAND_DEFAULT[0])
+        hi = _band_bound(env, "LA_REMOTE_PROXY_PORT_MAX", _PROXY_BAND_DEFAULT[1])
+        if scheme == "http" and int(port) in _LOCAL_PORTS:
+            return "local"
+        if lo <= int(port) <= hi:
+            return "free_api"
+    if "anthropic.com" in url or "llmgw" in url:
+        return "cloud"
+    return "unknown"
 
 
 def _session_records(path):
@@ -3888,6 +3922,12 @@ def cmd_session_info(args):
         val = cost.get(field)
         if isinstance(val, (int, float)) and not isinstance(val, bool):
             info[key] = val
+    # a free session's cost-state IS its phantom (what the free work would have cost at Opus
+    # prices; measured equal to the ledger's field 4), so that is what it saved. A paid
+    # session saved nothing: null, never 0.
+    info["session_kind"] = session_kind(getattr(args, "base_url", None))
+    if info["session_kind"] in _FREE_KINDS:
+        info["session_saved_usd"] = info["session_usd"]
     info["dir"] = next((r["cwd"] for r in reversed(recs) if r.get("cwd")), None)
     if info["dir"]:
         info["branch"], info["worktree"] = _git_fields(info["dir"])
@@ -4027,6 +4067,9 @@ def main(argv=None):
     si.add_argument("--cwd", metavar="DIR", default=None,
                     help="directory to match when --session is not given "
                          "(default: this directory)")
+    si.add_argument("--base-url", metavar="URL", default=None,
+                    help="the session's ANTHROPIC_BASE_URL: names its lane (local, free_api, "
+                         "cloud) so a free session reports what it saved; default: unknown")
     si.add_argument("--json", action="store_true")
 
     doc = sub.add_parser("doctor", help="show quarantined records and resolved config")

@@ -12,6 +12,8 @@ import os
 import pathlib
 import subprocess
 
+import pytest
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CT = ROOT / "bin" / "cost-tracker"
 
@@ -20,7 +22,7 @@ CWD = "/tmp/ct-t9-cwd"
 
 KEYS = ["branch", "ctx_pct", "ctx_tokens", "dir", "effort", "ended_at",
         "lines_added", "lines_removed", "model", "rate_5h_pct", "rate_7d_pct",
-        "session_usd", "source", "worktree"]
+        "session_kind", "session_saved_usd", "session_usd", "source", "worktree"]
 
 
 def _env(tmp_path, cowork=None):
@@ -235,3 +237,106 @@ def test_the_newest_cost_state_and_effort_win(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     d = json.loads(r.stdout)
     assert (d["session_usd"], d["lines_added"], d["effort"]) == (1.75, 12, "high")
+
+
+# ---- 0.37.0: the session's kind (free lane or paid) and what a free session saved ----------------
+
+def _info(tmp_path, *flags, cost=12.5, env_extra=None):
+    """session-info --json for a fixture session; cost None = a transcript with no cost-state."""
+    env = _env(tmp_path)
+    env.update(env_extra or {})
+    for var in ("LA_REMOTE_PROXY_PORT_MIN", "LA_REMOTE_PROXY_PORT_MAX"):
+        if not (env_extra and var in env_extra):
+            env.pop(var, None)
+    recs = [_assistant("claude-opus-5-5", "2026-12-10T09:00:00.000Z", {"input_tokens": 5})]
+    if cost is not None:
+        recs.append(_cost_state(cost, 1, 0, 1795771285153))
+    _write(tmp_path / "projects" / "-tmp-ct-t9-cwd" / (SID + ".jsonl"), recs)
+    r = _run(env, "session-info", "--session", SID, "--json", *flags)
+    assert r.returncode == 0, r.stdout + r.stderr
+    return json.loads(r.stdout)
+
+
+# the status line's rule (bin/statusline-render.sh _url_in_free_api_band + its local ports)
+KIND_CASES = [
+    ("http://localhost:4141", {}, "free_api"),
+    ("http://localhost:4190", {}, "free_api"),
+    ("http://127.0.0.1:4160/v1", {}, "free_api"),
+    ("http://localhost:4140", {}, "unknown"),
+    ("http://localhost:4191", {}, "unknown"),
+    ("http://127.0.0.2:4150", {}, "unknown"),
+    ("http://localhost.evil.test:4150", {}, "unknown"),
+    ("http://example.com:4150", {}, "unknown"),
+    ("http://localhost:abc", {}, "unknown"),
+    ("localhost:4150", {}, "unknown"),
+    ("http://localhost:8000", {}, "local"),
+    ("http://127.0.0.1:8010", {}, "local"),
+    ("http://localhost:8011", {}, "unknown"),
+    ("https://api.anthropic.com", {}, "cloud"),
+    ("https://llmgw.example.test/x", {}, "cloud"),
+    ("", {}, "unknown"),
+    ("http://localhost:5005", {"LA_REMOTE_PROXY_PORT_MIN": "5000", "LA_REMOTE_PROXY_PORT_MAX": "5010"}, "free_api"),
+    ("http://localhost:4150", {"LA_REMOTE_PROXY_PORT_MIN": "5000", "LA_REMOTE_PROXY_PORT_MAX": "5010"}, "unknown"),
+    ("http://localhost:4150", {"LA_REMOTE_PROXY_PORT_MIN": "x"}, "free_api"),
+    ("http://localhost:4190", {"LA_REMOTE_PROXY_PORT_MAX": "y"}, "free_api"),
+]
+
+
+@pytest.mark.parametrize("url,env_extra,kind", KIND_CASES)
+def test_session_kind_table(tmp_path, url, env_extra, kind):
+    assert _info(tmp_path, "--base-url", url, env_extra=env_extra)["session_kind"] == kind
+
+
+def test_session_kind_unknown_without_base_url(tmp_path):
+    d = _info(tmp_path)
+    assert d["session_kind"] == "unknown"
+    assert d["session_saved_usd"] is None
+
+
+def test_free_session_saved_is_the_transcript_cost(tmp_path):
+    """A free session's cost-state IS its phantom (measured 2026-12-15: equal to the ledger's
+    field 4 to the cent), so that is what it saved; a paid session saved nothing."""
+    free = _info(tmp_path, "--base-url", "http://localhost:4150")
+    assert (free["session_kind"], free["session_saved_usd"], free["session_usd"]) == ("free_api", 12.5, 12.5)
+    local = _info(tmp_path, "--base-url", "http://localhost:8000")
+    assert (local["session_kind"], local["session_saved_usd"]) == ("local", 12.5)
+    paid = _info(tmp_path, "--base-url", "https://api.anthropic.com")
+    assert (paid["session_kind"], paid["session_saved_usd"], paid["session_usd"]) == ("cloud", None, 12.5)
+
+
+def test_free_session_without_cost_state_saved_is_null(tmp_path):
+    d = _info(tmp_path, "--base-url", "http://localhost:4150", cost=None)
+    assert d["session_kind"] == "free_api"
+    assert d["session_saved_usd"] is None      # a gap, never $0.00
+
+
+STATUSLINE = ROOT / "bin" / "statusline-render.sh"
+
+
+@pytest.mark.parametrize("url,expected", [
+    ("http://localhost:4160", "free_api"), ("http://localhost:4191", "unknown"),
+    ("http://localhost:8003", "local"), ("https://api.anthropic.com", "cloud"),
+    ("http://127.0.0.2:4150", "unknown"),
+])
+def test_kind_matches_the_statusline(tmp_path, url, expected):
+    """One rule, two implementations: the real status line, run down its legacy URL path,
+    labels the session the way session-info does."""
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    (stub / "la-session-identity.sh").write_text(
+        "#!/bin/sh\nprintf '{\"schema_version\":1,\"session_kind\":\"unknown\",\"unknown_fallback\":true}'\n")
+    (stub / "la-session-identity.sh").chmod(0o755)
+    env = _env(tmp_path)
+    env.update({"COST_FREE_AGENTS_BIN": str(stub), "ANTHROPIC_BASE_URL": url,
+                "COST_TRACKER_STATUSLINE": "1", "COST_TRACKER_REMEMBER_DIRS": str(tmp_path / "rem"),
+                "COST_TRACKER_SG_LOG": str(tmp_path / "sg" / "log.txt")})
+    for var in ("LA_REMOTE_PROXY_PORT_MIN", "LA_REMOTE_PROXY_PORT_MAX"):
+        env.pop(var, None)
+    payload = '{"model":{"display_name":"Opus 5"},"workspace":{"current_dir":"/tmp"},"session_id":"sess-x"}'
+    out = subprocess.run(["sh", str(STATUSLINE)], input=payload, capture_output=True, text=True, env=env).stdout
+    # without a ledger line the status line draws cloud and unknown URLs alike, so it can only
+    # tell the two free lanes from "everything else"; that is the split the panel acts on
+    label = "free_api" if "free api session" in out else "local" if "local session" in out else "other"
+    kind = _info(tmp_path, "--base-url", url)["session_kind"]
+    assert label == (kind if kind in ("free_api", "local") else "other"), out
+    assert kind == expected
