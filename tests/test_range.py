@@ -18,13 +18,14 @@ TODAY = "2026-12-15"
 WEEK = ["2026-12-%02d" % d for d in range(9, 16)]
 
 
-def _ct(tmp_path, monkeypatch, totals=None, caps=None, markup=1.0):
+def _ct(tmp_path, monkeypatch, totals=None, caps=None, markup=1.0, phantoms=None):
     ct, _ = load_ct(tmp_path, today=TODAY)
     totals = totals or {}
 
-    def fake_daily(days):
+    def fake_daily(days):  # the real daily_totals always carries phantom_usd
         return {d: {"ours_usd": totals.get(d, (0.0, 0.0))[0],
-                    "estimated_usd": totals.get(d, (0.0, 0.0))[1]} for d in days}
+                    "estimated_usd": totals.get(d, (0.0, 0.0))[1],
+                    "phantom_usd": (phantoms or {}).get(d, 0.0)} for d in days}
 
     monkeypatch.setattr(ct, "daily_totals", fake_daily)
     monkeypatch.setattr(ct, "collect", lambda *a, **k: {"markup": markup, "key_caps": caps or {}})
@@ -74,7 +75,7 @@ def test_kept_day_missing_a_key_is_labelled_gateway_floor(tmp_path, monkeypatch)
     ct = _ct(tmp_path, monkeypatch, totals={WEEK[6]: (90.0, 10.0)})
     _plant_gateway_days(tmp_path, {WEEK[6]: {"aaaa": 12.5}})
     row = ct.range_days(7)["days"][-1]
-    assert row == {"day": WEEK[6], "usd": 12.5, "source": "gateway"}
+    assert row == {"day": WEEK[6], "usd": 12.5, "source": "gateway", "phantom_usd": 0.0}
 
 
 def test_summed_cap_null_with_one_key(tmp_path, monkeypatch):
@@ -197,3 +198,16 @@ def test_plain_output_is_a_table(tmp_path, monkeypatch):
     assert rc == 0 and len(lines) == 8
     assert lines[6].split() == [WEEK[6], "$", "1.50", "estimate"]
     assert lines[7] == "total $1.50   avg $0.21/day   peak %s" % WEEK[6]
+
+
+def test_range_days_carry_phantom(tmp_path, monkeypatch):
+    """What free sessions saved that day, list price: on a gateway day and an estimate day alike,
+    and it never changes the day's spend or its source."""
+    ct = _ct(tmp_path, monkeypatch, totals={d: (10.0, 2.0) for d in WEEK}, markup=1.5,
+             phantoms={WEEK[2]: 3.25, WEEK[6]: 0.5})
+    _plant_gateway_days(tmp_path, {WEEK[6]: {"aaaa": 7.0}})
+    rows = {r["day"]: r for r in ct.range_days(7)["days"]}
+    assert rows[WEEK[2]]["phantom_usd"] == 3.25 and rows[WEEK[2]]["source"] == "estimate"
+    assert rows[WEEK[6]]["phantom_usd"] == 0.5 and rows[WEEK[6]]["source"] == "gateway"
+    assert rows[WEEK[6]]["usd"] == 7.0 and rows[WEEK[2]]["usd"] == 18.0
+    assert [r["phantom_usd"] for d, r in rows.items() if d not in (WEEK[2], WEEK[6])] == [0.0] * 5

@@ -2438,12 +2438,16 @@ def range_days(n):
     rows = []
     for d in days:
         kept, _at = gs.day_key_spend(d)
+        t = totals.get(d) or {}
+        # what free sessions saved that day (list price): beside the spend, never part of it
+        phantom = round(t.get("phantom_usd", 0.0), 4)
         if kept:
-            rows.append({"day": d, "usd": round(sum(kept.values()), 4), "source": "gateway"})
+            rows.append({"day": d, "usd": round(sum(kept.values()), 4), "source": "gateway",
+                         "phantom_usd": phantom})
         else:
-            t = totals.get(d) or {}
             usd = (t.get("ours_usd", 0.0) + t.get("estimated_usd", 0.0)) * markup
-            rows.append({"day": d, "usd": round(usd, 4), "source": "estimate"})
+            rows.append({"day": d, "usd": round(usd, 4), "source": "estimate",
+                         "phantom_usd": phantom})
     total = sum(r["usd"] for r in rows)
     return {"contract": RANGE_CONTRACT, "n": n, "generated_at": int(time.time()), "days": rows,
             "cap_usd": (round(sum(c["cap_usd"] for c in caps.values()), 4)
