@@ -7,7 +7,7 @@ import { atom, read, update } from 'claude-code'
 import type { ElementTable, EngineInterface, Register, RenderChildren } from 'claude-code'
 import {
   CLI_RUNNER, capText, costModel, glanceRow, HALF_CENT, NEAR_CAP, parseRange, parseSessionInfo, parseStatusline,
-  PRODUCT_TITLE, rangeArgv, rangeModel, rangeStuck, resetLabel, SESSION_INFO_ARGV, sessionRows, STATUSLINE_ARGV,
+  PRODUCT_NAME, PRODUCT_TITLE, rangeArgv, rangeModel, rangeStuck, resetLabel, SESSION_INFO_ARGV, sessionRows, STATUSLINE_ARGV,
   usd, VERDICT_TEXT,
   type CapState, type CostModel, type KeyLine, type RangeReply, type RangeRow, type RangeWindow, type Reply,
   type SessionInfo,
@@ -90,7 +90,7 @@ const togglePane = async ($: EngineInterface): Promise<string> => {
     await $.ui.close({ id: PANE })
     return 'cost panel closed'
   }
-  const r = await $.ui.open({ id: PANE, title: 'Cost', rows: PANE_ROWS })
+  const r = await $.ui.open({ id: PANE, title: PRODUCT_NAME, rows: PANE_ROWS })
   return 'reason' in r && r.reason
     ? `No surface draws the panel here yet (${r.reason})`
     : 'cost panel opened beside the conversation'
@@ -209,7 +209,7 @@ export const register: Register = (on) => {
     // /cost-panel opens it on demand there. The band above the prompt draws on every surface,
     // so the snapshot loads at start everywhere.
     await reload($)
-    if (e.surface === 'desktop') await $.ui.open({ id: PANE, title: 'Cost', rows: PANE_ROWS })
+    if (e.surface === 'desktop') await $.ui.open({ id: PANE, title: PRODUCT_NAME, rows: PANE_ROWS })
     return next(e)
   })
 
@@ -217,7 +217,7 @@ export const register: Register = (on) => {
   // e.surface is null there): the launch default rides the attach. An open pane is left alone.
   on('session.attach', { surface: 'desktop' }, async ($, e, next) => {
     if (!(await $.ui.panes()).some(p => p.id === PANE)) {
-      await $.ui.open({ id: PANE, title: 'Cost', rows: PANE_ROWS })
+      await $.ui.open({ id: PANE, title: PRODUCT_NAME, rows: PANE_ROWS })
     }
     return next(e)
   })

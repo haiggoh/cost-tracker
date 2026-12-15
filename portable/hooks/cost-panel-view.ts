@@ -18,7 +18,9 @@ export type { KeyCap, KeyRefusal, Range, RangeDay, RangeReply, Reply, SessionInf
 
 /** The pane's header — the same name the interactive menu opens with (bin/cost_tracker_menu.py TITLE;
  *  a node test holds the two equal). */
-export const PRODUCT_TITLE = "💸 Cost Tracker";
+/** The product name alone: the pane's tab title (the mark is the header's). */
+export const PRODUCT_NAME = "Cost Tracker";
+export const PRODUCT_TITLE = `💸 ${PRODUCT_NAME}`;
 
 /** The day windows the pane offers besides today; the CLI accepts exactly these (`range --days`). */
 export const RANGE_WINDOWS = [7, 30] as const;

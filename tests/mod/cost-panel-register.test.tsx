@@ -129,6 +129,7 @@ test('/cost-panel opens the pane and reads per-key data via statusline --fast --
   // the GUI pane (0.35.0): header, session, this key, other keys, rule, total — the inline seat asks
   // for all of it, no scrolling
   expect(rec.opens.filter(o => o.id === 'cost-panel').every(o => o.rows === PANE_ROWS)).toBe(true)
+  expect(rec.opens.filter(o => o.id === 'cost-panel').every(o => o.title === 'Cost Tracker')).toBe(true) // the tab names the product
   const runs = statuslineRuns(rec)
   expect(runs.length).toBeGreaterThan(0)
   expect(runs[0].slice(-3)).toEqual(['statusline', '--fast', '--json'])
@@ -206,6 +207,7 @@ test('a desktop that attaches after session.start opens the pane', async ($, on)
   expect(rec.opens.map(o => o.id)).not.toContain('cost-panel')
   await $.session.attach({ surface: 'desktop', clientId: 'desktop:default' } as never)
   expect(rec.opens.map(o => o.id)).toContain('cost-panel')
+  expect(rec.opens.find(o => o.id === 'cost-panel')?.title).toBe('Cost Tracker')
 })
 
 test('a desktop attach leaves an already-open pane alone', async ($, on) => {

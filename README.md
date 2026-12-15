@@ -52,7 +52,7 @@ The credential comes from the Codex provider's `env_key` (normally
 
 ### Dedicated cost panel (pane mod, no MCP server)
 
-`/cost-panel` toggles a **Cost** pane wherever the surface seats it — Claude Code
+`/cost-panel` toggles a **Cost Tracker** pane wherever the surface seats it — Claude Code
 terminal, the Claude desktop app's Code tab, and ChatGPT desktop's Codex mode where
 mods run. The pane reads `cost-tracker statusline --fast --json`, the same per-key
 producer the status line reads — no MCP server, no shared-scope snapshot. Rows: today's
@@ -65,6 +65,12 @@ not seen from this machine — followed by unattributed spend and the total "est
 ledger line" figure. Unreadable CLI output shows an error line, never $0.00. Refresh is
 single-flight, at most every 30 s, only while the pane is mounted; a closed pane runs
 nothing.
+
+Three buttons under the header switch the view: **Today** (the rows above), **7 days** and
+**30 days** (0.36.0). A day view reads `cost-tracker range --days N --fast --json`, a cache
+read: one row per UTC day, a meter against the known keys' caps summed, "est." on a day that
+comes from the estimate, then the average per day and the peak day. While the cache builds the
+pane shows a loading line; a rebuild still pending after 600 s shows an error line with Refresh.
 
 The mod is seat-aware (the engine's `session.start` event carries `surface`): in the
 **desktop apps** (Claude desktop Code tab, ChatGPT desktop Codex mode where mods run)
@@ -155,6 +161,7 @@ infer from refusals.
 | `cost-tracker report [--today\|--week\|--month\|--since D] [--json] [--full-ids]` | per-session breakdown for a period |
 | `cost-tracker report --breakdown` | the same period as labelled percentage bars: spend by category, and savings on the free lanes (one row per free-lane session) |
 | `cost-tracker report --days N [--breakdown]` | the last N UTC days ending today, with a per-day trend (bars scaled to the cap, not the busiest day) |
+| `cost-tracker range --days {7,30} [--json] [--fast] [--refresh]` | spend per UTC day over the last 7 or 30 days: the gateway's kept per-key record where one exists (a floor), else ledger + estimate × fee. `--fast` answers from `range-cache-v1.json` and starts one background rebuild when the slot is missing or stale (TTL 15 / 60 min); `--refresh` rebuilds the slot |
 | `cost-tracker menu` | the interactive selector for the routine subcommands (report, cap, connection, fee, calibrate, doctor) |
 
 ### Interactive menu
