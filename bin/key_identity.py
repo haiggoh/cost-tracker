@@ -330,7 +330,7 @@ def _live_process_starts(env):
 
 
 def _logged_process_starts(config_dir):
-    """[(start_epoch_s, session_id, entrypoint)] from our log; lines before 0.35.3 carry no
+    """[(start_epoch_s, session_id, entrypoint)] from our log; lines before 0.35.6 carry no
     entrypoint ("")."""
     out = []
     try:
@@ -372,7 +372,7 @@ def process_starts(config_dir, env=None):
 
 def desktop_app_starts(config_dir, env=None):
     """[start_epoch_s, …] ascending of every DESKTOP process start known, any session: each one
-    refetched the app's key. Starts logged before 0.35.3 carry no entrypoint and are not listed."""
+    refetched the app's key. Starts logged before 0.35.6 carry no entrypoint and are not listed."""
     return sorted({t for t, _sid, ep in _all_process_starts(config_dir, env) if ep in DESKTOP_ENTRYPOINTS})
 
 

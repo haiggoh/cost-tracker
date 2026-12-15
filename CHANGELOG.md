@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.35.6] — 2026-12-15 — a desktop session bills the app's key, refreshed whenever any session starts
+
+### Fixed — desktop spend lands on the key that paid it
+
+- **The desktop app holds one key for all its sessions.** It fetches the key again whenever it
+  starts any session's process. A running session does not re-read the key when the keyswitch
+  changes it (0.33.1 still holds), but it uses the key a newly opened session fetched. The
+  evidence is the gateway's own refusals, which name the key they refused. On 12-13 and 12-14
+  there are 29 such refusals in desktop transcripts. All 29 match "the key active at the latest
+  desktop process start of any session". The session's own latest start matched only 27. Both
+  misses came right after the user opened another session to recover from a refusal.
+- **The estimate** now splits every desktop transcript at the same moments: each desktop process
+  start, of any session. Before the first known start the key stays unknown, as in 0.33.4.
+  Measured on 2026-12-14 against the gateway's per-key figures, the total per-key error fell from
+  $39.89 to $15.32. Joyia-Code-M4m went from +$16.40 to −$0.46, and Joyia-Code from −$16.47 to
+  −$5.33.
+- **`key_identity.live_key_for_session`**, which free-agents' new-key notice reads, now answers
+  from the latest of the session's own start and every desktop start since.
+- **`process-starts.log` now records each start's entrypoint** (`<epoch> <session> <entrypoint>`).
+  Lines written before 0.35.6 have none. They still parse but are not counted as desktop starts.
+  An older reader during the rollout at most adds a duplicate two-field line.
+
 ## [0.35.5] — 2026-12-14 — budget-tally free-lane line: the gateway's all-keys figure vs the COMBINED cap when the cache is fresh
 
 ### Fixed
