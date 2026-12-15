@@ -567,17 +567,30 @@ if [ "${COST_TRACKER_STATUSLINE:-1}" != "0" ]; then
             # cap segment is suppressed entirely and replaced by what the free work WOULD have
             # cost. DAILY_SAVED combines every free session's phantom with dispatch savings.
             JSON_OUT=
+            PHANTOM_FACTOR=1
             if [ -n "$CT_PY" ]; then
                 JSON_OUT=$("$CT_PY" "$CT_BIN" statusline --fast --json 2>"$_ct_herr") || { JSON_OUT=; [ -s "$_ct_herr" ] && head -n 1 "$_ct_herr" >&2; }
                 if [ -n "$JSON_OUT" ]; then
-                    DAILY_SAVED=$(printf '%s' "$JSON_OUT" | "$CT_PY" -c 'import sys,json
+                    # ONE call answers both figures at the phantom basis (Sonnet 5.5, caching assumed
+                    # by default): the factor the session figure is scaled by, and today's total of
+                    # the basis fields. A CLI too old to export the factor gets the stored fields, x1.
+                    SAVED_OUT=$(printf '%s' "$JSON_OUT" | "$CT_PY" -c 'import sys,json
 try:
     d = json.load(sys.stdin)
-    t = (d.get("local_saved_usd") or 0) + (d.get("local_phantom_usd") or 0)
-    if t > 0:
-        print("{:.2f}".format(t))
+    f = d.get("phantom_factor")
+    if isinstance(f, (int, float)) and not isinstance(f, bool) and f > 0:
+        t = (d.get("local_saved_basis_usd") or 0) + (d.get("local_phantom_basis_usd") or 0)
+    else:
+        f = 1
+        t = (d.get("local_saved_usd") or 0) + (d.get("local_phantom_usd") or 0)
+    print("{!r} {}".format(f, "{:.2f}".format(t) if t > 0 else "-"))
 except Exception:
-    pass' 2>/dev/null) || DAILY_SAVED=
+    pass' 2>/dev/null) || SAVED_OUT=
+                    if [ -n "$SAVED_OUT" ]; then
+                        PHANTOM_FACTOR=${SAVED_OUT%% *}
+                        DAILY_SAVED=${SAVED_OUT#* }
+                        [ "$DAILY_SAVED" = "-" ] && DAILY_SAVED=
+                    fi
                 fi
                 TODAY_SEG=
             elif [ -n "$CT_PY_NOTICE" ]; then
@@ -636,7 +649,9 @@ if [ "$SESSION_KIND" = "local" ] || [ "$SESSION_KIND" = "free_api" ]; then
         # shellcheck disable=SC2046
         set -- $(cat "$LEDGER_DIR/$SID" 2>/dev/null)
         if [ -n "${4:-}" ]; then
-            SESSION_PHANTOM=$(printf '%.2f' "$4" 2>/dev/null || printf '%s' "$4")
+            # field 4 is the STORED phantom; it is shown at the same basis as today's figure
+            SESSION_PHANTOM=$(awk -v v="$4" -v f="${PHANTOM_FACTOR:-1}" 'BEGIN { printf "%.2f", v * f }' 2>/dev/null) \
+                || SESSION_PHANTOM=$(printf '%s' "$4")
         fi
     fi
     [ -n "$DAILY_SAVED" ] || DAILY_SAVED="0.00"

@@ -364,6 +364,37 @@ MOVED="$(spend_line "$(frender http://localhost:8000)")"
 has "the session figure tracks the ledger (planted 99.0)" "$MOVED" 'saved $99.00'
 has "…and today tracks it too (99.0 + 7.5)"               "$MOVED" '$106.50 saved'
 
+# 0.38.0: the figures are shown at the phantom basis (Sonnet 5.5, caching assumed: x0.5 x0.095),
+# one rule on all three displays. Stored 120 + 80: this session 120 -> 5.70, today 200 -> 9.50.
+printf '%s 0 0 120\n' "$FTODAY" > "$FLED/sess-x"
+printf '%s 0 0 80\n'  "$FTODAY" > "$FLED/sess-y"
+BASIS="$(printf '%s' "$FPAY" | env -u COST_TRACKER_PHANTOM_BASIS -u COST_TRACKER_PHANTOM_CACHE \
+    COST_TRACKER_STATUSLINE=1 COST_TRACKER_LEDGER_DIR="$FLED" COST_TRACKER_HISTORY="$FTMP/none.log" \
+    ANTHROPIC_BASE_URL=http://localhost:8000 sh "$RENDER" 2>/dev/null | sed $'s/\033\[[0-9;]*m//g')"
+has "the session figure is the stored phantom x the basis (120 x 0.0475)" "$(spend_line "$BASIS")" 'saved $5.70'
+has "today is the basis figures summed (200 x 0.0475)"                    "$(spend_line "$BASIS")" '$9.50 saved'
+OPUSOFF="$(printf '%s' "$FPAY" | env COST_TRACKER_PHANTOM_BASIS=opus COST_TRACKER_PHANTOM_CACHE=off \
+    COST_TRACKER_STATUSLINE=1 COST_TRACKER_LEDGER_DIR="$FLED" COST_TRACKER_HISTORY="$FTMP/none.log" \
+    ANTHROPIC_BASE_URL=http://localhost:8000 sh "$RENDER" 2>/dev/null | sed $'s/\033\[[0-9;]*m//g')"
+has "opus + uncached is the recorded number (the anchor)" "$(spend_line "$OPUSOFF")" 'saved $120.00'
+has "…and today the recorded 200"                          "$(spend_line "$OPUSOFF")" '$200.00 saved'
+# No CLI to ask for the factor: the stored figure, never a crash or a blank
+NOFACTOR="$(printf '%s' "$FPAY" | env -u COST_TRACKER_PHANTOM_BASIS -u COST_TRACKER_PHANTOM_CACHE \
+    COST_TRACKER_STATUSLINE=0 COST_TRACKER_LEDGER_DIR="$FLED" COST_TRACKER_HISTORY="$FTMP/none.log" \
+    ANTHROPIC_BASE_URL=http://localhost:8000 MODEL_ALIAS=qwen38-27b-4bit sh "$RENDER" 2>&1 | sed $'s/\033\[[0-9;]*m//g')"
+has "no factor available: the stored figure, not a crash" "$(spend_line "$NOFACTOR")" 'saved $120.00'
+hasnt "…and no shell error"                               "$NOFACTOR" "unbound"
+# Nothing saved today anywhere: the helper answers "-" for today's total and the line must still
+# read $0.00, never "$-" (the first draft of the factor change would have printed it)
+EMPTYLED="$FTMP/ledger-empty"; mkdir -p "$EMPTYLED"
+ZERO="$(printf '%s' "$FPAY" | env -u COST_TRACKER_PHANTOM_BASIS -u COST_TRACKER_PHANTOM_CACHE \
+    COST_TRACKER_STATUSLINE=1 COST_TRACKER_LEDGER_DIR="$EMPTYLED" COST_TRACKER_HISTORY="$FTMP/none.log" \
+    ANTHROPIC_BASE_URL=http://localhost:8000 sh "$RENDER" 2>/dev/null | sed $'s/\033\[[0-9;]*m//g')"
+has "nothing saved today reads \$0.00 on both figures" "$(spend_line "$ZERO")" 'saved $0.00 · today: $0.00 saved'
+hasnt "…and never a dash for a figure"                "$(spend_line "$ZERO")" '$-'
+printf '%s 0 0 99.0\n' "$FTODAY" > "$FLED/sess-x"
+printf '%s 0 0 7.5\n'  "$FTODAY" > "$FLED/sess-y"
+
 # A session with no ledger entry must read $0.00 rather than inheriting another session's.
 NOENT="$(printf '%s' '{"model":{"display_name":"Opus 5"},"session_id":"sess-absent"}' \
   | env COST_TRACKER_STATUSLINE=1 COST_TRACKER_LEDGER_DIR="$FLED" \

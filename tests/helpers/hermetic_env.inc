@@ -24,3 +24,8 @@ unset ANTHROPIC_BASE_URL \
 # 0.29.0: transcripts also come from the Cowork host trees (Claude-3p); an empty dir keeps the
 # user's real Cowork sessions out of every estimate (unset would fall back to the real one).
 COST_TRACKER_COWORK_DIR="$(mktemp -d)"; export COST_TRACKER_COWORK_DIR
+# 0.38.0: saved figures are shown at Sonnet 5.5 prices with caching assumed. Pinned to the stored
+# basis (opus, uncached) so every suite keeps asserting the recorded numbers; the tests of the real
+# default run `env -u COST_TRACKER_PHANTOM_BASIS -u COST_TRACKER_PHANTOM_CACHE ...` at their call site.
+COST_TRACKER_PHANTOM_BASIS=opus; COST_TRACKER_PHANTOM_CACHE=off
+export COST_TRACKER_PHANTOM_BASIS COST_TRACKER_PHANTOM_CACHE
