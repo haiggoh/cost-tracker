@@ -300,13 +300,19 @@ function freeHeadRow(reply: Reply): PanelRow {
   return { text: `${f.label}${saved} · today: ${usd(f.today)} saved with free agents` };
 }
 
+/** The keys a free session's panel lists: none is "in use" and none carries a verdict word (the
+ *  session pays nothing, so a cap says nothing about it); biggest first. Shared by the text rows
+ *  and the GUI so they cannot tell two stories. */
+export const paidKeys = (m: CostModel): KeyLine[] =>
+  [m.current, ...m.others].filter((k): k is KeyLine => k !== null).map(k => ({ ...k, state: null }))
+    .sort((a, b) => b.spend - a.spend || a.name.localeCompare(b.name));
+
 function freePanelRows(reply: Reply, m: CostModel): PanelRow[] {
   // the session's cost-state is its phantom here, so "session $X" would read as money spent
   const own = reply.session ? sessionRows({ ...reply.session, session_usd: null }) : [];
   const head = freeHeadRow(reply);
   if (m.kind === "windows") return [...own, head, { text: m.windows ?? "" }];
-  const keys = [m.current, ...m.others].filter((k): k is KeyLine => k !== null)
-    .sort((a, b) => b.spend - a.spend || a.name.localeCompare(b.name)).map(k => `${k.name} ${usd(k.spend)}`);
+  const keys = paidKeys(m).map(k => `${k.name} ${usd(k.spend)}`);
   if (m.unattributed > HALF_CENT) keys.push(`unattributed ${usd(m.unattributed)}`);
   return [...own, head, { text: "PAID KEYS TODAY", dim: true }, { text: `  ${[...keys, totalText(m)].join(" · ")}`, dim: true }];
 }

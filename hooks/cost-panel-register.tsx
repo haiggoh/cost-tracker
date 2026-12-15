@@ -6,7 +6,8 @@
 import { atom, read, update } from 'claude-code'
 import type { ElementTable, EngineInterface, Register, RenderChildren } from 'claude-code'
 import {
-  CLI_RUNNER, capText, costModel, glanceRow, HALF_CENT, NEAR_CAP, parseRange, parseSessionInfo, parseStatusline,
+  CLI_RUNNER, capText, costModel, glanceRow, HALF_CENT, headRow, isFreeSession, NEAR_CAP, paidKeys, parseRange, parseSessionInfo,
+  parseStatusline,
   PRODUCT_NAME, PRODUCT_TITLE, rangeArgv, rangeModel, rangeStuck, resetLabel, SESSION_INFO_ARGV, sessionRows, STATUSLINE_ARGV,
   usd, VERDICT_TEXT,
   type CapState, type CostModel, type KeyLine, type RangeReply, type RangeRow, type RangeWindow, type Reply,
@@ -55,7 +56,10 @@ const loadSession = async ($: EngineInterface): Promise<SessionInfo | null> => {
   const base = path.split('/').pop() ?? ''
   const id = base.endsWith('.jsonl') ? base.slice(0, -'.jsonl'.length) : ''
   if (!id) return null
-  const out = await runCli($, [...SESSION_INFO_ARGV, '--session', id])
+  // the session's lane comes from its base URL; a surface that does not hand it over leaves the
+  // argv as it was, and the panel draws the paid view
+  const url = await $.env.get('ANTHROPIC_BASE_URL').catch(() => undefined)
+  const out = await runCli($, [...SESSION_INFO_ARGV, '--session', id, ...(url ? ['--base-url', url] : [])])
   return out === null ? null : parseSessionInfo(out)
 }
 
@@ -180,6 +184,7 @@ const dayCells = (ui: ElementTable, r: RangeRow) => {
       ),
     r.frac === null && <Text key={`${r.label}-usd`} tabular>{figure}</Text>,
     r.source === 'estimate' && <Text key={`${r.label}-est`} dimColor size="caption">est.</Text>,
+    r.saved !== null && <Text key={`${r.label}-saved`} color="success" size="caption">{`saved ${usd(r.saved)}`}</Text>,
   ]
 }
 
@@ -240,12 +245,18 @@ export const register: Register = (on) => {
     const width = e.surface === 'terminal' ? e.props.bodyColumns : undefined
     const rule = (k: string) => <Text key={k} dimColor wrap="clip">{RULE}</Text>
     const gap = (k: string) => <Box key={k} height={1} />
-    const cells = m.kind === 'keys'
-      ? [
+    // a free session pays nothing: its band says what it saved, never a paid key's meter
+    const bandCells = () => {
+      if (isFreeSession(reply.session) && m.kind !== 'error') {
+        return [<Text key="saved" color="success" wrap="truncate">{headRow(reply).text}</Text>]
+      }
+      if (m.kind !== 'keys') return [<Text key="msg" dimColor wrap="truncate">{m.kind === 'error' ? m.error : m.windows}</Text>]
+      return [
         ...(m.current ? keyCells(ui, m.current, true) : [<Text key="unknown" dimColor>key unknown</Text>]),
         ...(m.showTotal || !m.current ? totalCells(ui, m) : []),
       ]
-      : [<Text key="msg" dimColor wrap="truncate">{m.kind === 'error' ? m.error : m.windows}</Text>]
+    }
+    const cells = bandCells()
     const mine = (
       <Box key="cost-band" flexDirection="row" alignItems="center" gap={2} width={width}>
         {cells}
@@ -329,15 +340,26 @@ export const register: Register = (on) => {
         <Text key="range-sum" dimColor>{`average ${usd(r.avg)}/day · peak ${r.peak}`}</Text>,
       ]
     }
-    const body = n !== null ? rangeBody(n) : m.kind === 'keys'
-      ? [
+    const free = isFreeSession(reply.session)
+    const savedRow = <Text key="saved" color="success">{headRow(reply).text}</Text>
+    const todayBody = () => {
+      if (m.kind !== 'keys') {
+        const msg = <Text key="msg" color={m.kind === 'error' ? 'error' : undefined}>{m.kind === 'error' ? m.error : m.windows}</Text>
+        return free && m.kind === 'windows' ? [savedRow, msg] : [msg]
+      }
+      const total = <Box key="total" flexDirection="row" alignItems="center" gap={2}>{totalCells(ui, m)}</Box>
+      const rule = <Text key="rule" dimColor wrap="clip">{RULE}</Text>
+      // a free session leads with what it saved; the keys below are other sessions' spend, none in use
+      if (free) return [savedRow, section('paid-keys', 'PAID KEYS TODAY', [...paidKeys(m).map(k => keyRow(k, false)), unattributed]), rule, total]
+      return [
         section('this-key', 'THIS KEY', [m.current ? keyRow(m.current, true) : <Text key="unknown" dimColor>key unknown</Text>]),
         (m.others.length > 0 || unattributed) &&
           section('other-keys', 'OTHER KEYS TODAY', [...m.others.map(k => keyRow(k, false)), unattributed]),
-        <Text key="rule" dimColor wrap="clip">{RULE}</Text>,
-        <Box key="total" flexDirection="row" alignItems="center" gap={2}>{totalCells(ui, m)}</Box>,
+        rule,
+        total,
       ]
-      : [<Text key="msg" color={m.kind === 'error' ? 'error' : undefined}>{m.kind === 'error' ? m.error : m.windows}</Text>]
+    }
+    const body = n !== null ? rangeBody(n) : todayBody()
     return (
       <Box flexDirection="column" gap={1}>
         <Box key="header" flexDirection="row" alignItems="center" gap={2}>
@@ -357,7 +379,9 @@ export const register: Register = (on) => {
         </Box>
         {reply.session && (
           <Box key="session" flexDirection="column">
-            {sessionRows(reply.session).map((r, i) => <Text key={`s${i}`} dimColor size="footnote">{r.text}</Text>)}
+            {/* a free session's cost-state is its phantom: "session $X" would read as money spent */}
+            {sessionRows(free ? { ...reply.session, session_usd: null } : reply.session)
+              .map((r, i) => <Text key={`s${i}`} dimColor size="footnote">{r.text}</Text>)}
           </Box>
         )}
         {body}

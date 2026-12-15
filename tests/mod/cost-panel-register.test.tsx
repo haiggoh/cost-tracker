@@ -56,7 +56,8 @@ const rangeValue = (n: number) => ({
     source: i < n - 3 ? 'estimate' : 'gateway',
   })),
 })
-const engine = (on: On, o: { binExists?: boolean; status?: object; range?: (n: number) => object } = {}) => {
+const engine = (on: On, o: { binExists?: boolean; status?: object; range?: (n: number) => object; session?: object;
+  env?: Record<string, string> } = {}) => {
   const binExists = o.binExists ?? true
   const status = o.status ?? STATUS
   const range = o.range ?? rangeValue
@@ -72,10 +73,12 @@ const engine = (on: On, o: { binExists?: boolean; status?: object; range?: (n: n
     if (e.argv.some(a => a.endsWith('cost-tracker'))) {
       if (isBin && !binExists) return result(EXIT2)
       if (e.argv.includes('range')) return result(EXIT0, JSON.stringify(range(Number(e.argv[e.argv.indexOf('--days') + 1]))))
-      return result(EXIT0, JSON.stringify(e.argv.includes('session-info') ? SESSION : status))
+      return result(EXIT0, JSON.stringify(e.argv.includes('session-info') ? (o.session ?? SESSION) : status))
     }
     return result(EXIT1, 'unknown')
   })
+  // no env option = no handler: the mod's read rejects, as when a surface does not hand it over
+  if (o.env) on('env.get', (_, e) => ({ value: o.env?.[e.name] }) as never)
   on('session.info', () => ({ value: { transcriptPath: '/p/-w/sid-abc.jsonl', sysname: 'Darwin' } }) as never)
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.open', (_, e) => {
@@ -462,4 +465,83 @@ test('while pending, the range is read again at most every 5 s', async ($, on) =
   await pane.redraw()
   await rec.clock.settle()
   expect(reads()).toBe(first + 1)
+})
+
+
+// --- 0.37.0: a free-lane session (free API proxy or local model) says what it saved ------------------
+const LOOPBACK = 'http://localhost:4150'
+const FREE = {
+  env: { ANTHROPIC_BASE_URL: LOOPBACK },
+  status: { ...TWO_KEYS, local_saved_usd: 5, local_phantom_usd: 4.6 },
+  session: { ...SESSION, session_kind: 'free_api', session_saved_usd: 4.2 },
+}
+const FREE_ROW = 'free api session saved $4.20 · today: $9.60 saved with free agents'
+
+test('free lane: the base URL rides to session-info only when the mod can read it', async ($, on) => {
+  const withUrl = engine(on, { env: { ANTHROPIC_BASE_URL: LOOPBACK } })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await runPanel($ as never)
+  await renderPane($ as never)
+  const si = withUrl.runs.filter(a => a.includes('session-info'))
+  expect(si[0]?.slice(-6)).toEqual(['session-info', '--json', '--session', 'sid-abc', '--base-url', LOOPBACK])
+})
+
+test('free lane: a base URL the surface does not hand over leaves the 0.36.0 argv exactly', async ($, on) => {
+  const none = engine(on, { env: {} }) // the handler answers undefined
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await runPanel($ as never)
+  await renderPane($ as never)
+  const si = none.runs.filter(a => a.includes('session-info'))
+  expect(si.length).toBeGreaterThan(0)
+  expect(si.every(a => a.slice(-4).join(' ') === 'session-info --json --session sid-abc')).toBe(true)
+  expect(none.runs.some(a => a.includes('--base-url'))).toBe(false)
+})
+
+test('free pane: the saved row, PAID KEYS TODAY, no key in use, and never "session $"', async ($, on) => {
+  engine(on, FREE)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await runPanel($ as never)
+  const texts = await textsOf(await paneOf($))
+  expect(texts).toContain(FREE_ROW)
+  expect(texts).toContain('PAID KEYS TODAY')
+  expect(texts).not.toContain('THIS KEY')
+  expect(texts.join('\n')).not.toMatch(/▸|CAP REACHED|session \$/)
+  expect(texts.some(t => t.includes('YxHg'))).toBe(true) // the paid keys stay, as other sessions' spend
+})
+
+test('free band: the saved row replaces the key meter; Refresh and Panel stay', async ($, on) => {
+  engine(on, FREE)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await runPanel($ as never)
+  const band = await mountBand($ as never, 'mobile') // mobile keeps Progress as itself
+  expect(await band.findAll({ type: 'Progress' })).toHaveLength(0)
+  const texts = await band.findAll({ type: 'Text' })
+  const row = texts.find(t => t.text === FREE_ROW)
+  expect(row?.props?.color).toBe('success')
+  expect((await band.findAll({ type: 'Button' })).map(b => b.props?.label)).toEqual(['Refresh', 'Panel'])
+})
+
+test('a cloud session draws the paid view: THIS KEY, the meter, no saved row', async ($, on) => {
+  engine(on, { ...FREE, env: { ANTHROPIC_BASE_URL: 'https://api.anthropic.com' },
+    session: { ...SESSION, session_kind: 'cloud', session_saved_usd: null } })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await runPanel($ as never)
+  const texts = await textsOf(await paneOf($))
+  expect(texts).toContain('THIS KEY')
+  expect(texts).not.toContain('PAID KEYS TODAY')
+  expect(texts.some(t => t.includes('saved with free agents'))).toBe(false)
+  const meters = await (await mountBand($ as never, 'mobile')).findAll({ type: 'Progress' })
+  expect(meters.map(m => m.props?.label)).toEqual(['▸ YxHg'])
+})
+
+test('range rows: a day free sessions saved on says so in green, only that day', async ($, on) => {
+  const rec = engine(on, { status: TWO_KEYS, range: n => ({ ...rangeValue(n),
+    days: rangeValue(n).days.map((d, i) => (i === n - 2 ? { ...d, phantom_usd: 3.2 } : { ...d, phantom_usd: 0 })) }) })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await runPanel($ as never)
+  const pane = await paneOf($)
+  await press(pane, 'win-7', rec.clock)
+  const saved = (await pane.findAll({ type: 'Text' })).filter(t => (t.text ?? '').startsWith('saved '))
+  expect(saved.map(t => t.text)).toEqual(['saved $3.20'])
+  expect(saved[0]?.props?.color).toBe('success')
 })
