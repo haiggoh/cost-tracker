@@ -600,22 +600,27 @@ _PHANTOM_WARNED = set()
 
 
 def _phantom_setting(env_name, key):
-    """The raw setting, lower-cased: the environment wins over config `phantom.<key>`; None = unset."""
+    """(raw, source) of the setting, lower-cased: the environment wins over config
+    `phantom.<key>`; None = unset. The source is returned so a warning names the one that
+    is actually set, not both spellings."""
     env = os.environ.get(env_name)
     if env and env.strip():
-        return env.strip().lower()
+        return env.strip().lower(), env_name
     try:
         cfg = read_config() or {}
     except Exception:
         cfg = {}
     ph = cfg.get("phantom") if isinstance(cfg.get("phantom"), dict) else {}
     val = ph.get(key)
-    return str(val).strip().lower() if val is not None else None
+    if val is None:
+        return None, None
+    return str(val).strip().lower(), f"phantom.{key}"
 
 
 def _phantom_basis_part():
     """(factor, name) of the basis alone: sonnet (the default), opus, or a bare number."""
-    basis = _phantom_setting("COST_TRACKER_PHANTOM_BASIS", "basis") or "sonnet"
+    basis, _source = _phantom_setting("COST_TRACKER_PHANTOM_BASIS", "basis")
+    basis = basis or "sonnet"
     if basis in ("sonnet", "sonnet-5.5", "sonnet-5"):
         return PHANTOM_BASIS_SONNET, "Sonnet 5.5"
     if basis in ("opus", "opus-5.5", "opus-5", "stored", "as-recorded"):
@@ -631,7 +636,7 @@ def phantom_cache_factor():
     """What a run that cached would have paid, as a share of the uncached price: the measured
     default, 1.0 for off/none/uncached, or a number in (0, 1]. A set but invalid value names itself
     on stderr once and falls back to the default (a render path must not abort)."""
-    raw = _phantom_setting("COST_TRACKER_PHANTOM_CACHE", "cache")
+    raw, source = _phantom_setting("COST_TRACKER_PHANTOM_CACHE", "cache")
     if raw in (None, "", "assumed", "on", "default"):
         return PHANTOM_CACHE_FACTOR
     if raw in _PHANTOM_CACHE_OFF:
@@ -642,11 +647,10 @@ def phantom_cache_factor():
         v = 0.0
     if 0 < v <= 1:
         return v
-    if raw not in _PHANTOM_WARNED:
-        _PHANTOM_WARNED.add(raw)
-        print(f"cost-tracker: ignoring invalid phantom cache setting {raw!r} "
-              f"(COST_TRACKER_PHANTOM_CACHE / phantom.cache); using {PHANTOM_CACHE_FACTOR}",
-              file=sys.stderr)
+    if (raw, source) not in _PHANTOM_WARNED:
+        _PHANTOM_WARNED.add((raw, source))
+        print(f"cost-tracker: ignoring invalid phantom cache setting {raw!r} from {source}; "
+              f"using {PHANTOM_CACHE_FACTOR}", file=sys.stderr)
     return PHANTOM_CACHE_FACTOR
 
 

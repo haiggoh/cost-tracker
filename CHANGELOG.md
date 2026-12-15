@@ -1,5 +1,49 @@
 # Changelog
 
+## [0.38.0] — 2026-12-15 — what free work saved is priced at Sonnet 5.5 with caching assumed
+
+### Changed — the phantom's price is Sonnet 5.5 with caching assumed, not uncached Opus 5.5 list
+
+The ledger's phantom (field 4) is what a free lane's tokens would cost at **uncached Opus 5.5
+list price** — but the free lane reports no cache reads, so every turn's whole context counts as
+fresh input. Audit evidence (2026-12-15, over 90 December free sessions): the recorded figure
+matches a re-price from raw token counts (median 1.03×; 834 records for 382 message ids, so no
+message is counted twice), and only 1 of the 90 reports any cache read. A real caching run pays
+full price only for what each turn ADDS to the context and reads the rest back at 0.05×; the
+measured cached/uncached ratio has median **0.095** (middle half 0.08–0.12).
+
+What is **shown** everywhere (status line, panel, `range`, `session-info`, `report`) is now
+stored × **phantom basis** = Sonnet 5.5 (×0.5, exact — its prices are half of Opus 5.5's) × caching
+share **0.095**, i.e. ×0.0475 by default:
+
+- `statusline --fast --json` exports `phantom_factor`, `phantom_basis` and the basis fields
+  `local_saved_basis_usd` / `local_phantom_basis_usd` beside the stored ones; the renderer scales
+  the session figure by the factor and today = the two basis fields summed. A CLI too old to
+  export the factor gets the stored fields ×1, so a half-updated install keeps working.
+- `session-info` reports `session_saved_usd` scaled once (the transcript's own `session_usd` is
+  never rescaled; a $0 cost stays a measured 0.0, a missing cost stays null); `range` days carry
+  the scaled `phantom_usd`.
+- The panel's free pane leads with the basis figure and adds a dim caption with the uncached Opus
+  list figure; `report` still prints the recorded figure ("recorded on the Opus 5.5 basis: $X").
+- Nothing in the ledger is rewritten. `COST_TRACKER_PHANTOM_BASIS=opus COST_TRACKER_PHANTOM_CACHE=off`
+  (or config `phantom.basis` / `phantom.cache`) reproduces the 0.37.0 numbers exactly. An invalid
+  cache value (outside `off` and (0, 1]) warns once on stderr naming it and uses the default; an
+  env value beats the config.
+
+### Fixed
+
+- The status line's fast path now honors a SET `COST_TRACKER_SAVINGS_CMD`: previously the
+  override was silently ignored on `--fast --json` and today's figure dropped the dispatch savings
+  (rendered $9.50 where $11.40 was due in the test ledger).
+
+### Not verified
+
+- The 0.095 caching share is a measured median over those 90 sessions (IQR 0.08–0.12) applied as a
+  flat factor — a single session can sit about a third off it. There is no per-session transcript
+  repricing.
+- A free session inside the 3P desktop app (whether the app passes `ANTHROPIC_BASE_URL` to the
+  mod) is still untested; without it the panel shows the paid view.
+
 ## [0.37.0] — 2026-12-15 — the panel says what a free session saved
 
 ### Added — the cost panel knows a free-lane session

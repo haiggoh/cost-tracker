@@ -392,6 +392,18 @@ ZERO="$(printf '%s' "$FPAY" | env -u COST_TRACKER_PHANTOM_BASIS -u COST_TRACKER_
     ANTHROPIC_BASE_URL=http://localhost:8000 sh "$RENDER" 2>/dev/null | sed $'s/\033\[[0-9;]*m//g')"
 has "nothing saved today reads \$0.00 on both figures" "$(spend_line "$ZERO")" 'saved $0.00 · today: $0.00 saved'
 hasnt "…and never a dash for a figure"                "$(spend_line "$ZERO")" '$-'
+# A ledger row that records exactly $0 (a free session's first turn): the row EXISTS, so the
+# arithmetic runs — an empty dir falls back without it. $0.00, never NaN or a vanished figure
+# (the M-QC reviewer's mutation: make awk print NaN when field 4 is 0).
+printf '%s 0 0 0\n' "$FTODAY" > "$FLED/sess-x"
+printf '%s 0 0 0\n' "$FTODAY" > "$FLED/sess-y"
+ZROW="$(printf '%s' "$FPAY" | env -u COST_TRACKER_PHANTOM_BASIS -u COST_TRACKER_PHANTOM_CACHE \
+    COST_TRACKER_STATUSLINE=1 COST_TRACKER_LEDGER_DIR="$FLED" COST_TRACKER_HISTORY="$FTMP/none.log" \
+    ANTHROPIC_BASE_URL=http://localhost:8000 sh "$RENDER" 2>/dev/null | sed $'s/\033\[[0-9;]*m//g')"
+has "a \$0 ledger row renders \$0.00 on both figures" "$(spend_line "$ZROW")" 'saved $0.00 · today: $0.00 saved'
+hasnt "…and never NaN or a blank figure"            "$(spend_line "$ZROW")" 'NaN'
+printf '%s 0 0 99.0\n' "$FTODAY" > "$FLED/sess-x"
+printf '%s 0 0 7.5\n'  "$FTODAY" > "$FLED/sess-y"
 # Dispatch savings are part of today's figure at the same basis (the first draft summed only the phantom):
 # (120 + 80 phantom + 40 dispatched) x 0.0475 = 11.40; the session figure stays 120 x 0.0475
 printf '%s 0 0 120\n' "$FTODAY" > "$FLED/sess-x"
@@ -421,7 +433,6 @@ OLDOUT="$(printf '%s' "$FPAY" | env -u COST_TRACKER_PHANTOM_BASIS -u COST_TRACKE
 has "an older CLI without the factor: today is its STORED fields (240), not its basis fields" "$(spend_line "$OLDOUT")" '$240.00 saved'
 has "…and the session figure is stored x1"                                                   "$(spend_line "$OLDOUT")" 'saved $120.00'
 hasnt "…without a shell error"                                                              "$OLDOUT" "Traceback"
-printf '%s 0 0 99.0\n' "$FTODAY" > "$FLED/sess-x"
 printf '%s 0 0 99.0\n' "$FTODAY" > "$FLED/sess-x"
 printf '%s 0 0 7.5\n'  "$FTODAY" > "$FLED/sess-y"
 

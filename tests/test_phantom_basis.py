@@ -103,6 +103,7 @@ def test_the_invalid_cache_warning_prints_one_line_however_often_it_is_asked(tmp
         ct.phantom_basis_name()
     err = capfd.readouterr().err.strip().splitlines()
     assert len(err) == 1 and "COST_TRACKER_PHANTOM_CACHE" in err[0] and "'abc'" in err[0]
+    assert "phantom.cache" not in err[0], "the warning must name the source that IS set"
 
 
 def test_an_invalid_cache_in_the_config_warns_and_uses_the_default(tmp_path, monkeypatch, capfd):
@@ -110,6 +111,7 @@ def test_an_invalid_cache_in_the_config_warns_and_uses_the_default(tmp_path, mon
     ct.write_config({"contract": 1, "phantom": {"cache": "bogus"}})
     assert ct.phantom_basis_factor() == pytest.approx(DEFAULT)
     assert "phantom.cache" in capfd.readouterr().err
+    assert "COST_TRACKER_PHANTOM_CACHE" not in capfd.readouterr().err, "name the config key, not the env var"
 
 
 def test_the_environment_basis_beats_the_config_basis(tmp_path, monkeypatch):
@@ -141,3 +143,39 @@ def test_the_fast_path_still_honors_the_savings_cmd_override(tmp_path, monkeypat
     data = ct.collect("today", fast=True)
     assert data["local_saved_usd"] == pytest.approx(40.0)
     assert data["local_saved_basis_usd"] == pytest.approx(40.0 * DEFAULT)
+
+
+def test_the_report_renders_the_dispatch_row_scaled_once_at_the_default_basis(tmp_path, monkeypatch):
+    """Every OTHER suite is pinned on opus+off (the regression anchor), so the report's dispatch
+    row was only ever drawn at x1. This draws it at the default basis: 50 x 0.0475 = 2.38, and a
+    second scaling somewhere between collect() and the rendered row would print 0.11."""
+    payload = {"saved_usd": 50.0, "events": 2,
+               "by_session": [{"session": "sess-a", "saved_usd": 50.0, "events": 2}]}
+    ct, ledger = _ct(tmp_path, monkeypatch, savings_cmd=_savings_stub(tmp_path, payload))
+    sid = "cccccccc-0000-0000-0000-000000000003"
+    (ledger / sid).write_text("2026-09-03 0 0 100")
+    data = ct.collect("today")
+    assert data["savings_by_session"][sid] == pytest.approx(100.0 * DEFAULT)
+    assert data["dispatch_by_session"]["sess-a"] == pytest.approx(50.0 * DEFAULT)
+    out = ct.render_breakdown(data)
+    assert "2.38" in out, "the dispatch row is pre-scaled once: 50 x 0.0475"
+    assert "0.11" not in out, "0.11 would be a second scaling of an already-scaled figure"
+
+
+def test_a_multi_day_free_session_donates_only_its_day_slice_scaled(tmp_path, monkeypatch):
+    """A free session spanning midnight carries its phantom CUMULATIVE (field 4) with the
+    phantom CARRIED INTO the day as field 5, so today's saving is the delta (60), never the
+    160 anchor — and the per-day range row is that slice at the default basis (60 x 0.0475
+    = 2.85). The 2026-10-13 c441f503 defect re-donated ~$73.77 of pre-midnight phantom."""
+    ct, ledger = _ct(tmp_path, monkeypatch)
+    sid = "cccccccc-0000-0000-0000-000000000004"
+    (ledger / sid).write_text("2026-09-03 0 0 160 100")
+    data = ct.collect("today")
+    assert data["local_phantom_usd"] == pytest.approx(60.0)              # the delta, not 160
+    assert data["local_phantom_basis_usd"] == pytest.approx(60.0 * DEFAULT)
+    assert data["savings_by_session"][sid] == pytest.approx(60.0 * DEFAULT)
+    assert data["quarantined"] == []
+    totals = ct.daily_totals(["2026-09-03"])
+    assert totals["2026-09-03"]["phantom_usd"] == pytest.approx(60.0)
+    rows = {r["day"]: r["phantom_usd"] for r in ct.range_days(7)["days"]}
+    assert rows["2026-09-03"] == pytest.approx(round(60.0 * DEFAULT, 4))     # 2.85
