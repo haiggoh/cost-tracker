@@ -2482,12 +2482,13 @@ def range_days(n):
     markup = float(data.get("markup") or MARKUP_IDENTITY)
     caps = data.get("key_caps") or {}
     gs = _gateway_spend()
+    basis = phantom_basis_factor()
     rows = []
     for d in days:
         kept, _at = gs.day_key_spend(d)
         t = totals.get(d) or {}
-        # what free sessions saved that day (list price): beside the spend, never part of it
-        phantom = round(t.get("phantom_usd", 0.0), 4)
+        # what free sessions saved that day at the phantom basis: beside the spend, never part of it
+        phantom = round(t.get("phantom_usd", 0.0) * basis, 4)
         if kept:
             rows.append({"day": d, "usd": round(sum(kept.values()), 4), "source": "gateway",
                          "phantom_usd": phantom})
@@ -3977,8 +3978,10 @@ def cmd_session_info(args):
     # prices; measured equal to the ledger's field 4), so that is what it saved. A paid
     # session saved nothing: null, never 0.
     info["session_kind"] = session_kind(getattr(args, "base_url", None))
-    if info["session_kind"] in _FREE_KINDS:
-        info["session_saved_usd"] = info["session_usd"]
+    if info["session_kind"] in _FREE_KINDS and info["session_usd"] is not None:
+        # shown at the phantom basis (Sonnet 5.5, caching assumed by default), scaled once; the
+        # transcript's own session_usd is the stored figure and stays as it is
+        info["session_saved_usd"] = round(info["session_usd"] * phantom_basis_factor(), 4)
     info["dir"] = next((r["cwd"] for r in reversed(recs) if r.get("cwd")), None)
     if info["dir"]:
         info["branch"], info["worktree"] = _git_fields(info["dir"])

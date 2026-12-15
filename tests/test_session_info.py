@@ -47,6 +47,8 @@ def _env(tmp_path, cowork=None):
     for var in ("COST_TRACKER_CAP_USD", "BUDGET_TALLY_CAP_USD",
                 "COST_TRACKER_REMEMBER_DIRS", "COST_TRACKER_SG_LOG"):
         env.pop(var, None)
+    # a saved figure is shown at the phantom basis; tests start on the stored one (opus, uncached)
+    env.update({"COST_TRACKER_PHANTOM_BASIS": "opus", "COST_TRACKER_PHANTOM_CACHE": "off"})
     return env
 
 
@@ -245,6 +247,8 @@ def _info(tmp_path, *flags, cost=12.5, env_extra=None):
     """session-info --json for a fixture session; cost None = a transcript with no cost-state."""
     env = _env(tmp_path)
     env.update(env_extra or {})
+    for var in [k for k, v in env.items() if v is None]:    # None in env_extra = unset
+        del env[var]
     for var in ("LA_REMOTE_PROXY_PORT_MIN", "LA_REMOTE_PROXY_PORT_MAX"):
         if not (env_extra and var in env_extra):
             env.pop(var, None)
@@ -356,3 +360,26 @@ def test_kind_matches_the_statusline(tmp_path, url, env_extra, expected):
     kind = _info(tmp_path, "--base-url", url, env_extra=env_extra)["session_kind"]
     assert label == (kind if kind in ("free_api", "local") else "other"), out
     assert kind == expected
+
+
+# ---- 0.38.0: a saved figure is shown at the phantom basis (Sonnet 5.5, caching assumed) ----------
+
+UNPINNED = {"COST_TRACKER_PHANTOM_BASIS": None, "COST_TRACKER_PHANTOM_CACHE": None}
+
+
+def test_saved_is_scaled_by_the_default_phantom_basis_once(tmp_path):
+    d = _info(tmp_path, "--base-url", "http://localhost:4150", env_extra=UNPINNED)
+    assert d["session_saved_usd"] == pytest.approx(12.5 * 0.5 * 0.095, abs=1e-4)   # 0.5938
+    assert d["session_usd"] == 12.5          # the transcript's own figure is never rescaled
+
+
+@pytest.mark.parametrize("basis,cache,factor", [("opus", "off", 1.0), ("sonnet", "off", 0.5), ("opus", "0.2", 0.2)])
+def test_saved_follows_the_configured_basis(tmp_path, basis, cache, factor):
+    env = {"COST_TRACKER_PHANTOM_BASIS": basis, "COST_TRACKER_PHANTOM_CACHE": cache}
+    d = _info(tmp_path, "--base-url", "http://localhost:8000", env_extra=env)
+    assert d["session_saved_usd"] == pytest.approx(12.5 * factor, abs=1e-4)
+
+
+def test_a_missing_cost_stays_null_under_any_basis(tmp_path):
+    d = _info(tmp_path, "--base-url", "http://localhost:4150", cost=None, env_extra=UNPINNED)
+    assert d["session_saved_usd"] is None

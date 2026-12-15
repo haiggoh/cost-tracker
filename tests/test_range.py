@@ -231,3 +231,18 @@ def test_range_phantom_end_to_end_through_a_real_ledger_the_cli_and_the_cache(tm
     assert [v for d, v in rows.items() if d != "2026-12-14"] == [0.0] * 6
     rc, cached, _ = _run(ct, "range", "--days", "7", "--fast", "--json")
     assert rc == 0 and json.loads(cached)["days"] == json.loads(out)["days"]
+
+
+def test_range_phantom_is_shown_at_the_phantom_basis(tmp_path, monkeypatch):
+    """The ledger's 16.73 of one day's phantom is the STORED figure; the day row shows it at the
+    basis (Sonnet 5.5, caching assumed by default), scaled once."""
+    ct, ledger = load_ct(tmp_path, today=TODAY)
+    (ledger / "cccccccc-0000-0000-0000-000000000009").write_text("2026-12-14 0 0 90.5 73.77")
+    for var in ("COST_TRACKER_PHANTOM_BASIS", "COST_TRACKER_PHANTOM_CACHE"):
+        monkeypatch.delenv(var, raising=False)
+    rows = {r["day"]: r["phantom_usd"] for r in ct.range_days(7)["days"]}
+    assert rows["2026-12-14"] == pytest.approx(16.73 * 0.5 * 0.095, abs=1e-4)      # 0.7947
+    assert [v for d, v in rows.items() if d != "2026-12-14"] == [0.0] * 6
+    monkeypatch.setenv("COST_TRACKER_PHANTOM_BASIS", "opus")
+    monkeypatch.setenv("COST_TRACKER_PHANTOM_CACHE", "off")
+    assert {r["day"]: r["phantom_usd"] for r in ct.range_days(7)["days"]}["2026-12-14"] == pytest.approx(16.73)
