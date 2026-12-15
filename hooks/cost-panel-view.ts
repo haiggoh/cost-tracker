@@ -285,13 +285,28 @@ const FREE_LABELS: Record<string, string> = { free_api: "free api session", loca
 export const isFreeSession = (i: SessionInfo | null | undefined): boolean =>
   Object.keys(FREE_LABELS).includes(i?.session_kind ?? "");
 
-/** What the free row says: the lane, this session's saving, today's saving over every free session. */
-export function freeModel(reply: Reply): { label: string; saved: number | null; today: number } {
+/** What the free row says: the lane, this session's saving, today's saving over every free session
+ *  at the phantom basis (the status line's rule: a CLI that exports the factor gets the basis
+ *  fields, an older one the stored fields). `list` is the stored (uncached Opus) sum, kept visible. */
+export function freeModel(reply: Reply): { label: string; saved: number | null; today: number; list: number | null; basis: string } {
+  const d = reply.data;
+  const scaled = (d?.phantom_factor ?? 0) > 0;
+  const stored = (d?.local_saved_usd ?? 0) + (d?.local_phantom_usd ?? 0);
   return {
     label: FREE_LABELS[reply.session?.session_kind ?? ""] ?? "",
     saved: reply.session?.session_saved_usd ?? null,
-    today: (reply.data?.local_saved_usd ?? 0) + (reply.data?.local_phantom_usd ?? 0),
+    today: scaled ? (d?.local_saved_basis_usd ?? 0) + (d?.local_phantom_basis_usd ?? 0) : stored,
+    list: scaled ? stored : null,
+    basis: scaled ? d?.phantom_basis ?? "" : "",
   };
+}
+
+/** The pane's one dim line under the saved row: the price basis and the uncached list figure it
+ *  replaced. Null when they agree (opus + uncached), or when the CLI does not say. */
+export function freeCaption(reply: Reply): string | null {
+  const f = freeModel(reply);
+  if (f.list === null || f.basis === "" || Math.abs(f.list - f.today) < HALF_CENT) return null;
+  return `${f.basis} · uncached Opus list ${usd(f.list)} today`;
 }
 
 /** "free api session saved $X · today: $Y saved with free agents"; X is left out when unknown. */

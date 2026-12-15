@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  CLI_RUNNER, costModel, freeModel, glanceRow, headRow, isFreeSession, NEAR_CAP, panelRows, parseRange, parseSessionInfo,
+  CLI_RUNNER, costModel, freeCaption, freeModel, glanceRow, headRow, isFreeSession, NEAR_CAP, panelRows, parseRange, parseSessionInfo,
   paidKeys, parseStatusline,
   PRODUCT_TITLE, RANGE_STUCK_S, RANGE_WINDOWS, rangeArgv, rangeModel, rangeStuck, resetLabel, SESSION_INFO_ARGV,
   STATUSLINE_ARGV, type Range, type SessionInfo, type Statusline,
@@ -449,11 +449,36 @@ test("free session: the band's head row is the pane's first row", () => {
   assert.equal(headRow(reply).text, "free api session saved $4.20 · today: $9.60 saved with free agents");
 });
 
-test("freeModel: label, saved and today", () => {
+test("freeModel: label, saved and today (a CLI without the factor: the stored figures, no basis)", () => {
   assert.deepEqual(freeModel({ data: freeData, session: freeSess("free_api", 4.2) }),
-    { label: "free api session", saved: 4.2, today: 9.6 });
+    { label: "free api session", saved: 4.2, today: 9.6, list: null, basis: "" });
   assert.deepEqual(freeModel({ data: base, session: freeSess("local", null) }),
-    { label: "local session", saved: null, today: 0 });
+    { label: "local session", saved: null, today: 0, list: null, basis: "" });
+});
+
+// --- 0.38.0: today is shown at the phantom basis (Sonnet 5.5, caching assumed); the uncached list
+// figure stays visible as a caption. Stored 5 + 4.6 = 9.60 at x0.0475 = 0.456.
+const basisData: Statusline = { ...freeData, phantom_factor: 0.0475, phantom_basis: "Sonnet 5.5, caching assumed",
+  local_saved_basis_usd: 0.2375, local_phantom_basis_usd: 0.2185 };
+
+test("a CLI that exports the factor: today is the basis figures, the stored sum is the list figure", () => {
+  const reply = { data: basisData, session: freeSess("free_api", 0.2) };
+  const { today, ...rest } = freeModel(reply);
+  assert.ok(Math.abs(today - 0.456) < 1e-9, String(today));      // 0.2375 + 0.2185, not exactly 0.456
+  assert.deepEqual(rest, { label: "free api session", saved: 0.2, list: 9.6, basis: "Sonnet 5.5, caching assumed" });
+  assert.equal(headRow(reply).text, "free api session saved $0.20 · today: $0.46 saved with free agents");
+  assert.equal(panelRows(reply).map(r => r.text)[2], "free api session saved $0.20 · today: $0.46 saved with free agents");
+});
+
+test("freeCaption: the basis and the uncached list figure; nothing when they agree or nothing is known", () => {
+  const reply = { data: basisData, session: freeSess("free_api", 0.2) };
+  assert.equal(freeCaption(reply), "Sonnet 5.5, caching assumed · uncached Opus list $9.60 today");
+  // opus + uncached: the shown figure IS the list figure, a caption would repeat it
+  const stored: Statusline = { ...basisData, phantom_factor: 1, phantom_basis: "Opus 5.5 (as recorded)",
+    local_saved_basis_usd: 5, local_phantom_basis_usd: 4.6 };
+  assert.equal(freeCaption({ data: stored, session: freeSess("free_api", 4.2) }), null);
+  assert.equal(freeCaption({ data: freeData, session: freeSess("free_api", 4.2) }), null);   // an older CLI
+  assert.equal(freeCaption({ data: null, session: freeSess("free_api", 4.2) }), null);
 });
 
 test("a paid or unreadable session draws exactly the 0.36.0 rows", () => {

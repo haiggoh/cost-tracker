@@ -6,7 +6,7 @@
 import { atom, read, update } from 'claude-code'
 import type { ElementTable, EngineInterface, Register, RenderChildren } from 'claude-code'
 import {
-  CLI_RUNNER, capText, costModel, glanceRow, HALF_CENT, headRow, isFreeSession, NEAR_CAP, paidKeys, parseRange, parseSessionInfo,
+  CLI_RUNNER, capText, costModel, freeCaption, glanceRow, HALF_CENT, headRow, isFreeSession, NEAR_CAP, paidKeys, parseRange, parseSessionInfo,
   parseStatusline,
   PRODUCT_NAME, PRODUCT_TITLE, rangeArgv, rangeModel, rangeStuck, resetLabel, SESSION_INFO_ARGV, sessionRows, STATUSLINE_ARGV,
   usd, VERDICT_TEXT,
@@ -350,7 +350,8 @@ export const register: Register = (on) => {
       const total = <Box key="total" flexDirection="row" alignItems="center" gap={2}>{totalCells(ui, m)}</Box>
       const rule = <Text key="rule" dimColor wrap="clip">{RULE}</Text>
       // a free session leads with what it saved; the keys below are other sessions' spend, none in use
-      if (free) return [savedRow, section('paid-keys', 'PAID KEYS TODAY', [...paidKeys(m).map(k => keyRow(k, false)), unattributed]), rule, total]
+      const note = free ? freeCaption(reply) : null
+      if (free) return [savedRow, note && <Text key="saved-note" dimColor size="caption">{note}</Text>, section('paid-keys', 'PAID KEYS TODAY', [...paidKeys(m).map(k => keyRow(k, false)), unattributed]), rule, total]
       return [
         section('this-key', 'THIS KEY', [m.current ? keyRow(m.current, true) : <Text key="unknown" dimColor>key unknown</Text>]),
         (m.others.length > 0 || unattributed) &&

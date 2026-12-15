@@ -47,6 +47,13 @@ export interface Statusline {
   local_saved_usd?: number | null;
   /** today's phantom of every free session (what it would have cost at Opus prices), list $ */
   local_phantom_usd?: number | null;
+  /** the two above at the phantom basis (stored x phantom_factor); absent before 0.38 */
+  local_saved_basis_usd?: number | null;
+  local_phantom_basis_usd?: number | null;
+  /** the price they are shown at: basis x assumed caching (0.5 x 0.095 by default); absent before 0.38 */
+  phantom_factor?: number;
+  /** that price in words, e.g. "Sonnet 5.5, caching assumed" */
+  phantom_basis?: string;
 }
 
 /** `cost-tracker session-info --json`: the session's transcript; null = this surface cannot supply it. */

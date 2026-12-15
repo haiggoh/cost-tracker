@@ -568,3 +568,37 @@ test('range rows: a day free sessions saved on says so in green, only that day',
   expect(saved.map(t => t.text)).toEqual(['saved $3.20'])
   expect(saved[0]?.props?.color).toBe('success')
 })
+
+
+// --- 0.38.0: today at the phantom basis, the uncached list figure as a caption in the pane --------
+const BASIS_STATUS = { ...FREE.status, phantom_factor: 0.0475, phantom_basis: 'Sonnet 5.5, caching assumed',
+  local_saved_basis_usd: 0.2375, local_phantom_basis_usd: 0.2185 }
+const BASIS_ROW = 'free api session saved $4.20 · today: $0.46 saved with free agents'
+
+test('free pane: today at the phantom basis, and one dim caption keeps the uncached list figure visible', async ($, on) => {
+  engine(on, { ...FREE, status: BASIS_STATUS })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await runPanel($ as never)
+  const pane = await paneOf($)
+  const texts = await pane.findAll({ type: 'Text' })
+  expect(texts.map(t => t.text)).toContain(BASIS_ROW)
+  const note = texts.find(t => t.text === 'Sonnet 5.5, caching assumed · uncached Opus list $9.60 today')
+  expect(note?.props).toMatchObject({ dimColor: true, size: 'caption' })
+})
+
+test('free band: the saved row only, no caption', async ($, on) => {
+  engine(on, { ...FREE, status: BASIS_STATUS })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await runPanel($ as never)
+  const texts = (await (await mountBand($ as never, 'mobile')).findAll({ type: 'Text' })).map(t => t.text ?? '')
+  expect(texts).toContain(BASIS_ROW)
+  expect(texts.some(t => t.includes('uncached Opus list'))).toBe(false)
+})
+
+test('a cloud session shows no caption, whatever the status says', async ($, on) => {
+  engine(on, { ...FREE, status: BASIS_STATUS, env: { ANTHROPIC_BASE_URL: 'https://api.anthropic.com' },
+    session: { ...SESSION, session_kind: 'cloud', session_saved_usd: null } })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await runPanel($ as never)
+  expect((await textsOf(await paneOf($))).some(t => t.includes('uncached Opus list'))).toBe(false)
+})
