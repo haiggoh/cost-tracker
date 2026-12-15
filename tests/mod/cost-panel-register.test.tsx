@@ -47,19 +47,31 @@ const result = (exitCode: number, stdout = '') => ({
 })
 
 // The fake engine: answers the CLI and ui calls, records what the mod asked.
-const engine = (on: On, o: { binExists?: boolean; status?: object } = {}) => {
+// `range --days N --fast --json` answers: a value per window unless a test says otherwise
+const NOW_S = 1765800000
+const rangeValue = (n: number) => ({
+  contract: 1, n, generated_at: NOW_S, cap_usd: 80, total_usd: n * 10, avg_usd: 10, peak_day: '2026-12-15',
+  days: Array.from({ length: n }, (_, i) => ({
+    day: new Date((NOW_S - (n - 1 - i) * 86400) * 1000).toISOString().slice(0, 10), usd: 10,
+    source: i < n - 3 ? 'estimate' : 'gateway',
+  })),
+})
+const engine = (on: On, o: { binExists?: boolean; status?: object; range?: (n: number) => object } = {}) => {
   const binExists = o.binExists ?? true
   const status = o.status ?? STATUS
+  const range = o.range ?? rangeValue
   const rec = {
     runs: [] as string[][],
     opens: [] as Record<string, unknown>[],
     panes: [] as { id: string; title: string }[],
+    clock: mock.clock(on, { now: NOW_S * 1000 }),
   }
   on('process.run', (_, e) => {
     rec.runs.push(e.argv)
     const isBin = e.argv.some(a => a.includes('/bin/'))
     if (e.argv.some(a => a.endsWith('cost-tracker'))) {
       if (isBin && !binExists) return result(EXIT2)
+      if (e.argv.includes('range')) return result(EXIT0, JSON.stringify(range(Number(e.argv[e.argv.indexOf('--days') + 1]))))
       return result(EXIT0, JSON.stringify(e.argv.includes('session-info') ? SESSION : status))
     }
     return result(EXIT1, 'unknown')
@@ -78,7 +90,6 @@ const engine = (on: On, o: { binExists?: boolean; status?: object } = {}) => {
   on('ui.panes', () => ({ value: rec.panes.map(p => ({ ...p })) }) as never)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.attach', (_, e) => ({ clientId: e.clientId }))
-  mock.clock(on)
   return rec
 }
 
@@ -307,7 +318,8 @@ test('pane: a title-size header with the mark, the key sections, and the gateway
   await runPanel($ as never)
   const texts = await ((await renderPane($ as never)) as Mounted).findAll({ type: 'Text' })
   const byText = (t: string) => texts.find(x => x.text === t)
-  expect(byText('💸 Cost')?.props).toMatchObject({ size: 'title', weight: 'bold' })
+  expect(byText('💸 Cost Tracker')?.props).toMatchObject({ size: 'title', weight: 'bold' }) // the full name (0.36.0)
+  expect(texts.some(t => t.text === '💸 Cost')).toBe(false)
   expect(byText('THIS KEY')?.props).toMatchObject({ size: 'caption' })
   expect(byText('OTHER KEYS TODAY')).toBeDefined()
   expect(texts.some(t => t.text === '$42.00/$80')).toBe(true) // the gateway sum, two known caps summed
@@ -322,4 +334,88 @@ test('/cost-panel answers with { text } on open and on close', async ($, on) => 
   expect(opened.text).toMatch(/opened/)
   const closed = await runPanel($ as never)
   expect(closed.text).toMatch(/closed/)
+})
+
+// --- Today / 7 days / 30 days (0.36.0, user 2026-12-15) -------------------------------------------
+const paneOf = async ($: unknown) => (await renderPane($ as never)) as Mounted & { redraw: () => Promise<void> }
+const textsOf = async (m: Mounted) => (await m.findAll({ type: 'Text' })).map(t => t.text ?? '')
+// a day row leads with its UTC MM-DD (a meter draws its label and figure as one text on a terminal)
+const dayRows = (ts: string[]) => ts.filter(t => /^\d\d-\d\d( |$)/.test(t))
+const press = async (m: Mounted & { redraw: () => Promise<void> }, key: string, clock: { settle: () => Promise<void> }) => {
+  await m.press({ key })
+  await clock.settle()
+  await m.redraw()
+}
+
+test('window buttons: Today, 7 days, 30 days; 7 days draws LAST 7 DAYS and one row per day', async ($, on) => {
+  const rec = engine(on, { status: TWO_KEYS })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await runPanel($ as never)
+  const pane = await paneOf($)
+  const buttons = await pane.findAll({ type: 'Button' })
+  expect(buttons.map(b => b.props?.label)).toEqual(expect.arrayContaining(['Today', '7 days', '30 days']))
+  await press(pane, 'win-7', rec.clock)
+  const seven = await textsOf(pane)
+  expect(seven).toContain('LAST 7 DAYS')
+  expect(dayRows(seven)).toHaveLength(7)
+  expect(seven).not.toContain('THIS KEY')
+  expect(seven).toContain('average $10.00/day · peak 12-15')
+  const runs = rec.runs.filter(a => a.includes('range'))
+  expect(runs.length).toBeGreaterThan(0)
+  expect(runs[0]?.slice(-5)).toEqual(['range', '--days', '7', '--fast', '--json'])
+  await press(pane, 'win-30', rec.clock)
+  expect(dayRows(await textsOf(pane))).toHaveLength(30)
+  await press(pane, 'win-today', rec.clock)
+  const today = await textsOf(pane)
+  expect(today).toContain('THIS KEY')
+  expect(today).not.toContain('LAST 7 DAYS')
+})
+
+test('range rows: an estimate day says est., a gateway day does not', async ($, on) => {
+  const rec = engine(on, { status: TWO_KEYS })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await runPanel($ as never)
+  const pane = await paneOf($)
+  await press(pane, 'win-7', rec.clock)
+  expect((await textsOf(pane)).filter(t => t === 'est.')).toHaveLength(4) // 7 days, the last 3 kept by the gateway
+})
+
+test('pending draws a loading line where the rows go', async ($, on) => {
+  const rec = engine(on, { status: TWO_KEYS, range: n => ({ contract: 1, n, pending: true, since: NOW_S }) })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await runPanel($ as never)
+  const pane = await paneOf($)
+  await press(pane, 'win-7', rec.clock)
+  const ts = await textsOf(pane)
+  expect(ts).toContain('LAST 7 DAYS')
+  expect(ts.some(t => /building the 7-day view/.test(t))).toBe(true)
+  expect(dayRows(ts)).toHaveLength(0)
+  expect((await pane.findAll({ type: 'Button' })).some(b => b.props?.key === 'range-retry')).toBe(false)
+})
+
+test('pending older than 600 s draws an error line with Refresh, which reads the range again', async ($, on) => {
+  const rec = engine(on, { status: TWO_KEYS, range: n => ({ contract: 1, n, pending: true, since: NOW_S }) })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await runPanel($ as never)
+  const pane = await paneOf($)
+  await press(pane, 'win-7', rec.clock)
+  await rec.clock.advance(601_000)
+  await pane.redraw()
+  const ts = await textsOf(pane)
+  expect(ts.some(t => /did not finish/.test(t))).toBe(true)
+  expect(ts.some(t => /building the 7-day view/.test(t))).toBe(false)
+  const before = rec.runs.filter(a => a.includes('range')).length
+  await press(pane, 'range-retry', rec.clock)
+  expect(rec.runs.filter(a => a.includes('range')).length).toBeGreaterThan(before)
+})
+
+test('the window survives a redraw; no state write is denied while drawing', async ($, on) => {
+  const rec = engine(on, { status: TWO_KEYS })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await runPanel($ as never)
+  const pane = await paneOf($)
+  await press(pane, 'win-30', rec.clock)
+  await rec.clock.advance(60_000)
+  await pane.redraw()
+  expect(dayRows(await textsOf(pane))).toHaveLength(30)
 })

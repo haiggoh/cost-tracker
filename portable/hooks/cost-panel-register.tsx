@@ -6,9 +6,11 @@
 import { atom, read, update } from 'claude-code'
 import type { ElementTable, EngineInterface, Register, RenderChildren } from 'claude-code'
 import {
-  CLI_RUNNER, capText, costModel, glanceRow, HALF_CENT, parseSessionInfo, parseStatusline, resetLabel,
-  SESSION_INFO_ARGV, sessionRows, STATUSLINE_ARGV, usd, VERDICT_TEXT,
-  type CapState, type CostModel, type KeyLine, type Reply, type SessionInfo,
+  CLI_RUNNER, capText, costModel, glanceRow, HALF_CENT, NEAR_CAP, parseRange, parseSessionInfo, parseStatusline,
+  PRODUCT_TITLE, rangeArgv, rangeModel, rangeStuck, resetLabel, SESSION_INFO_ARGV, sessionRows, STATUSLINE_ARGV,
+  usd, VERDICT_TEXT,
+  type CapState, type CostModel, type KeyLine, type RangeReply, type RangeRow, type RangeWindow, type Reply,
+  type SessionInfo,
 } from './cost-panel-view'
 
 const PANE = 'cost-panel'
@@ -29,6 +31,16 @@ const METER_GAPS = 2 // one cell between the label, the bar and the figure
 const snap = atom({ plugin: 'cost-tracker', key: 'cost-panel-snapshot' } as const, null as Reply | null)
 const refreshing = atom({ plugin: 'cost-tracker', key: 'cost-panel-refreshing' } as const, false)
 const lastRefresh = atom({ plugin: 'cost-tracker', key: 'cost-panel-last-refresh' } as const, 0)
+type PaneWindow = 'today' | '7' | '30'
+const paneWindow = atom({ plugin: 'cost-tracker', key: 'cost-panel-window' } as const, 'today' as PaneWindow)
+const range7 = atom({ plugin: 'cost-tracker', key: 'cost-panel-range-7' } as const, null as RangeReply | null)
+const range30 = atom({ plugin: 'cost-tracker', key: 'cost-panel-range-30' } as const, null as RangeReply | null)
+const rangeAt = atom({ plugin: 'cost-tracker', key: 'cost-panel-range-at' } as const, 0)
+const rangeBusy = atom({ plugin: 'cost-tracker', key: 'cost-panel-range-busy' } as const, false)
+const WINDOWS: readonly { id: PaneWindow; label: string }[] = [
+  { id: 'today', label: 'Today' }, { id: '7', label: '7 days' }, { id: '30', label: '30 days' },
+]
+const RANGE_POLL_MS = 5_000 // while a rebuild is pending: re-read the cache at most this often
 
 // The CLI lives in bin/ (marketplace layout) or scripts/ (portable layout): first one that exits 0.
 const runCli = async ($: EngineInterface, argv: readonly string[]): Promise<string | null> => {
@@ -84,10 +96,53 @@ const togglePane = async ($: EngineInterface): Promise<string> => {
     : 'cost panel opened beside the conversation'
 }
 
+// at most every REFRESH_MS and only while something draws; never a standing poller
+const refreshDue = async ($: EngineInterface): Promise<boolean> =>
+  !(await read($, refreshing)) && Date.now() - (await read($, lastRefresh)) > REFRESH_MS
+
 const refreshSoon = async ($: EngineInterface) => {
-  // at most every REFRESH_MS and only while something draws; never a standing poller
-  if (!(await read($, refreshing)) && Date.now() - (await read($, lastRefresh)) > REFRESH_MS) void refresh($)
+  if (await refreshDue($)) void refresh($)
 }
+
+const readRange = async ($: EngineInterface, n: RangeWindow): Promise<RangeReply | null> =>
+  n === 7 ? read($, range7) : read($, range30)
+
+/** One `range --fast` read (a cache read: the CLI never computes on it), one in flight at most. */
+const loadRange = async ($: EngineInterface, n: RangeWindow) => {
+  if (await read($, rangeBusy)) return
+  await update($, rangeBusy, () => true)
+  try {
+    const at = await $.clock.now()
+    await update($, rangeAt, () => at)
+    const out = await runCli($, rangeArgv(n))
+    const reply: RangeReply = out === null
+      ? { data: null, pending: false, error: 'cost-tracker range failed — run it in a shell to see why' }
+      : parseRange(out)
+    if (n === 7) await update($, range7, () => reply)
+    else await update($, range30, () => reply)
+  } finally {
+    await update($, rangeBusy, () => false)
+  }
+}
+
+/** Whether the shown window's cache is worth reading again: never read, a rebuild pending (every
+ *  RANGE_POLL_MS, until it is stuck: then only Refresh), or a value older than REFRESH_MS (the CLI
+ *  rebuilds a stale slot in the background; this read is how its result reaches the screen). */
+const rangeDue = async ($: EngineInterface, reply: RangeReply | null, nowMs: number): Promise<boolean> => {
+  if (await read($, rangeBusy)) return false
+  if (reply === null) return true
+  const age = nowMs - (await read($, rangeAt))
+  if (!reply.pending) return age > REFRESH_MS
+  return reply.since !== undefined && !rangeStuck(reply.since, nowMs / MS_PER_S) && age > RANGE_POLL_MS
+}
+
+const selectWindow = async ($: EngineInterface, w: PaneWindow) => {
+  await update($, paneWindow, () => w)
+  if (w !== 'today') await loadRange($, Number(w) as RangeWindow)
+}
+
+/** A day's meter against the summed caps, coloured as the key meters; its figure always beside it. */
+const dayState = (frac: number): CapState => (frac >= 1 ? 'reached' : frac >= NEAR_CAP ? 'near' : 'ok')
 
 /** One key: its meter (the native control draws the name and the figures beside the bar), then the
  *  verdict word and the floor's notes. The meter's colour always comes with text (color-not-only). */
@@ -109,6 +164,22 @@ const keyCells = (ui: ElementTable, k: KeyLine, inUse: boolean) => {
     verdict && k.state && <Text key={`${k.id}-verdict`} bold color={VERDICT_COLOR[k.state]}>{verdict}</Text>,
     k.est > HALF_CENT && <Text key={`${k.id}-est`} dimColor size="caption">≈{usd(k.est)} est.</Text>,
     k.inferred > 0 && <Text key={`${k.id}-inf`} dimColor size="caption">≈{usd(k.inferred)} inferred</Text>,
+  ]
+}
+
+const dayCells = (ui: ElementTable, r: RangeRow) => {
+  const { Box, Progress, Text } = ui
+  const figure = usd(r.usd)
+  return [
+    r.frac === null
+      ? <Text key={`${r.label}-label`} tabular>{r.label}</Text>
+      : (
+        <Box key={`${r.label}-meter`} width={METER_COLS + r.label.length + figure.length + METER_GAPS}>
+          <Progress label={r.label} value={r.usd} max={r.usd / r.frac} valueText={figure} color={METER_COLOR[dayState(r.frac)]} />
+        </Box>
+      ),
+    r.frac === null && <Text key={`${r.label}-usd`} tabular>{figure}</Text>,
+    r.source === 'estimate' && <Text key={`${r.label}-est`} dimColor size="caption">est.</Text>,
   ]
 }
 
@@ -204,9 +275,16 @@ export const register: Register = (on) => {
     const { Box, Button, Text } = ui
     const reply = (await read($, snap)) ?? { data: null, error: 'loading…' }
     const updated = await read($, lastRefresh)
-    // LAST await of the draw: the refresh it may start writes state, and a write while ui.render
-    // is still dispatching is denied (drawing is pure) — so nothing below may await
-    await refreshSoon($)
+    const shown = await read($, paneWindow)
+    const n = shown === 'today' ? null : (Number(shown) as RangeWindow)
+    const rr = n === null ? null : await readRange($, n)
+    const nowMs = await $.clock.now()
+    // the LAST awaits of the draw: what they start writes state, and a write while ui.render is still
+    // dispatching is denied (drawing is pure) — so they only decide, and the work starts unawaited
+    const todayDue = await refreshDue($)
+    const rangeIsDue = n !== null && (await rangeDue($, rr, nowMs))
+    if (todayDue) void refresh($)
+    if (n !== null && rangeIsDue) void loadRange($, n)
     // A desktop widget is a glance: clicks may not reach it, so no refresh button.
     if (e.props.placement === 'widget') {
       return <Text dimColor>{glanceRow(reply)}</Text>
@@ -228,7 +306,30 @@ export const register: Register = (on) => {
         <Text tabular>{usd(m.unattributed)}</Text>
       </Box>
     )
-    const body = m.kind === 'keys'
+    const rangeBody = (w: RangeWindow) => {
+      const title = `LAST ${w} DAYS`
+      if (rr === null || rr.pending) {
+        const stuck = rr?.since !== undefined && rangeStuck(rr.since, nowMs / MS_PER_S)
+        return [section('range', title, [stuck
+          ? (
+            <Box key="range-stuck" flexDirection="row" alignItems="center" gap={2}>
+              <Text color="error">the {w}-day view did not finish building</Text>
+              <Button key="range-retry" label="Refresh" onPress={() => void loadRange($, w)} />
+            </Box>
+          )
+          : <Text key="range-loading" dimColor>building the {w}-day view…</Text>])]
+      }
+      if (rr.data === null) return [section('range', title, [<Text key="range-error" color="error">{rr.error}</Text>])]
+      const r = rangeModel(rr.data)
+      return [
+        section('range', title, r.rows.map(row => (
+          <Box key={`d-${row.label}`} flexDirection="row" alignItems="center" gap={2}>{dayCells(ui, row)}</Box>
+        ))),
+        <Text key="range-rule" dimColor wrap="clip">{RULE}</Text>,
+        <Text key="range-sum" dimColor>{`average ${usd(r.avg)}/day · peak ${r.peak}`}</Text>,
+      ]
+    }
+    const body = n !== null ? rangeBody(n) : m.kind === 'keys'
       ? [
         section('this-key', 'THIS KEY', [m.current ? keyRow(m.current, true) : <Text key="unknown" dimColor>key unknown</Text>]),
         (m.others.length > 0 || unattributed) &&
@@ -240,11 +341,19 @@ export const register: Register = (on) => {
     return (
       <Box flexDirection="column" gap={1}>
         <Box key="header" flexDirection="row" alignItems="center" gap={2}>
-          <Text size="title" weight="bold">💸 Cost</Text>
+          <Text size="title" weight="bold">{PRODUCT_TITLE}</Text>
           <Box flexGrow={1} />
           {typeof updated === 'number' && updated > 0 &&
             <Text dimColor size="caption">updated {resetLabel(updated / MS_PER_S)}</Text>}
           <Button key="cost-refresh" plain label="Refresh" onPress={() => void refresh($)} />
+        </Box>
+        {/* the shown window is the one solid button; `plain={false}` empties the whole draw (measured), so
+            plain is passed only as true */}
+        <Box key="windows" flexDirection="row" gap={1}>
+          {WINDOWS.map(w => (
+            <Button key={`win-${w.id}`} plain={w.id !== shown ? true : undefined} label={w.label}
+              onPress={() => void selectWindow($, w.id)} />
+          ))}
         </Box>
         {reply.session && (
           <Box key="session" flexDirection="column">

@@ -11,10 +11,56 @@ export const CLI_RUNNER = "sh";
 /** argv after the cost-tracker entry point; the mod and the spawn-seam test both use it. */
 export const STATUSLINE_ARGV = ["statusline", "--fast", "--json"] as const;
 
-import type { KeyCap, KeyRefusal, Reply, SessionInfo, Statusline } from "../types";
+import type { KeyCap, KeyRefusal, Range, RangeDay, RangeReply, Reply, SessionInfo, Statusline } from "../types";
 // the snapshot types live in the $.state contract (types/index.d.ts, which must be self-contained);
 // re-exported so the register module and the tests keep importing them from here
-export type { KeyCap, KeyRefusal, Reply, SessionInfo, Statusline };
+export type { KeyCap, KeyRefusal, Range, RangeDay, RangeReply, Reply, SessionInfo, Statusline };
+
+/** The pane's header — the same name the interactive menu opens with (bin/cost_tracker_menu.py TITLE;
+ *  a node test holds the two equal). */
+export const PRODUCT_TITLE = "💸 Cost Tracker";
+
+/** The day windows the pane offers besides today; the CLI accepts exactly these (`range --days`). */
+export const RANGE_WINDOWS = [7, 30] as const;
+export type RangeWindow = (typeof RANGE_WINDOWS)[number];
+
+/** argv after the cost-tracker entry point: the cache read, which never computes. */
+export const rangeArgv = (n: RangeWindow): readonly string[] => ["range", "--days", String(n), "--fast", "--json"];
+
+/** A rebuild pending longer than this is reported as stuck — the CLI's RANGE_LOCK_S, after which a
+ *  Refresh really starts a new one. */
+export const RANGE_STUCK_S = 600;
+export const rangeStuck = (sinceS: number, nowS: number): boolean => nowS - sinceS > RANGE_STUCK_S;
+
+/** range stdout -> RangeReply. Anything that is not contract 1 is an error, never zeros. */
+export function parseRange(stdout: string): RangeReply {
+  try {
+    const d = JSON.parse(stdout) as Partial<Range> & { pending?: boolean; since?: number };
+    if (d?.contract === 1 && d.pending === true && typeof d.since === "number") {
+      return { data: null, pending: true, since: d.since };
+    }
+    if (d?.contract === 1 && Array.isArray(d.days)) return { data: d as Range, pending: false };
+  } catch {
+    // fall through to the shared error
+  }
+  return { data: null, pending: false, error: "range output unreadable — run: cost-tracker range --days 7 --json" };
+}
+
+export interface RangeRow { label: string; usd: number; frac: number | null; source: RangeDay["source"] }
+
+/** UTC MM-DD, sliced from the ISO day: never through Date, which would read it in local time. */
+const mmdd = (day: string): string => day.slice("YYYY-".length, "YYYY-MM-DD".length);
+
+/** The range view's rows and summary; frac is each day against the summed caps, null without them. */
+export function rangeModel(r: Range): { rows: RangeRow[]; total: number; avg: number; peak: string } {
+  const cap = r.cap_usd;
+  return {
+    rows: r.days.map(d => ({ label: mmdd(d.day), usd: d.usd, frac: cap ? d.usd / cap : null, source: d.source })),
+    total: r.total_usd,
+    avg: r.avg_usd,
+    peak: r.peak_day ? mmdd(r.peak_day) : "",
+  };
+}
 
 /** argv after the cost-tracker entry point; the mod appends `--session <id>`. */
 export const SESSION_INFO_ARGV = ["session-info", "--json"] as const;

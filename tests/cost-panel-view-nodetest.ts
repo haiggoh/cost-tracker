@@ -10,8 +10,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  CLI_RUNNER, costModel, glanceRow, headRow, NEAR_CAP, panelRows, parseSessionInfo, parseStatusline, resetLabel, SESSION_INFO_ARGV, STATUSLINE_ARGV,
-  type SessionInfo, type Statusline,
+  CLI_RUNNER, costModel, glanceRow, headRow, NEAR_CAP, panelRows, parseRange, parseSessionInfo, parseStatusline,
+  PRODUCT_TITLE, RANGE_STUCK_S, RANGE_WINDOWS, rangeArgv, rangeModel, rangeStuck, resetLabel, SESSION_INFO_ARGV,
+  STATUSLINE_ARGV, type Range, type SessionInfo, type Statusline,
 } from "../hooks/cost-panel-view.ts";
 
 const base: Statusline = {
@@ -316,4 +317,72 @@ test("costModel: error and windows kinds carry their own text, no key lines", ()
   const w = costModel({ data: { ...base, by_key: {}, by_key_inferred: {}, key_caps: {}, statusline_segment: "$1.00" } });
   assert.equal(w.kind, "windows");
   assert.equal(w.current, null);
+});
+
+// --- the 7 / 30 day view (0.36.0) -------------------------------------------------------------
+const repo = join(dirname(fileURLToPath(import.meta.url)), "..");
+const yearEnd: Range = {
+  contract: 1, n: 7, generated_at: 1767225600, cap_usd: 80,
+  days: [
+    { day: "2026-12-30", usd: 20, source: "estimate" },
+    { day: "2026-12-31", usd: 60, source: "gateway" },
+  ],
+  total_usd: 80, avg_usd: 40, peak_day: "2026-12-31",
+};
+
+test("title parity: the panel header and the menu title are one name", () => {
+  const m = /^TITLE = "(.+)"$/m.exec(readFileSync(join(repo, "bin", "cost_tracker_menu.py"), "utf8"));
+  assert.ok(m, "bin/cost_tracker_menu.py has no module-level TITLE");
+  assert.equal(PRODUCT_TITLE, m[1]);
+  assert.equal(PRODUCT_TITLE, "💸 Cost Tracker");
+});
+
+test("rangeModel: labels are UTC MM-DD, frac against the summed cap, null without a cap", () => {
+  const tz = process.env.TZ;
+  process.env.TZ = "America/Los_Angeles"; // UTC midnight is the previous evening here
+  try {
+    const m = rangeModel(yearEnd);
+    assert.deepEqual(m.rows.map(r => r.label), ["12-30", "12-31"]);
+    assert.deepEqual(m.rows.map(r => r.frac), [0.25, 0.75]);
+    assert.deepEqual(m.rows.map(r => r.source), ["estimate", "gateway"]);
+    assert.deepEqual([m.total, m.avg, m.peak], [80, 40, "12-31"]);
+    assert.deepEqual(rangeModel({ ...yearEnd, cap_usd: null }).rows.map(r => r.frac), [null, null]);
+  } finally {
+    if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz;
+  }
+});
+
+test("parseRange: a value, a pending shape, anything else an error (never zeros)", () => {
+  assert.deepEqual(parseRange(JSON.stringify(yearEnd)), { data: yearEnd, pending: false });
+  assert.deepEqual(parseRange(JSON.stringify({ contract: 1, n: 30, pending: true, since: 1765800000 })),
+    { data: null, pending: true, since: 1765800000 });
+  for (const bad of ["", "nope", JSON.stringify({ contract: 2, days: [] }), JSON.stringify({ contract: 1 })]) {
+    const r = parseRange(bad);
+    assert.equal(r.data, null);
+    assert.equal(r.pending, false);
+    assert.match(r.error ?? "", /range/);
+  }
+});
+
+test("rangeStuck: a pending reply is stuck only past RANGE_STUCK_S", () => {
+  assert.equal(RANGE_STUCK_S, 600); // the CLI's RANGE_LOCK_S: past it, a Refresh truly respawns
+  assert.equal(rangeStuck(1000, 1000 + RANGE_STUCK_S), false);
+  assert.equal(rangeStuck(1000, 1000 + RANGE_STUCK_S + 1), true);
+});
+
+test("spawn seam: the real range CLI, given the mod's exact argv, yields a parseable reply", () => {
+  assert.deepEqual([...RANGE_WINDOWS], [7, 30]);
+  for (const n of RANGE_WINDOWS) {
+    assert.deepEqual([...rangeArgv(n)], ["range", "--days", String(n), "--fast", "--json"]);
+    const home = mkdtempSync(join(tmpdir(), "ct-range-"));
+    const ran = spawnSync(CLI_RUNNER, [join(repo, "bin", "cost-tracker"), ...rangeArgv(n)], {
+      input: "",
+      encoding: "utf8",
+      env: { PATH: process.env.PATH ?? "", HOME: home, COST_TRACKER_TODAY: "2026-12-15", COST_TRACKER_NO_SPAWN: "1" },
+    });
+    assert.equal(ran.status, 0, ran.stderr);
+    const r = parseRange(ran.stdout);
+    assert.equal(r.error, undefined, ran.stdout.slice(0, 200));
+    assert.equal(r.pending, true); // a cold cache: --fast never computes
+  }
 });

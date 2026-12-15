@@ -38,12 +38,17 @@ def available(stream_in=None, stream_out=None, env=None):
         return False
 
 
+# The product name, shared with the cost panel's header (hooks/cost-panel-view.ts PRODUCT_TITLE;
+# tests/cost-panel-view-nodetest.ts holds the two equal).
+TITLE = "💸 Cost Tracker"
+
+
 def print_header():
     """The branded block that opens the menu — the 💸 mark leads it the same way it leads the
     credit moments (2026-10-28 branding spec). Pinned verbatim by tests/test_cost_tracker_menu.py;
     a rewording fails that test."""
     print()
-    print("💸 Cost Tracker")
+    print(TITLE)
     print("   Today's spend, the cap, and how this session connects — one place for the money questions")
     print("=" * 72)
 

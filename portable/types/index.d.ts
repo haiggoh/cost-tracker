@@ -1,4 +1,4 @@
-// The cost panel's $.state contract: the three values hooks/cost-panel-register.tsx keeps for
+// The cost panel's $.state contract: the values hooks/cost-panel-register.tsx keeps for
 // the session (claude plugin validate holds every $.state key the module names to it).
 // Self-contained by rule: the value types are written here, and hooks/cost-panel-view.ts imports them.
 
@@ -63,6 +63,31 @@ export interface SessionInfo {
   source: string;
 }
 
+/** One UTC day of `cost-tracker range`: the gateway's kept record where there is one, else ledger + estimate. */
+export interface RangeDay { day: string; usd: number; source: "gateway" | "estimate" }
+
+/** `cost-tracker range --days N --json`, contract 1. */
+export interface Range {
+  contract: 1;
+  n: number;
+  /** epoch s */
+  generated_at: number;
+  days: RangeDay[];
+  /** the known keys' caps summed; null with fewer than two keys */
+  cap_usd: number | null;
+  total_usd: number;
+  avg_usd: number;
+  peak_day: string | null;
+}
+
+/** What the pane keeps per window: a value, a rebuild under way since `since` (epoch s), or an error. */
+export interface RangeReply {
+  data: Range | null;
+  pending: boolean;
+  since?: number;
+  error?: string;
+}
+
 export interface Reply {
   data: Statusline | null;
   error?: string;
@@ -79,6 +104,14 @@ declare module 'claude-code' {
       'cost-panel-refreshing': boolean
       /** epoch ms of the last refresh start, 0 before the first */
       'cost-panel-last-refresh': number
+      /** which view the pane draws: today's keys, or the last 7 / 30 days (0.36.0) */
+      'cost-panel-window': 'today' | '7' | '30'
+      /** the last `range --days N --fast --json` read per window; null before the first */
+      'cost-panel-range-7': RangeReply | null
+      'cost-panel-range-30': RangeReply | null
+      /** $.clock ms of the last range read start, 0 before the first; true while one runs */
+      'cost-panel-range-at': number
+      'cost-panel-range-busy': boolean
     }
   }
 }
