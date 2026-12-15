@@ -113,6 +113,7 @@ def test_results_identical_to_a_cold_run(tmp_path, monkeypatch):
         f.write(json.dumps(_tool_turn("2026-12-11", "13", "msg_bdrk_5", "tu_d")) + "\n")
     assert bt.classifier_calls(paths, "2026-12-11") == (3, 4000)
     bt._clear_scan_memos()
+    assert not bt._PATHS_MEMO and not bt._CLASSIFIER_MEMO      # M1 R5: the clear clears
     cold = {d: bt.classifier_calls(paths, d) for d in DAYS}
     assert cold == {**warm, "2026-12-11": (3, 4000)}
 
@@ -127,3 +128,22 @@ def test_memo_keyed_on_projects_dir(tmp_path, monkeypatch):
     assert sorted(bt.transcript_paths()) == [str(other / "p" / "only.jsonl")]
     monkeypatch.setattr(bt, "PROJECTS_DIR", str(tmp_path / "projects"))
     assert sorted(bt.transcript_paths()) == first
+
+
+def test_warm_days_never_touch_the_file_again(tmp_path, monkeypatch):
+    """M1 R2: counting builtins.open misses a read through pathlib or os.open. This one holds
+    for any read API: once a day has been asked, the files are made unreadable and every other
+    day must still answer from the parse already done (mode 0 keeps mtime and size)."""
+    bt = _load_bt(tmp_path, monkeypatch)
+    _tree(tmp_path)
+    paths = bt.transcript_paths()
+    first = bt.classifier_calls(paths, DAYS[0])
+    for f in paths:
+        pathlib.Path(f).chmod(0)
+    try:
+        later = {d: bt.classifier_calls(paths, d) for d in DAYS}
+    finally:
+        for f in paths:
+            pathlib.Path(f).chmod(0o644)
+    assert first == (0, 0)
+    assert later["2026-12-10"] == (1, 1000) and later["2026-12-11"] == (2, 3000)
