@@ -1378,7 +1378,12 @@ def read_savings_fast():
     log. Staleness is checked rather than assumed: the rollup records the event count it
     was built from, so a log that has grown since means the rollup is behind and the
     honest answer is None (unmeasured), not a stale number presented as current.
+
+    A SET COST_TRACKER_SAVINGS_CMD wins even here: the fast path must not silently drop
+    an explicit override (it would read the rollup instead of the pinned source).
     """
+    if os.environ.get("COST_TRACKER_SAVINGS_CMD"):
+        return read_savings("today")
     d = os.environ.get("LOCAL_AGENTS_LEDGER_DIR") or os.path.expanduser("~/.claude/local-agents")
     rollup, events = os.path.join(d, "rollup.json"), os.path.join(d, "savings.jsonl")
     try:

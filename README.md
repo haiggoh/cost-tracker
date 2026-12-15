@@ -195,7 +195,7 @@ heading **itself**, so the previous version never has to be named by hand:
 It refuses a duplicate version, keeps an `## [Unreleased]` block above the new dated release,
 normalises a `v`-prefixed tag, preserves the file's mode, and `--check` gates a release.
 `--help` writes nothing.
-| `cost-tracker report --phantom-basis opus\|sonnet` | which price the savings axis is quoted at (default `opus`, as recorded). Also `COST_TRACKER_PHANTOM_BASIS` |
+| `cost-tracker report --phantom-basis opus\|sonnet` | which price the savings axis is quoted at (default `sonnet`, 0.38.0; `opus` is the recorded figure). Also `COST_TRACKER_PHANTOM_BASIS` / config `phantom.basis`. The assumed-caching step is separate: `COST_TRACKER_PHANTOM_CACHE=off\|<0..1>` / config `phantom.cache` (default 0.095) — see *The phantom's price* below |
 | `cost-tracker statusline` | `today: cloud $30.12/$40 · local saved $4.80` |
 | `cost-tracker doctor` | quarantined records grouped by (reason, session) + resolved config |
 | `cost-tracker connection [--map-host HOST PROVIDER] [--json]` | how this session connects, and which limit, fee and gap apply |
@@ -250,6 +250,29 @@ lane change — cloud→local, local→cloud, local→cloud-zero — never per r
 
 Capture belongs to `bin/cost-ledger-capture.sh`, the statusline wrapper. The flow is
 one-way: status line → ledger → reports.
+
+### The phantom's price (0.38.0)
+
+The ledger's phantom (field 4, `local_phantom_usd`) is the client's own figure for a free
+session: **what the same tokens would cost at uncached Opus 5.5 list price**. The free lane
+reports no cache reads, so every turn's whole context counts as fresh input (measured
+2026-12-15 over 90 December free sessions: the recorded figure is 1.03× a re-price from the
+raw token counts, and 1 of the 90 reports any cache read; no message is counted twice). Real
+agentic runs re-send a growing context and read it back from the cache at a twentieth of the
+input price, so that figure overstates what the work would have cost by about ten times.
+
+What is *shown* (status line, panel, `range`, `session-info`, `report`) is the stored figure
+× the **phantom basis**: Sonnet 5.5 (×0.5, exact: its prices are half of Opus 5.5's) × an
+assumed caching share of **0.095**, the median over those 90 sessions of what a run that cached
+(full price only for what each turn adds to the context, the rest read from the cache) costs
+against the uncached figure (middle half 0.08–0.12; 0.126 for sessions of 10–60 turns, 0.074 for
+200+). It is a flat factor, so a single session can sit about a third off it. Nothing in the
+ledger is rewritten; `report` still prints the recorded figure ("recorded on the Opus 5.5
+basis: $X"), and the pane adds a dim line with the uncached list figure.
+
+To see the recorded figure everywhere: `COST_TRACKER_PHANTOM_BASIS=opus
+COST_TRACKER_PHANTOM_CACHE=off` (or `phantom.basis` / `phantom.cache` in the config). A cache
+value outside `off` or (0, 1] is ignored with one line on stderr naming it.
 
 ## Honesty rules it enforces
 

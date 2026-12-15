@@ -369,7 +369,7 @@ UNPINNED = {"COST_TRACKER_PHANTOM_BASIS": None, "COST_TRACKER_PHANTOM_CACHE": No
 
 def test_saved_is_scaled_by_the_default_phantom_basis_once(tmp_path):
     d = _info(tmp_path, "--base-url", "http://localhost:4150", env_extra=UNPINNED)
-    assert d["session_saved_usd"] == pytest.approx(12.5 * 0.5 * 0.095, abs=1e-4)   # 0.5938
+    assert d["session_saved_usd"] == 0.5938          # 12.5 x 0.0475 = 0.59375, rounded to 4 places
     assert d["session_usd"] == 12.5          # the transcript's own figure is never rescaled
 
 
@@ -378,6 +378,11 @@ def test_saved_follows_the_configured_basis(tmp_path, basis, cache, factor):
     env = {"COST_TRACKER_PHANTOM_BASIS": basis, "COST_TRACKER_PHANTOM_CACHE": cache}
     d = _info(tmp_path, "--base-url", "http://localhost:8000", env_extra=env)
     assert d["session_saved_usd"] == pytest.approx(12.5 * factor, abs=1e-4)
+
+
+def test_a_zero_cost_is_a_measured_zero_not_a_gap(tmp_path):
+    d = _info(tmp_path, "--base-url", "http://localhost:4150", cost=0.0, env_extra=UNPINNED)
+    assert d["session_saved_usd"] == 0.0 and d["session_saved_usd"] is not None
 
 
 def test_a_missing_cost_stays_null_under_any_basis(tmp_path):

@@ -392,6 +392,36 @@ ZERO="$(printf '%s' "$FPAY" | env -u COST_TRACKER_PHANTOM_BASIS -u COST_TRACKER_
     ANTHROPIC_BASE_URL=http://localhost:8000 sh "$RENDER" 2>/dev/null | sed $'s/\033\[[0-9;]*m//g')"
 has "nothing saved today reads \$0.00 on both figures" "$(spend_line "$ZERO")" 'saved $0.00 · today: $0.00 saved'
 hasnt "…and never a dash for a figure"                "$(spend_line "$ZERO")" '$-'
+# Dispatch savings are part of today's figure at the same basis (the first draft summed only the phantom):
+# (120 + 80 phantom + 40 dispatched) x 0.0475 = 11.40; the session figure stays 120 x 0.0475
+printf '%s 0 0 120\n' "$FTODAY" > "$FLED/sess-x"
+printf '%s 0 0 80\n'  "$FTODAY" > "$FLED/sess-y"
+SAVSTUB="$FTMP/savings-stub.sh"
+printf '#!/bin/sh\necho %s\n' "'{\"saved_usd\": 40.0, \"events\": 1}'" > "$SAVSTUB"; chmod +x "$SAVSTUB"
+DISP="$(printf '%s' "$FPAY" | env -u COST_TRACKER_PHANTOM_BASIS -u COST_TRACKER_PHANTOM_CACHE \
+    COST_TRACKER_STATUSLINE=1 COST_TRACKER_LEDGER_DIR="$FLED" COST_TRACKER_HISTORY="$FTMP/none.log" \
+    COST_TRACKER_SAVINGS_CMD="$SAVSTUB" ANTHROPIC_BASE_URL=http://localhost:8000 sh "$RENDER" 2>/dev/null | sed $'s/\033\[[0-9;]*m//g')"
+has "today includes the dispatch savings at the basis ((200+40) x 0.0475)" "$(spend_line "$DISP")" '$11.40 saved'
+has "…and the session figure is its own phantom at the basis"              "$(spend_line "$DISP")" 'saved $5.70'
+printf '%s 0 0 99.0\n' "$FTODAY" > "$FLED/sess-x"
+printf '%s 0 0 7.5\n'  "$FTODAY" > "$FLED/sess-y"
+
+# An OLDER cost-tracker (no phantom_factor in its JSON) next to this renderer: the stored figures,
+# x1, taken from the stored fields: the branch a half-updated install runs for the first time in production.
+OLDBIN="$FTMP/oldbin"; mkdir -p "$OLDBIN"
+cp "$HERE/../bin/statusline-render.sh" "$HERE/../bin/ct-python.sh" "$OLDBIN/"
+printf '%s\n' 'import json,sys' \
+  'print(json.dumps({"local_saved_usd": 40.0, "local_phantom_usd": 200.0, "local_saved_basis_usd": 1.0, "local_phantom_basis_usd": 1.0}))' \
+  > "$OLDBIN/cost-tracker.py"
+chmod +x "$OLDBIN/cost-tracker.py"   # the real CLI is executable; the renderer guards on -x
+printf '%s 0 0 120\n' "$FTODAY" > "$FLED/sess-x"
+OLDOUT="$(printf '%s' "$FPAY" | env -u COST_TRACKER_PHANTOM_BASIS -u COST_TRACKER_PHANTOM_CACHE \
+    COST_TRACKER_STATUSLINE=1 COST_TRACKER_LEDGER_DIR="$FLED" COST_TRACKER_HISTORY="$FTMP/none.log" \
+    ANTHROPIC_BASE_URL=http://localhost:8000 sh "$OLDBIN/statusline-render.sh" 2>&1 | sed $'s/\033\[[0-9;]*m//g')"
+has "an older CLI without the factor: today is its STORED fields (240), not its basis fields" "$(spend_line "$OLDOUT")" '$240.00 saved'
+has "…and the session figure is stored x1"                                                   "$(spend_line "$OLDOUT")" 'saved $120.00'
+hasnt "…without a shell error"                                                              "$OLDOUT" "Traceback"
+printf '%s 0 0 99.0\n' "$FTODAY" > "$FLED/sess-x"
 printf '%s 0 0 99.0\n' "$FTODAY" > "$FLED/sess-x"
 printf '%s 0 0 7.5\n'  "$FTODAY" > "$FLED/sess-y"
 
