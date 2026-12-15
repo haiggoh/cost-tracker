@@ -48,7 +48,14 @@ export function parseRange(stdout: string): RangeReply {
   return { data: null, pending: false, error: "range output unreadable — run: cost-tracker range --days 7 --json" };
 }
 
-export interface RangeRow { label: string; usd: number; frac: number | null; source: RangeDay["source"] }
+export interface RangeRow {
+  label: string;
+  usd: number;
+  frac: number | null;
+  source: RangeDay["source"];
+  /** what free sessions saved that day (list $), null when nothing worth a figure */
+  saved: number | null;
+}
 
 /** UTC MM-DD, sliced from the ISO day: never through Date, which would read it in local time. */
 const mmdd = (day: string): string => day.slice("YYYY-".length, "YYYY-MM-DD".length);
@@ -57,7 +64,10 @@ const mmdd = (day: string): string => day.slice("YYYY-".length, "YYYY-MM-DD".len
 export function rangeModel(r: Range): { rows: RangeRow[]; total: number; avg: number; peak: string } {
   const cap = r.cap_usd;
   return {
-    rows: r.days.map(d => ({ label: mmdd(d.day), usd: d.usd, frac: cap ? d.usd / cap : null, source: d.source })),
+    rows: r.days.map(d => ({
+      label: mmdd(d.day), usd: d.usd, frac: cap ? d.usd / cap : null, source: d.source,
+      saved: (d.phantom_usd ?? 0) > HALF_CENT ? d.phantom_usd ?? null : null,
+    })),
     total: r.total_usd,
     avg: r.avg_usd,
     peak: r.peak_day ? mmdd(r.peak_day) : "",
@@ -267,12 +277,47 @@ export function totalText(m: CostModel): string {
   return `today ${usd(m.billed)} all keys${g ? ` · gateway ${usd(g.spend)}${capText(g.cap, g.approx)}${g.asOf}` : ""}`;
 }
 
+// --- a free-lane session (free API proxy or local model): it pays nothing, so the panel says what it
+// SAVED, as the status line does, and the paid keys below are other sessions' spend (0.37.0).
+const FREE_LABELS: Record<string, string> = { free_api: "free api session", local: "local session" };
+
+/** True for the two free lanes; a 0.36.0 payload (no kind), cloud and unknown are paid views. */
+export const isFreeSession = (i: SessionInfo | null | undefined): boolean => (i?.session_kind ?? "") in FREE_LABELS;
+
+/** What the free row says: the lane, this session's saving, today's saving over every free session. */
+export function freeModel(reply: Reply): { label: string; saved: number | null; today: number } {
+  return {
+    label: FREE_LABELS[reply.session?.session_kind ?? ""] ?? "",
+    saved: reply.session?.session_saved_usd ?? null,
+    today: (reply.data?.local_saved_usd ?? 0) + (reply.data?.local_phantom_usd ?? 0),
+  };
+}
+
+/** "free api session saved $X · today: $Y saved with free agents"; X is left out when unknown. */
+function freeHeadRow(reply: Reply): PanelRow {
+  const f = freeModel(reply);
+  const saved = f.saved === null ? "" : ` saved ${usd(f.saved)}`;
+  return { text: `${f.label}${saved} · today: ${usd(f.today)} saved with free agents` };
+}
+
+function freePanelRows(reply: Reply, m: CostModel): PanelRow[] {
+  // the session's cost-state is its phantom here, so "session $X" would read as money spent
+  const own = reply.session ? sessionRows({ ...reply.session, session_usd: null }) : [];
+  const head = freeHeadRow(reply);
+  if (m.kind === "windows") return [...own, head, { text: m.windows ?? "" }];
+  const keys = [m.current, ...m.others].filter((k): k is KeyLine => k !== null)
+    .sort((a, b) => b.spend - a.spend || a.name.localeCompare(b.name)).map(k => `${k.name} ${usd(k.spend)}`);
+  if (m.unattributed > HALF_CENT) keys.push(`unattributed ${usd(m.unattributed)}`);
+  return [...own, head, { text: "PAID KEYS TODAY", dim: true }, { text: `  ${[...keys, totalText(m)].join(" · ")}`, dim: true }];
+}
+
 /** data -> display rows (layout B, user 2026-12-11): the session's two status-line rows, the key
  *  THIS session pays with exactly as the status line shows it plus today's all-keys total, and one
  *  line for every other key. The text form of costModel; pure; exported for tests. */
 export function panelRows(reply: Reply): PanelRow[] {
   const m = costModel(reply);
   if (m.kind === "error") return [{ text: m.error ?? "no cost data available", bold: true }];
+  if (isFreeSession(reply.session)) return freePanelRows(reply, m);
   const session = reply.session ? sessionRows(reply.session) : [];
   if (m.kind === "windows") return [...session, { text: m.windows ?? "" }];
   const total = totalText(m);
@@ -300,6 +345,8 @@ export function panelRows(reply: Reply): PanelRow[] {
 /** The band's one line above the prompt: the panel's head row (current key, $/cap, today's all
  *  keys), i.e. panelRows without the session block. Pure; exported for tests. */
 export function headRow(reply: Reply): PanelRow {
+  // a free session's head is the saved row (the same one the pane leads with), not a paid key's meter
+  if (isFreeSession(reply.session) && reply.data) return freeHeadRow(reply);
   // panelRows always yields a row once the session block is dropped; the ?? satisfies the index type
   return panelRows({ ...reply, session: null })[0] ?? { text: "no cost data available" };
 }

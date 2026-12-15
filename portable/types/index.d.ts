@@ -43,6 +43,10 @@ export interface Statusline {
   rate_limits?: Record<string, { used_percentage?: number; resets_at: number }>;
   /** the status line's own segment, shown when there is no per-key data */
   statusline_segment?: string | null;
+  /** today's savings from free-agent dispatches, list $; null when there is no savings ledger */
+  local_saved_usd?: number | null;
+  /** today's phantom of every free session (what it would have cost at Opus prices), list $ */
+  local_phantom_usd?: number | null;
 }
 
 /** `cost-tracker session-info --json`: the session's transcript; null = this surface cannot supply it. */
@@ -61,10 +65,20 @@ export interface SessionInfo {
   lines_added: number | null;
   lines_removed: number | null;
   source: string;
+  /** the lane this session runs on, from the base URL the mod passed (absent before 0.37) */
+  session_kind?: "local" | "free_api" | "cloud" | "unknown";
+  /** what a free session saved (its cost-state is its phantom); null for a paid or unreadable one */
+  session_saved_usd?: number | null;
 }
 
 /** One UTC day of `cost-tracker range`: the gateway's kept record where there is one, else ledger + estimate. */
-export interface RangeDay { day: string; usd: number; source: "gateway" | "estimate" }
+export interface RangeDay {
+  day: string;
+  usd: number;
+  source: "gateway" | "estimate";
+  /** what free sessions saved that day, list $ (absent before 0.37); never part of `usd` */
+  phantom_usd?: number;
+}
 
 /** `cost-tracker range --days N --json`, contract 1. */
 export interface Range {

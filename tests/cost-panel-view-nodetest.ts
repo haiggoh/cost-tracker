@@ -10,7 +10,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  CLI_RUNNER, costModel, glanceRow, headRow, NEAR_CAP, panelRows, parseRange, parseSessionInfo, parseStatusline,
+  CLI_RUNNER, costModel, freeModel, glanceRow, headRow, isFreeSession, NEAR_CAP, panelRows, parseRange, parseSessionInfo,
+  parseStatusline,
   PRODUCT_TITLE, RANGE_STUCK_S, RANGE_WINDOWS, rangeArgv, rangeModel, rangeStuck, resetLabel, SESSION_INFO_ARGV,
   STATUSLINE_ARGV, type Range, type SessionInfo, type Statusline,
 } from "../hooks/cost-panel-view.ts";
@@ -385,4 +386,74 @@ test("spawn seam: the real range CLI, given the mod's exact argv, yields a parse
     assert.equal(r.error, undefined, ran.stdout.slice(0, 200));
     assert.equal(r.pending, true); // a cold cache: --fast never computes
   }
+});
+
+
+// --- 0.37.0: a free-lane session (free API proxy or local model) says what it SAVED, like the
+// status line; a paid or unreadable one is the 0.36.0 panel, byte for byte.
+const freeSess = (kind: SessionInfo["session_kind"], saved: number | null): SessionInfo =>
+  ({ ...session, session_kind: kind, session_saved_usd: saved });
+const freeData: Statusline = { ...cur, local_saved_usd: 5, local_phantom_usd: 4.6 };
+const freeRows = (sess: SessionInfo) => panelRows({ data: freeData, session: sess }).map(r => r.text);
+
+test("isFreeSession: only the two free lanes", () => {
+  assert.equal(isFreeSession(freeSess("free_api", 1)), true);
+  assert.equal(isFreeSession(freeSess("local", 1)), true);
+  for (const k of ["cloud", "unknown", undefined] as const) assert.equal(isFreeSession(freeSess(k, 1)), false, String(k));
+  assert.equal(isFreeSession(null), false);
+  assert.equal(isFreeSession(undefined), false);
+  assert.equal(isFreeSession(session), false); // a 0.36.0 payload has no kind
+});
+
+test("free session: model rows, then the status line's saved row, the paid keys unmarked; never `session $`", () => {
+  const rows = freeRows(freeSess("free_api", 4.2));
+  assert.deepEqual(rows, [
+    "claude-opus-5-5 high · ctx 385846",      // the session's own rows stay, minus its cost: that
+    "ct-panel-perkey · fix/a · +12/-3",       // figure is the phantom, and "session $1.50" reads as spent
+    "free api session saved $4.20 · today: $9.60 saved with free agents",
+    "PAID KEYS TODAY",
+    "  key-M4m $11.00 · key3 $1.65 · today $12.50 all keys",
+  ]);
+  assert.doesNotMatch(rows.join("\n"), /session \$/);
+  assert.equal(freeRows(freeSess("local", 4.2))[2], "local session saved $4.20 · today: $9.60 saved with free agents");
+});
+
+test("free session: a null saved figure is left out, never $0.00", () => {
+  assert.equal(freeRows(freeSess("free_api", null))[2], "free api session · today: $9.60 saved with free agents");
+});
+
+test("free session: no ▸ and no CAP REACHED even when the paid key is at its cap", () => {
+  const capped: Statusline = { ...freeData, by_key: { YxHg: 50 }, by_key_inferred: {} };
+  const t = panelRows({ data: capped, session: freeSess("free_api", 4.2) }).map(r => r.text).join("\n");
+  assert.doesNotMatch(t, /▸|CAP REACHED|early refusal/);
+  assert.match(t, /key-M4m \$55\.00/); // the figure stays, only the verdict is gone
+});
+
+test("free session: the band's head row is the pane's first row", () => {
+  const reply = { data: freeData, session: freeSess("free_api", 4.2) };
+  assert.equal(headRow(reply).text, "free api session saved $4.20 · today: $9.60 saved with free agents");
+});
+
+test("freeModel: label, saved and today", () => {
+  assert.deepEqual(freeModel({ data: freeData, session: freeSess("free_api", 4.2) }),
+    { label: "free api session", saved: 4.2, today: 9.6 });
+  assert.deepEqual(freeModel({ data: base, session: freeSess("local", null) }),
+    { label: "local session", saved: null, today: 0 });
+});
+
+test("a paid or unreadable session draws exactly the 0.36.0 rows", () => {
+  const paid = rowsOf(cur, session);
+  for (const k of ["cloud", "unknown", undefined] as const) {
+    assert.deepEqual(freeRows({ ...session, session_kind: k, session_saved_usd: null }),
+      panelRows({ data: freeData, session }).map(r => r.text), String(k));
+  }
+  assert.deepEqual(panelRows({ data: cur, session: freeSess("cloud", null) }).map(r => r.text), paid);
+});
+
+test("rangeModel: saved is the day's phantom above half a cent, else null", () => {
+  const r: Range = { contract: 1, n: 3, generated_at: 1, cap_usd: 80, total_usd: 3, avg_usd: 1, peak_day: null,
+    days: [{ day: "2026-12-13", usd: 1, source: "estimate", phantom_usd: 3.2 },
+      { day: "2026-12-14", usd: 1, source: "gateway", phantom_usd: 0 },
+      { day: "2026-12-15", usd: 1, source: "estimate" }] };
+  assert.deepEqual(rangeModel(r).rows.map(x => x.saved), [3.2, null, null]);
 });
