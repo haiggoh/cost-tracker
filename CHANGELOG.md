@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.36.0] — 2026-12-15 — the panel shows 7 and 30 days, under its full name
+
+### Added — Today / 7 days / 30 days in the cost panel
+
+- **The pane header reads "💸 Cost Tracker"**, the product's full name, and its tab says "Cost
+  Tracker". The interactive menu opens with the same title. Both come from one constant, and a
+  test holds the two equal.
+- **Three buttons under the header: Today, 7 days, 30 days.** Today shows the key sections as
+  before. 7 days and 30 days show one row per UTC day: a meter against the summed caps of the
+  known keys, the day's figure beside it, and "est." on a day that comes from the estimate. Under
+  the rows: `average $X/day · peak MM-DD`. Day labels come from the UTC date, never local time.
+- **While the cache builds, the pane shows a loading line.** If a rebuild is still pending after
+  600 s, the pane shows an error line with a Refresh button, which starts a new rebuild.
+- **New command `cost-tracker range --days {7,30} [--json] [--fast] [--refresh]`.** For each day
+  it takes the gateway's own kept per-key record where one exists (a floor: spend after the day's
+  last fetch is missing), else the ledger plus the estimate times the fee. `--fast` answers from
+  `range-cache-v1.json` and never computes. When a window's slot is missing or older than its TTL
+  (15 min for 7 days, 60 min for 30), it starts one detached rebuild for that window. Until a slot
+  exists it prints `{"contract": 1, "n": N, "pending": true, "since": …}`.
+- **One rebuild per window.** A lock blocks a second rebuild for 600 s, not for the slot's TTL, so a
+  killed rebuild cannot keep the panel pending for an hour.
+
+### Changed — `report --days N` is faster
+
+- budget-tally walks the transcript tree once per run, not once per day. It also reads each
+  transcript once for the classifier count, and keeps the counts per day. Measured live:
+  `report --days 7` went from 24.6 s to 9.5 s, and `--days 30` from 209.5 s to 29.2 s. A
+  same-moment A/B against 0.35.6 gave identical figures.
+
 ## [0.35.6] — 2026-12-15 — a desktop session bills the app's key, refreshed whenever any session starts
 
 ### Fixed — desktop spend lands on the key that paid it
