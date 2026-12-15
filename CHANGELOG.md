@@ -1,5 +1,52 @@
 # Changelog
 
+## [0.37.0] — 2026-12-15 — the panel says what a free session saved
+
+### Added — the cost panel knows a free-lane session
+
+A session on a free lane (a free API through the free-agents proxy, or a local model) pays nothing,
+so the panel now says what it *saved*, the way the CLI status line does, and is ready for free
+sessions running inside the 3P desktop app.
+
+- **`session-info --base-url URL`** adds `session_kind` (`local` / `free_api` / `cloud` / `unknown`)
+  and `session_saved_usd`. The kind comes from the status line's own rule: loopback host and a port
+  in `[LA_REMOTE_PROXY_PORT_MIN, LA_REMOTE_PROXY_PORT_MAX]` (default 4141–4190) is a free API,
+  loopback http on 8000–8010 is local, `anthropic.com` / `llmgw` is cloud, anything else is unknown;
+  a set but non-numeric bound falls back to its default. A parity test runs the real status line
+  against the same URLs, at the band's edges and under overrides.
+- **A free session's saving is its transcript cost.** Measured 2026-12-15 on three finished
+  free-lane sessions: the transcript's `cost-state` equals the ledger's phantom (field 4) to the
+  digit (2.5829, 90.2066; a still-running third differed by the new transcript's growth). A paid or
+  unreadable session saves nothing: `null`, never 0.
+- **The pane and the band lead with the saved row**:
+  `free api session saved $X · today: $Y saved with free agents` (Y = dispatch savings + every free
+  session's phantom). The session's model rows stay but lose their `session $…` figure, which for
+  a free session is the phantom and would read as money spent. The paid keys follow under
+  **PAID KEYS TODAY**, unmarked: no key is in use and none carries a CAP REACHED verdict. The band
+  shows the saved row instead of a key meter.
+- **`range` rows carry `phantom_usd`**, what free sessions saved that day at list price, additive
+  (`RANGE_CONTRACT` stays 1; a cache written by 0.36.0 still draws). The 7 / 30 day rows show a
+  green `saved $Z` on days above half a cent.
+- A paid, cloud or unreadable session draws exactly the 0.36.0 panel; a test pins that, and the
+  mod passes `--base-url` only when the surface hands `ANTHROPIC_BASE_URL` over.
+
+### Fixed
+
+- `isFreeSession` tested the lane with `in`, so a `session_kind` of `"toString"` counted as free.
+- A `$0.00` range day made its meter `0/0`; the meter is now the day's fraction of the summed caps
+  (0.36.0 review, shipped with it).
+
+### Reviewed
+
+Two out-of-family reviews (Gemini 3.8 Flash, brief from the QC playbook): every proposed mutant was
+applied and goes red (band bounds → 0/65535, local from 7999, local over https, an unknown URL
+leaking a saving, unrounded phantom, the cache writer dropping `phantom_usd`, the verdict state kept,
+the rule and total dropped, `> 0` for half a cent). Rebutted: a `None` phantom crash (the producer
+always writes a float) and a trailing-space URL (it fails `isdigit`, so it is `unknown`, the paid view).
+
+**Not verified:** a free session inside the 3P desktop app. Whether that app hands
+`ANTHROPIC_BASE_URL` to a mod is unknown; if it does not, the panel draws the paid view.
+
 ## [0.36.0] — 2026-12-15 — the panel shows 7 and 30 days, under its full name
 
 ### Added — Today / 7 days / 30 days in the cost panel

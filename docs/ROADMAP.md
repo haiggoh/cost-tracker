@@ -2,7 +2,7 @@
 
 ## Current released version
 
-`0.36.0`
+`0.37.0`
 
 If this disagrees with `.claude-plugin/plugin.json`, treat everything below as
 suspect — the manifest is authoritative. `tests/test_version_consistency.sh`
