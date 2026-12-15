@@ -140,7 +140,7 @@
     "commands/cost-today.md": "36018b49f7f931f95f830e42cf7ee5088db379ea6b9e0f61d2a3cb1ff5f9d211",
     "docs/history-and-incidents.md": "e7624dbf940eec702e8d46aa9b38c6eb2d6bf31de4fd55f382dbf542b742319a",
     "hooks/cost-panel-register.tsx": "b47150e510390b8b2e4f4329dc34685d0388c733a4330994121be167ad67c791",
-    "hooks/cost-panel-view.ts": "2070aad2498781091d5c4f9f370fa50bfd2ea558e6941d8641850b4b460e4197",
+    "hooks/cost-panel-view.ts": "84aa6e38aafa95c04a7e5905337b850773ead0a1b0f7de61c8b63befb548052a",
     "hooks/hooks.json": "24fb673ea740fc30095e44f5beaacfe44f7ab084f235d3ced058c0503075903c",
     "hooks/session-end-reconcile.py": "91835e3a623f3be564786528a5c038e6c1abd9598fd0d1a116812ed74de3e174",
     "lib/door/door-kit.json": "67b231cde9e59d1f5219b0bc2b3ace1dc0ec6d63da8a98b1dda3db528537d42a",
@@ -170,7 +170,7 @@
     "types/index.d.ts": "94569109e7a80cc6d6a749512a436865e1d52f930ea1561dd9c7b520d29ea508"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "d008a1d03ddaad511039365bcf6c6aae68f7f598",
+  "source_commit": "09e4e1704d3a2cce98d3a7fd1eefa2561959d87f",
   "source_repo": "haiggoh/cost-tracker",
   "transform_version": "1"
 }

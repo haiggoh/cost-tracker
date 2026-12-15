@@ -282,7 +282,8 @@ export function totalText(m: CostModel): string {
 const FREE_LABELS: Record<string, string> = { free_api: "free api session", local: "local session" };
 
 /** True for the two free lanes; a 0.36.0 payload (no kind), cloud and unknown are paid views. */
-export const isFreeSession = (i: SessionInfo | null | undefined): boolean => (i?.session_kind ?? "") in FREE_LABELS;
+export const isFreeSession = (i: SessionInfo | null | undefined): boolean =>
+  Object.keys(FREE_LABELS).includes(i?.session_kind ?? "");
 
 /** What the free row says: the lane, this session's saving, today's saving over every free session. */
 export function freeModel(reply: Reply): { label: string; saved: number | null; today: number } {

@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   CLI_RUNNER, costModel, freeModel, glanceRow, headRow, isFreeSession, NEAR_CAP, panelRows, parseRange, parseSessionInfo,
-  parseStatusline,
+  paidKeys, parseStatusline,
   PRODUCT_TITLE, RANGE_STUCK_S, RANGE_WINDOWS, rangeArgv, rangeModel, rangeStuck, resetLabel, SESSION_INFO_ARGV,
   STATUSLINE_ARGV, type Range, type SessionInfo, type Statusline,
 } from "../hooks/cost-panel-view.ts";
@@ -403,6 +403,21 @@ test("isFreeSession: only the two free lanes", () => {
   assert.equal(isFreeSession(null), false);
   assert.equal(isFreeSession(undefined), false);
   assert.equal(isFreeSession(session), false); // a 0.36.0 payload has no kind
+  // an inherited property is not a lane: `"toString" in {...}` is true and would draw a free pane
+  for (const k of ["toString", "constructor", "__proto__", "valueOf"]) {
+    assert.equal(isFreeSession({ ...session, session_kind: k as never }), false, k);
+  }
+});
+
+test("paidKeys: a capped key in a free session carries no verdict state, and the cap precondition holds", () => {
+  const capped: Statusline = { ...freeData, by_key: { YxHg: 50 }, by_key_inferred: {} };
+  const m = costModel({ data: capped });
+  assert.equal(m.current?.state, "reached");        // the fixture really is capped: else this proves nothing
+  assert.deepEqual(paidKeys(m).map(k => [k.name, k.state]), [["key-M4m", null]]);
+});
+
+test("free session: a measured $0 saved stays a figure; only null is left out", () => {
+  assert.equal(freeRows(freeSess("free_api", 0))[2], "free api session saved $0.00 · today: $9.60 saved with free agents");
 });
 
 test("free session: model rows, then the status line's saved row, the paid keys unmarked; never `session $`", () => {
@@ -452,8 +467,11 @@ test("a paid or unreadable session draws exactly the 0.36.0 rows", () => {
 
 test("rangeModel: saved is the day's phantom above half a cent, else null", () => {
   const r: Range = { contract: 1, n: 3, generated_at: 1, cap_usd: 80, total_usd: 3, avg_usd: 1, peak_day: null,
-    days: [{ day: "2026-12-13", usd: 1, source: "estimate", phantom_usd: 3.2 },
+    days: [{ day: "2026-12-12", usd: 1, source: "estimate", phantom_usd: 0.004 },
+      { day: "2026-12-13", usd: 1, source: "estimate", phantom_usd: 3.2 },
       { day: "2026-12-14", usd: 1, source: "gateway", phantom_usd: 0 },
-      { day: "2026-12-15", usd: 1, source: "estimate" }] };
-  assert.deepEqual(rangeModel(r).rows.map(x => x.saved), [3.2, null, null]);
+      { day: "2026-12-15", usd: 1, source: "estimate" },
+      { day: "2026-12-16", usd: 1, source: "estimate", phantom_usd: 0.005 },   // half a cent does not EXCEED it
+      { day: "2026-12-17", usd: 1, source: "estimate", phantom_usd: 0.006 }] };
+  assert.deepEqual(rangeModel(r).rows.map(x => x.saved), [null, 3.2, null, null, null, 0.006]);
 });

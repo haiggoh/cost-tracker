@@ -490,11 +490,15 @@ test('free lane: a base URL the surface does not hand over leaves the 0.36.0 arg
   const none = engine(on, { env: {} }) // the handler answers undefined
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
   await runPanel($ as never)
-  await renderPane($ as never)
+  const mounted = await paneOf($)
   const si = none.runs.filter(a => a.includes('session-info'))
   expect(si.length).toBeGreaterThan(0)
   expect(si.every(a => a.slice(-4).join(' ') === 'session-info --json --session sid-abc')).toBe(true)
   expect(none.runs.some(a => a.includes('--base-url'))).toBe(false)
+  // and the screen is the paid view: with no readable lane the panel does what 0.36.0 does
+  const texts = await textsOf(mounted)
+  expect(texts).toContain('THIS KEY')
+  expect(texts).not.toContain('PAID KEYS TODAY')
 })
 
 test('free pane: the saved row, PAID KEYS TODAY, no key in use, and never "session $"', async ($, on) => {
@@ -507,6 +511,25 @@ test('free pane: the saved row, PAID KEYS TODAY, no key in use, and never "sessi
   expect(texts).not.toContain('THIS KEY')
   expect(texts.join('\n')).not.toMatch(/▸|CAP REACHED|session \$/)
   expect(texts.some(t => t.includes('YxHg'))).toBe(true) // the paid keys stay, as other sessions' spend
+  // the rule and the day's total close the pane, as they do the paid one (M2 review)
+  expect(texts.some(t => /^─+$/.test(t))).toBe(true)
+  expect(texts).toContain('$42.00/$80')
+})
+
+test('free pane: a key past its cap draws no verdict and a neutral meter — the session pays nothing', async ($, on) => {
+  const capped = { ...FREE.status, by_key: { YxHg: 50, Ab12: 12 }, by_key_gateway: { YxHg: 50, Ab12: 12 }, billed_usd: 62 }
+  engine(on, { ...FREE, status: capped })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await runPanel($ as never)
+  // mobile keeps Progress as itself (the kit draws it as Box and Text elsewhere)
+  const pane = (await $.ui.mount({
+    plugin: 'cost-tracker', surface: 'mobile', component: 'Pane', requestId: 'cost-panel',
+    props: { title: 'Cost Tracker', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
+  } as never)) as Mounted
+  const meters = (await pane.findAll({ type: 'Progress' })).map(m => m.props ?? {})
+  expect(meters.map(m => m.label)).toEqual(['YxHg', 'key3'])   // biggest first, neither marked in use
+  expect(meters.map(m => m.color)).toEqual(['subtle', 'subtle'])
+  expect((await textsOf(pane)).join('\n')).not.toMatch(/CAP REACHED|early refusal/)
 })
 
 test('free band: the saved row replaces the key meter; Refresh and Panel stay', async ($, on) => {
