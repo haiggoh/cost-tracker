@@ -211,3 +211,23 @@ def test_range_days_carry_phantom(tmp_path, monkeypatch):
     assert rows[WEEK[6]]["phantom_usd"] == 0.5 and rows[WEEK[6]]["source"] == "gateway"
     assert rows[WEEK[6]]["usd"] == 7.0 and rows[WEEK[2]]["usd"] == 18.0
     assert [r["phantom_usd"] for d, r in rows.items() if d not in (WEEK[2], WEEK[6])] == [0.0] * 5
+
+
+def test_range_phantom_rounds_to_four_places(tmp_path, monkeypatch):
+    ct = _ct(tmp_path, monkeypatch, phantoms={WEEK[2]: 3.25006})
+    rows = {r["day"]: r for r in ct.range_days(7)["days"]}
+    assert rows[WEEK[2]]["phantom_usd"] == 3.2501
+
+
+def test_range_phantom_end_to_end_through_a_real_ledger_the_cli_and_the_cache(tmp_path):
+    """No fake: a ledger line carrying 16.73 of one day's phantom reaches `range --json`, and the
+    panel's `--fast` read of the cache returns the same figure (the M1 review's cache gap)."""
+    ct, ledger = load_ct(tmp_path, today=TODAY)
+    (ledger / "cccccccc-0000-0000-0000-000000000009").write_text("2026-12-14 0 0 90.5 73.77")
+    rc, out, _ = _run(ct, "range", "--days", "7", "--json")
+    assert rc == 0
+    rows = {r["day"]: r["phantom_usd"] for r in json.loads(out)["days"]}
+    assert rows["2026-12-14"] == pytest.approx(16.73)
+    assert [v for d, v in rows.items() if d != "2026-12-14"] == [0.0] * 6
+    rc, cached, _ = _run(ct, "range", "--days", "7", "--fast", "--json")
+    assert rc == 0 and json.loads(cached)["days"] == json.loads(out)["days"]

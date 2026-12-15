@@ -272,6 +272,10 @@ KIND_CASES = [
     ("http://localhost:8000", {}, "local"),
     ("http://127.0.0.1:8010", {}, "local"),
     ("http://localhost:8011", {}, "unknown"),
+    ("http://localhost:7999", {}, "unknown"),                 # the local range starts at 8000
+    ("https://localhost:8000", {}, "unknown"),                # a local server is plain http
+    ("http://localhost:4140", {"LA_REMOTE_PROXY_PORT_MIN": "x"}, "unknown"),   # a bad bound is the DEFAULT, not 0
+    ("http://localhost:4191", {"LA_REMOTE_PROXY_PORT_MAX": "y"}, "unknown"),   # ...nor 65535
     ("https://api.anthropic.com", {}, "cloud"),
     ("https://llmgw.example.test/x", {}, "cloud"),
     ("", {}, "unknown"),
@@ -302,25 +306,36 @@ def test_free_session_saved_is_the_transcript_cost(tmp_path):
     assert (local["session_kind"], local["session_saved_usd"]) == ("local", 12.5)
     paid = _info(tmp_path, "--base-url", "https://api.anthropic.com")
     assert (paid["session_kind"], paid["session_saved_usd"], paid["session_usd"]) == ("cloud", None, 12.5)
+    # a URL no rule claims saved nothing either, even though the transcript has a cost (M1 review)
+    for url in ("http://localhost:4140", "https://custom-llm-proxy.example.test"):
+        other = _info(tmp_path, "--base-url", url)
+        assert (other["session_kind"], other["session_saved_usd"], other["session_usd"]) == ("unknown", None, 12.5), url
 
 
 def test_free_session_without_cost_state_saved_is_null(tmp_path):
-    d = _info(tmp_path, "--base-url", "http://localhost:4150", cost=None)
-    assert d["session_kind"] == "free_api"
-    assert d["session_saved_usd"] is None      # a gap, never $0.00
+    for url, kind in (("http://localhost:4150", "free_api"), ("http://localhost:8000", "local")):
+        d = _info(tmp_path, "--base-url", url, cost=None)
+        assert d["session_kind"] == kind
+        assert d["session_saved_usd"] is None      # a gap, never $0.00
 
 
 STATUSLINE = ROOT / "bin" / "statusline-render.sh"
 
 
-@pytest.mark.parametrize("url,expected", [
-    ("http://localhost:4160", "free_api"), ("http://localhost:4191", "unknown"),
-    ("http://localhost:8003", "local"), ("https://api.anthropic.com", "cloud"),
-    ("http://127.0.0.2:4150", "unknown"),
+@pytest.mark.parametrize("url,env_extra,expected", [
+    ("http://localhost:4160", {}, "free_api"), ("http://localhost:4191", {}, "unknown"),
+    ("http://localhost:4141", {}, "free_api"), ("http://localhost:4190", {}, "free_api"),
+    ("http://localhost:4140", {}, "unknown"),
+    ("http://localhost:8003", {}, "local"), ("http://localhost:8000", {}, "local"),
+    ("http://localhost:8010", {}, "local"), ("http://localhost:7999", {}, "unknown"),
+    ("https://api.anthropic.com", {}, "cloud"), ("http://127.0.0.2:4150", {}, "unknown"),
+    ("http://localhost:5005", {"LA_REMOTE_PROXY_PORT_MIN": "5000", "LA_REMOTE_PROXY_PORT_MAX": "5010"}, "free_api"),
+    ("http://localhost:4150", {"LA_REMOTE_PROXY_PORT_MIN": "5000", "LA_REMOTE_PROXY_PORT_MAX": "5010"}, "unknown"),
+    ("http://localhost:4140", {"LA_REMOTE_PROXY_PORT_MIN": "x"}, "unknown"),
 ])
-def test_kind_matches_the_statusline(tmp_path, url, expected):
+def test_kind_matches_the_statusline(tmp_path, url, env_extra, expected):
     """One rule, two implementations: the real status line, run down its legacy URL path,
-    labels the session the way session-info does."""
+    labels the session the way session-info does, at the band's edges and under its overrides."""
     stub = tmp_path / "bin"
     stub.mkdir()
     (stub / "la-session-identity.sh").write_text(
@@ -332,11 +347,12 @@ def test_kind_matches_the_statusline(tmp_path, url, expected):
                 "COST_TRACKER_SG_LOG": str(tmp_path / "sg" / "log.txt")})
     for var in ("LA_REMOTE_PROXY_PORT_MIN", "LA_REMOTE_PROXY_PORT_MAX"):
         env.pop(var, None)
+    env.update(env_extra)
     payload = '{"model":{"display_name":"Opus 5"},"workspace":{"current_dir":"/tmp"},"session_id":"sess-x"}'
     out = subprocess.run(["sh", str(STATUSLINE)], input=payload, capture_output=True, text=True, env=env).stdout
     # without a ledger line the status line draws cloud and unknown URLs alike, so it can only
     # tell the two free lanes from "everything else"; that is the split the panel acts on
     label = "free_api" if "free api session" in out else "local" if "local session" in out else "other"
-    kind = _info(tmp_path, "--base-url", url)["session_kind"]
+    kind = _info(tmp_path, "--base-url", url, env_extra=env_extra)["session_kind"]
     assert label == (kind if kind in ("free_api", "local") else "other"), out
     assert kind == expected
