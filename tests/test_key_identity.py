@@ -792,3 +792,54 @@ def test_live_key_static_switch_to_an_older_entry_file_is_none(tmp_path):
     os.utime(lib / "_meta.json", (start - 100, start - 100))   # applied before the process: live
     out = ki.live_key_for_session(env, "sess-a", config_dir=_cfg(tmp_path))
     assert out is not None and out["hint"] == "aaaa"
+
+
+# --- 2026-12-14: the desktop APP holds one key for all its sessions --------------------------------
+# It refetches the key whenever it spawns ANY session's process (29/29 named gateway refusals; the
+# session's own start matched 27). 98b8051d was refused on M4m at 02:22, then billed on Code4 once the
+# user opened another session — so the log keeps each start's entrypoint, and a live key answers from
+# the latest DESKTOP start of any session. CLI processes take their key from their own helper.
+def _registry_ep(tmp_path, *entries):
+    reg = tmp_path / "sessions"
+    reg.mkdir(exist_ok=True)
+    for pid, sid, started_ms, ep in entries:
+        (reg / ("%d.json" % pid)).write_text(json.dumps(
+            {"pid": pid, "sessionId": sid, "startedAt": started_ms, "entrypoint": ep}))
+    return reg
+
+
+def test_start_log_keeps_the_entrypoint_and_reads_legacy_lines(tmp_path):
+    ki = load_ki()
+    cfg = _cfg(tmp_path)
+    (cfg / "process-starts.log").write_text("900.0 sess-old\n")          # a pre-entrypoint line
+    reg = _registry_ep(tmp_path, (11, "sess-a", 1_000_000, "claude-desktop-3p"), (12, "sess-c", 3_000_000, "cli"))
+    env = _env(tmp_path, COST_TRACKER_SESSIONS_DIR=str(reg))
+    assert ki.record_process_starts(cfg, env) == 2
+    (reg / "11.json").unlink()                                           # the desktop process exited
+    assert ki.record_process_starts(cfg, env) == 0
+    assert ki.process_starts(cfg, env) == {"sess-old": [900.0], "sess-a": [1000.0], "sess-c": [3000.0]}
+    assert ki.desktop_app_starts(cfg, env) == [1000.0]                   # desktop only, exited included
+
+
+def test_live_key_follows_the_latest_desktop_start_of_any_session(tmp_path):
+    ki = load_ki()
+    ki.joyia_labels = lambda joyia_home=None, env=None: {"6fWQ": "Joyia-Code3", "k4vA": "Joyia-Code"}
+    env = _desktop_session(tmp_path)
+    _ks_history(tmp_path / "keyswitch", [(1000.0, "Joyia-Code"), (2000.0, "Joyia-Code3")])
+    reg = _registry_ep(tmp_path, (11, "sess-a", 1_500_000, "claude-desktop-3p"),     # under Joyia-Code
+                       (12, "sess-b", 2_500_000, "claude-desktop-3p"))               # under Joyia-Code3
+    env = dict(env, COST_TRACKER_SESSIONS_DIR=str(reg))
+    out = ki.live_key_for_session(env, "sess-a", config_dir=_cfg(tmp_path))
+    assert out["hint"] == "6fWQ"                     # sess-b's spawn refetched the app's key
+    assert out["basis"] == "keyswitch-state+session"
+
+
+def test_live_key_ignores_a_cli_start(tmp_path):
+    ki = load_ki()
+    ki.joyia_labels = lambda joyia_home=None, env=None: {"6fWQ": "Joyia-Code3", "k4vA": "Joyia-Code"}
+    env = _desktop_session(tmp_path)
+    _ks_history(tmp_path / "keyswitch", [(1000.0, "Joyia-Code"), (2000.0, "Joyia-Code3")])
+    reg = _registry_ep(tmp_path, (11, "sess-a", 1_500_000, "claude-desktop-3p"),
+                       (13, "sess-t", 2_500_000, "cli"))                             # a terminal session
+    env = dict(env, COST_TRACKER_SESSIONS_DIR=str(reg))
+    assert ki.live_key_for_session(env, "sess-a", config_dir=_cfg(tmp_path))["hint"] == "k4vA"

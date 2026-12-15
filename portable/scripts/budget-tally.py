@@ -1517,6 +1517,7 @@ def side_spend_note(by_source):
 DESKTOP_ENTRYPOINTS = ("claude-desktop-3p", "local-agent")
 _DESKTOP_PERIODS = []       # one-slot per-process cache: [periods]
 _DESKTOP_STARTS = []        # one-slot per-process cache: [{session_id: [process starts]}]
+_DESKTOP_APP_STARTS = []    # one-slot per-process cache: [[desktop process starts, any session]]
 
 
 def surface_of(path):
@@ -1567,6 +1568,19 @@ def desktop_process_starts():
     return _DESKTOP_STARTS[0]
 
 
+def desktop_app_starts():
+    """[epoch, …] of every logged DESKTOP process start, any session (each refetched the app's
+    key), including sessions with nothing in today's estimate. [] when unknown. Never raises."""
+    if not _DESKTOP_APP_STARTS:
+        desktop_process_starts()          # records the live registry into the log first
+        try:
+            starts = _load_key_identity().desktop_app_starts(CONFIG_DIR)
+        except Exception:
+            starts = []
+        _DESKTOP_APP_STARTS.append(starts)
+    return _DESKTOP_APP_STARTS[0]
+
+
 def _period_hint(periods, t):
     hint = None
     for since, h in periods:
@@ -1588,23 +1602,21 @@ def _estimate_split(paths, day=None, skip_sids=None):
         starts = [(-inf, None)] + list(periods)            # before the first known switch: no key
         by_period = [(t, starts[i + 1][0] if i + 1 < len(starts) else inf, h)
                      for i, (t, h) in enumerate(starts)]
-    # a desktop session bills the key active when its PROCESS started, not when a record was
-    # written: a running Code-tab process keeps its spawn-time credential across key switches
+    # A desktop record bills the APP's key: the app refetches it whenever it spawns ANY session's
+    # process, and a running process never re-reads it on a switch (2026-12-14: 29/29 named gateway
+    # refusals matched the key at the latest desktop start of any session; the session's own start
+    # matched 27). So every desktop transcript is sliced on the same desktop starts. Before the first
+    # one the key is unknown: the process then running was never logged.
     proc = desktop_process_starts() if periods else {}
+    app = sorted(set(desktop_app_starts() if periods else ())
+                 | {t for p in groups["desktop"] for t in proc.get(_session_id_of(p), ())})
     jobs = [(groups["other"], [(-inf, inf, None)])]
-    unknown_start = []
-    for p in groups["desktop"]:
-        ts = proc.get(_session_id_of(p))
-        if not ts:
-            unknown_start.append(p)
-            continue
-        # before the first LOGGED start the spawning process is unknown (it ended unlogged, e.g. the
-        # one this resume replaced): its spawn-time key is not the key active at the record's time
-        first = [(a, min(b, ts[0]), None) for a, b, _ in by_period]
-        own = [(t, ts[i + 1] if i + 1 < len(ts) else inf, _period_hint(periods, t))
-               for i, t in enumerate(ts)]
-        jobs.append(([p], first + own))
-    jobs.append((unknown_start, by_period or [(-inf, inf, None)]))
+    if app:
+        jobs.append((groups["desktop"], [(-inf, app[0], None)] + [
+            (t, app[i + 1] if i + 1 < len(app) else inf, _period_hint(periods, t))
+            for i, t in enumerate(app)]))
+    else:   # no start known at all: the key active at each record's own time
+        jobs.append((groups["desktop"], by_period or [(-inf, inf, None)]))
     by_hint, unattributed, unknown, priced_any = {}, 0.0, set(), False
     for ps, slices in jobs:
         if not ps:
@@ -1874,7 +1886,7 @@ def _format_free_lane(total, unknown_models, ledger_total, recon_total):
     if gw_all is not None:
         return (f"budget-tally: free lane — this session costs $0; today's gateway spend "
                 f"(other sessions) ≈ ${gw_all:.2f} on the gateway's own books of "
-                f"${gw_cap:.0f} combined ({gw_n} keys × per-key cap) — {basis}{side}{fee}{note}")
+                f"${gw_cap:.0f} combined ({gw_n} key{'s' if gw_n != 1 else ''} × per-key cap) — {basis}{side}{fee}{note}")
     return (f"budget-tally: free lane — this session costs $0; today's gateway spend "
             f"(other sessions) ≈ ${billed:.2f}{cap} — {basis}{side}{fee}{note}")
 

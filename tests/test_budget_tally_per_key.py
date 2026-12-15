@@ -332,9 +332,11 @@ def _desktop_session(tmp_path, sid, recs):
     return str(path)
 
 
-# 2026-12-13: a Code-tab session keeps the key its PROCESS was spawned with — after two switches the
-# gateway still billed the spawn-time key (Code2 $34.52, Code3 $0.00 while state said Code3)
-def test_desktop_record_bills_the_key_its_process_started_with(tmp_path, monkeypatch):
+# 2026-12-13: a Code-tab process does not re-read its key on a switch (the gateway still billed the
+# spawn-time key). 2026-12-14: the key is the APP's — refetched whenever it spawns ANY session's
+# process, so every desktop record bills the key active at the latest desktop start before it
+# (29/29 named gateway refusals; the per-session start matched 27).
+def test_desktop_record_bills_the_key_of_the_latest_desktop_start(tmp_path, monkeypatch):
     bt = _load(tmp_path, monkeypatch)
     spawned = _desktop_session(tmp_path, "d1d1", [("10:00", "msg_bdrk_p1", 1000), ("14:00", "msg_bdrk_p2", 2000)])
     resumed = _desktop_session(tmp_path, "d2d2", [("10:00", "msg_bdrk_r1", 4000), ("14:00", "msg_bdrk_r2", 8000)])
@@ -345,11 +347,31 @@ def test_desktop_record_bills_the_key_its_process_started_with(tmp_path, monkeyp
     by_hint, unattributed = bt.estimate_by_key([spawned, resumed, unknown], day=TODAY)
     from collections import defaultdict
     k = bt._price({"claude-sonnet-5-5": defaultdict(int, input=1000)})[0]
-    # d1d1: both records on aaaa (spawned 09:30); d2d2: 10:00 on aaaa, 14:00 on bbbb (resumed 13:00);
-    # d3d3: no start known -> the key active at the record's own time (bbbb)
-    assert by_hint == {"aaaa": pytest.approx((1 + 2 + 4) * k, abs=1e-4),
-                       "bbbb": pytest.approx((8 + 16) * k, abs=1e-4)}
+    # desktop starts 09:30 (aaaa) and 13:00 (bbbb, d2d2's resume): every 10:00 record is aaaa, and
+    # every 14:00 record is bbbb — d1d1's too, though its own process started at 09:30
+    assert by_hint == {"aaaa": pytest.approx((1 + 4) * k, abs=1e-4),
+                       "bbbb": pytest.approx((2 + 8 + 16) * k, abs=1e-4)}
     assert unattributed == pytest.approx(0.0, abs=1e-4)
+
+
+# 98b8051d 2026-12-14: refused on M4m at 02:22, then billed on Code4 after the user opened ANOTHER
+# session — one that need not be in today's estimate (it can exit, or hold no records today)
+def test_a_desktop_start_outside_the_estimate_still_moves_the_key(tmp_path, monkeypatch):
+    bt = _load(tmp_path, monkeypatch)
+    old = _desktop_session(tmp_path, "d5d5", [("10:00", "msg_bdrk_q1", 1000), ("14:00", "msg_bdrk_q2", 2000)])
+    monkeypatch.setattr(bt, "desktop_key_periods", lambda: [(_at("09:00"), "aaaa"), (_at("12:00"), "bbbb")])
+    monkeypatch.setattr(bt, "desktop_process_starts", lambda: {"d5d5": [_at("09:30")]})
+    monkeypatch.setattr(bt, "desktop_app_starts", lambda: [_at("09:30"), _at("13:00")])
+    by_hint, unattributed = bt.estimate_by_key([old], day=TODAY)
+    from collections import defaultdict
+    k = bt._price({"claude-sonnet-5-5": defaultdict(int, input=1000)})[0]
+    assert by_hint == {"aaaa": pytest.approx(1 * k, abs=1e-4), "bbbb": pytest.approx(2 * k, abs=1e-4)}
+    assert unattributed == pytest.approx(0.0, abs=1e-4)
+
+
+def test_desktop_entrypoints_are_one_list(tmp_path, monkeypatch):
+    bt = _load(tmp_path, monkeypatch)
+    assert tuple(bt._load_key_identity().DESKTOP_ENTRYPOINTS) == tuple(bt.DESKTOP_ENTRYPOINTS)
 
 
 # 2026-12-13: records written BEFORE a session's first logged process start came from an earlier

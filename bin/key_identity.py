@@ -289,11 +289,13 @@ def keyswitch_periods(profile, env=None, keyswitch_dir=None):
     return [(t, _label_hint(n, labels) if n else None) for t, n in rows]
 
 
-# A desktop Code-tab session is a long-lived `claude` process that keeps the credential it was
-# spawned with (measured 2026-12-13: after two key switches the gateway still billed the spawn-time
-# key). Claude Code's live registry dates each process but forgets it on exit, so its starts are
-# copied into our own log whenever cost-tracker runs.
+# A desktop Code-tab session is a long-lived `claude` process that does not re-read its key on a
+# switch (measured 2026-12-13). The key is the APP's: it refetches it whenever it spawns ANY session's
+# process (2026-12-14: 29/29 named gateway refusals matched the latest desktop start of any session).
+# Claude Code's live registry dates each process but forgets it on exit, so its starts are copied
+# into our own log ("<epoch> <session> [<entrypoint>]") whenever cost-tracker runs.
 PROCESS_STARTS_LOG = "process-starts.log"
+DESKTOP_ENTRYPOINTS = ("claude-desktop-3p", "local-agent")   # == budget-tally's (pinned by a test)
 
 
 def _sessions_dir(env):
@@ -311,7 +313,7 @@ def _sessions_dir(env):
 
 
 def _live_process_starts(env):
-    """[(start_epoch_s, session_id)] of every live registry entry. Read only."""
+    """[(start_epoch_s, session_id, entrypoint)] of every live registry entry. Read only."""
     reg = _sessions_dir(env)
     out = []
     for f in sorted(reg.glob("*.json")) if reg.is_dir() else []:
@@ -319,43 +321,59 @@ def _live_process_starts(env):
             d = json.loads(f.read_text())
         except (OSError, ValueError):
             continue
-        sid, ms = (d.get("sessionId"), d.get("startedAt")) if isinstance(d, dict) else (None, None)
+        if not isinstance(d, dict):
+            continue
+        sid, ms, ep = d.get("sessionId"), d.get("startedAt"), d.get("entrypoint")
         if isinstance(sid, str) and sid and isinstance(ms, (int, float)) and ms > 0:
-            out.append((ms / 1000.0, sid))
+            out.append((ms / 1000.0, sid, ep if isinstance(ep, str) else ""))
     return out
 
 
 def _logged_process_starts(config_dir):
+    """[(start_epoch_s, session_id, entrypoint)] from our log; lines before 0.35.3 carry no
+    entrypoint ("")."""
     out = []
     try:
         text = (pathlib.Path(config_dir) / PROCESS_STARTS_LOG).read_text()
     except (OSError, ValueError):
         return out
     for line in text.splitlines():
-        t, _, sid = line.strip().partition(" ")
+        parts = line.split()
+        if len(parts) not in (2, 3):
+            continue
         try:
-            out.append((float(t), sid.strip()))
+            out.append((float(parts[0]), parts[1], parts[2] if len(parts) == 3 else ""))
         except ValueError:
             continue
-    return [(t, s) for t, s in out if s]
+    return out
 
 
 def record_process_starts(config_dir, env=None):
     """Append the registry's process starts this log has not seen yet; returns how many."""
-    known = set(_logged_process_starts(config_dir))
-    new = [r for r in _live_process_starts(env) if r not in known]
+    known = {(t, sid) for t, sid, _ep in _logged_process_starts(config_dir)}
+    new = [r for r in _live_process_starts(env) if r[:2] not in known]
     if new:
         with open(pathlib.Path(config_dir) / PROCESS_STARTS_LOG, "a") as f:
-            f.writelines("%r %s\n" % r for r in new)
+            f.writelines(("%r %s %s" % r).rstrip() + "\n" for r in new)
     return len(new)
+
+
+def _all_process_starts(config_dir, env):
+    return set(_logged_process_starts(config_dir)) | set(_live_process_starts(env))
 
 
 def process_starts(config_dir, env=None):
     """{session_id: [start_epoch_s, …] ascending}: every process start known for each session."""
     out = {}
-    for t, sid in set(_logged_process_starts(config_dir)) | set(_live_process_starts(env)):
+    for t, sid in {r[:2] for r in _all_process_starts(config_dir, env)}:
         out.setdefault(sid, []).append(t)
     return {sid: sorted(ts) for sid, ts in out.items()}
+
+
+def desktop_app_starts(config_dir, env=None):
+    """[start_epoch_s, …] ascending of every DESKTOP process start known, any session: each one
+    refetched the app's key. Starts logged before 0.35.3 carry no entrypoint and are not listed."""
+    return sorted({t for t, _sid, ep in _all_process_starts(config_dir, env) if ep in DESKTOP_ENTRYPOINTS})
 
 
 def _desktop_entry_probe(doc, env, keyswitch_dir):
@@ -437,12 +455,13 @@ def _applied_entry_mtime(lib):
 def live_key_for_session(env=None, session_id=None, config_dir=None, config_library=None):
     """The key hint the LONG-LIVED process behind <session_id> is actually spending.
 
-    A desktop Code-tab process keeps the credential it was spawned with (measured
-    2026-12-13), so the APPLIED config's key describes only processes started after it
-    was applied. Correction, by probe basis:
+    A desktop Code-tab process does not re-read its credential on a switch (measured
+    2026-12-13); the app refetches it whenever it spawns ANY session's process (2026-12-14). So
+    "the start" below is the latest of the session's own starts and every desktop start since.
+    Correction, by probe basis:
     - keyswitch-state WITH periods (desktop helper-script): the newest period at or
-      before the session's process start; none covers it -> None (never guessed).
-    - static-key (desktop): None when the applied entry file postdates the process start.
+      before the start; none covers it -> None (never guessed).
+    - static-key (desktop): None when the applied entry file postdates the start.
     - keyswitch-state WITHOUT periods (CLI helper launch): the helper serves the live
       state, and a token-env probe is the spawn credential itself — both are the truth.
     No process start known for the session -> the uncorrected probe (legacy behaviour)."""
@@ -453,7 +472,8 @@ def live_key_for_session(env=None, session_id=None, config_dir=None, config_libr
     starts = process_starts(config_dir, env).get(session_id) or []
     if not starts:
         return probe
-    start = max(starts)
+    # the app refetched its key at every desktop start since, whichever session it spawned
+    start = max(starts + desktop_app_starts(config_dir, env))
     basis = probe.get("basis")
     if basis == "keyswitch-state" and probe.get("periods") is not None:
         # periods ascend (keyswitch_periods sorts; pinned by test); the LAST period at or
