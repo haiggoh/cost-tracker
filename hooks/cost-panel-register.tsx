@@ -175,7 +175,7 @@ const dayCells = (ui: ElementTable, r: RangeRow) => {
       ? <Text key={`${r.label}-label`} tabular>{r.label}</Text>
       : (
         <Box key={`${r.label}-meter`} width={METER_COLS + r.label.length + figure.length + METER_GAPS}>
-          <Progress label={r.label} value={r.usd} max={r.usd / r.frac} valueText={figure} color={METER_COLOR[dayState(r.frac)]} />
+          <Progress label={r.label} value={r.frac} max={1} valueText={figure} color={METER_COLOR[dayState(r.frac)]} />
         </Box>
       ),
     r.frac === null && <Text key={`${r.label}-usd`} tabular>{figure}</Text>,

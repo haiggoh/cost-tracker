@@ -48,7 +48,7 @@ const result = (exitCode: number, stdout = '') => ({
 
 // The fake engine: answers the CLI and ui calls, records what the mod asked.
 // `range --days N --fast --json` answers: a value per window unless a test says otherwise
-const NOW_S = 1765800000
+const NOW_S = 1797336000 // 2026-12-15 12:00 UTC
 const rangeValue = (n: number) => ({
   contract: 1, n, generated_at: NOW_S, cap_usd: 80, total_usd: n * 10, avg_usd: 10, peak_day: '2026-12-15',
   days: Array.from({ length: n }, (_, i) => ({
@@ -366,7 +366,9 @@ test('window buttons: Today, 7 days, 30 days; 7 days draws LAST 7 DAYS and one r
   expect(runs.length).toBeGreaterThan(0)
   expect(runs[0]?.slice(-5)).toEqual(['range', '--days', '7', '--fast', '--json'])
   await press(pane, 'win-30', rec.clock)
-  expect(dayRows(await textsOf(pane))).toHaveLength(30)
+  const thirty = await textsOf(pane)
+  expect(thirty).toContain('LAST 30 DAYS')
+  expect(dayRows(thirty)).toHaveLength(30)
   await press(pane, 'win-today', rec.clock)
   const today = await textsOf(pane)
   expect(today).toContain('THIS KEY')
@@ -420,4 +422,44 @@ test('the window survives a redraw; no state write is denied while drawing', asy
   await rec.clock.advance(60_000)
   await pane.redraw()
   expect(dayRows(await textsOf(pane))).toHaveLength(30)
+})
+
+// M3 review: a $0.00 day (frac 0) once made the meter's max 0/0 = NaN; each meter is the day's
+// fraction of the summed caps, coloured by the same thresholds as the key meters
+test('range meters: one per day, value = the day against the summed caps, a $0 day included', async ($, on) => {
+  const days = [0, 40, 60, 80, 10, 10, 10].map((usd, i) => ({ day: `2026-12-${String(9 + i).padStart(2, '0')}`, usd, source: 'gateway' }))
+  const rec = engine(on, { status: TWO_KEYS, range: n => ({ ...rangeValue(n), days }) })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await runPanel($ as never)
+  // mobile keeps Progress as itself (the kit draws it as Box and Text elsewhere)
+  const pane = (await $.ui.mount({
+    plugin: 'cost-tracker', surface: 'mobile', component: 'Pane', requestId: 'cost-panel',
+    props: { title: 'Cost Tracker', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
+  } as never)) as Mounted & { redraw: () => Promise<void> }
+  await press(pane, 'win-7', rec.clock)
+  const meters = (await pane.findAll({ type: 'Progress' })).map(m => m.props ?? {})
+  expect(meters.map(m => m.label)).toEqual(days.map(d => d.day.slice(5)))
+  expect(meters.map(m => m.value)).toEqual([0, 0.5, 0.75, 1, 0.125, 0.125, 0.125])
+  expect(meters.map(m => m.valueText)).toEqual(['$0.00', '$40.00', '$60.00', '$80.00', '$10.00', '$10.00', '$10.00'])
+  expect(meters.map(m => m.color)).toEqual(['success', 'success', 'warning', 'error', 'success', 'success', 'success'])
+})
+
+test('while pending, the range is read again at most every 5 s', async ($, on) => {
+  const rec = engine(on, { status: TWO_KEYS, range: n => ({ contract: 1, n, pending: true, since: NOW_S }) })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await runPanel($ as never)
+  const pane = await paneOf($)
+  await press(pane, 'win-7', rec.clock)
+  const reads = () => rec.runs.filter(a => a.includes('range')).length / 2 // bin/ and scripts/ per read
+  const first = reads()
+  for (const step of [1_000, 3_000]) {           // +4 s: not yet
+    await rec.clock.advance(step)
+    await pane.redraw()
+    await rec.clock.settle()
+  }
+  expect(reads()).toBe(first)
+  await rec.clock.advance(2_000)                 // +6 s
+  await pane.redraw()
+  await rec.clock.settle()
+  expect(reads()).toBe(first + 1)
 })

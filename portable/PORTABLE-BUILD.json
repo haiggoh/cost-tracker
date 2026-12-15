@@ -139,7 +139,7 @@
     ".claude-plugin/plugin.json": "bfa2c1d569f89d1f78b8c7805ee09d0368253b120742680b07a6b7ac32423f5f",
     "commands/cost-today.md": "36018b49f7f931f95f830e42cf7ee5088db379ea6b9e0f61d2a3cb1ff5f9d211",
     "docs/history-and-incidents.md": "e7624dbf940eec702e8d46aa9b38c6eb2d6bf31de4fd55f382dbf542b742319a",
-    "hooks/cost-panel-register.tsx": "d94969c9d153ad496f9a74e16036a94ad6996fc0ca7fdd37fd5e43b122a75a6a",
+    "hooks/cost-panel-register.tsx": "4abc31d8b40bb02ac210564e1d0bee201008feca7b2765e8617c7e97d539c12d",
     "hooks/cost-panel-view.ts": "04c2ff0b233e1eb48e8f96190239b2627cb16aed1149c281d26c4e46d972d459",
     "hooks/hooks.json": "24fb673ea740fc30095e44f5beaacfe44f7ab084f235d3ced058c0503075903c",
     "hooks/session-end-reconcile.py": "91835e3a623f3be564786528a5c038e6c1abd9598fd0d1a116812ed74de3e174",
@@ -170,7 +170,7 @@
     "types/index.d.ts": "c73a0b77886b97598f6f270704771f87a8822a6e5287a708c997d6ef00abc810"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "e3f1610a91b4a61602d494c6bb4b85a4de028e79",
+  "source_commit": "84c9d68faf24616fcad09c2c99c0eca7a0d37e1a",
   "source_repo": "haiggoh/cost-tracker",
   "transform_version": "1"
 }
