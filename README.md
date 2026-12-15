@@ -72,6 +72,18 @@ read: one row per UTC day, a meter against the known keys' caps summed, "est." o
 comes from the estimate, then the average per day and the peak day. While the cache builds the
 pane shows a loading line; a rebuild still pending after 600 s shows an error line with Refresh.
 
+In a **free-lane session** (a free API through the free-agents proxy, or a local model; 0.37.0) the
+panel says what the session *saved*, as the status line does: the session's model rows without
+their `session $` figure (for a free session that figure is the phantom, not money spent), then
+`free api session saved $X · today: $Y saved with free agents`, then the paid keys unmarked under
+**PAID KEYS TODAY** (no key is in use, so no cap verdict). The band shows the same saved row in
+place of the key meter, and the 7 / 30 day rows add a green `saved $Z` on days free sessions saved
+more than half a cent. The mod names the lane by passing the session's `ANTHROPIC_BASE_URL` to
+`cost-tracker session-info --base-url` (loopback + the proxy band = free API, ports 8000–8010 =
+local). A surface that does not hand the variable to the mod, or a URL no rule claims, draws the
+paid panel exactly as before. Verified against transcripts and the status line's own rule; **not
+yet run inside the 3P desktop app**, where it is unknown whether the app passes the variable.
+
 The mod is seat-aware (the engine's `session.start` event carries `surface`): in the
 **desktop apps** (Claude desktop Code tab, ChatGPT desktop Codex mode where mods run)
 the pane opens **on by default** at launch — a widget seat renders a one-line glance
