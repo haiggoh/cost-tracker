@@ -992,12 +992,29 @@ def transcript_paths():
     if override and not os.path.isdir(override):
         raise ValueError("COST_TRACKER_COWORK_DIR is not a directory: " + override)
     cowork = override or COWORK_DIR
+    # One walk per process: paths_for_day() asks once per DAY, and the walk was 35 of 64 s of a
+    # 7-day report (2026-12-15). Keyed on the roots, which cost-tracker and tests rebind.
+    key = (PROJECTS_DIR, cowork)
+    hit = _PATHS_MEMO.get(key)
+    if hit is not None:
+        return list(hit)
     out = glob.glob(os.path.join(PROJECTS_DIR, "**", "*.jsonl"), recursive=True)
     if os.path.isdir(cowork):
         out += [p for p in glob.glob(os.path.join(cowork, "**", ".claude", "projects", "**",
                                                   "*.jsonl"), recursive=True)
                 if os.path.basename(p) != "audit.jsonl"]
+    _PATHS_MEMO[key] = tuple(out)
     return out
+
+
+_PATHS_MEMO = {}
+_CLASSIFIER_MEMO = {}
+
+
+def _clear_scan_memos():
+    """Forget the per-process walk and classifier events (tests; a long-lived caller)."""
+    _PATHS_MEMO.clear()
+    _CLASSIFIER_MEMO.clear()
 
 
 def files_modified_today():
@@ -1025,15 +1042,8 @@ def files_modified_today():
 
 
 def _record_is_today(d, day=None):
-    ts = d.get("timestamp")
-    if not ts:
-        return False
-    try:
-        # Transcript timestamps are ISO-8601 UTC with a "Z" suffix.
-        return (datetime.fromisoformat(ts.replace("Z", "+00:00")).date().isoformat()
-                == (day or TODAY))
-    except ValueError:
-        return False
+    day_of = _record_day(d)
+    return day_of is not None and day_of == (day or TODAY)
 
 
 # A response served by LOCAL/free inference carries the id its server minted, not an Anthropic
@@ -1235,57 +1245,93 @@ def classifier_usd_per_call():
     return 0.0265
 
 
+def _record_day(d):
+    """The UTC day of a transcript record, or None (no or bad timestamp) — _record_is_today's rule."""
+    ts = d.get("timestamp")
+    if not ts:
+        return None
+    try:
+        # Transcript timestamps are ISO-8601 UTC with a "Z" suffix.
+        return datetime.fromisoformat(ts.replace("Z", "+00:00")).date().isoformat()
+    except ValueError:
+        return None
+
+
+def _classifier_events(path):
+    """{UTC day: (n_calls, weighted_context_tokens)} for one transcript, parsed ONCE per process
+    (keyed by mtime+size like _ROWS_CACHE, so a file that changes is read again). The permission
+    mode carries across records whatever their day; the tool-call dedupe is kept PER DAY, so
+    each day's figure equals the old one-pass-per-day result."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return {}
+    key = (path, st.st_mtime_ns, st.st_size)
+    hit = _CLASSIFIER_MEMO.get(key)
+    if hit is not None:
+        return hit
+    out = {}
+    seen = {}
+    try:
+        f = open(path, "r", errors="ignore")
+    except OSError:
+        return out
+    mode = None
+    with f:
+        for line in f:
+            if '"permissionMode"' not in line and '"assistant"' not in line:
+                continue
+            try:
+                d = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            pm = d.get("permissionMode")
+            if pm:
+                mode = pm
+            if d.get("type") != "assistant" or mode != "auto":
+                continue
+            day = _record_day(d)
+            if day is None:
+                continue
+            msg = d.get("message") or {}
+            model = msg.get("model") or ""
+            if rate_for(model) is None or is_local_message_id(msg.get("id")):
+                continue  # local/spoofed/synthetic — not a gateway turn
+            u = msg.get("usage") or {}
+            # A tool_use block can be repeated across records of one response; its own
+            # id is the unit, so each call is counted once (per day, as before).
+            day_seen = seen.setdefault(day, set())
+            tools = 0
+            for c in msg.get("content") or []:
+                if (isinstance(c, dict) and c.get("type") == "tool_use"
+                        and c.get("name") not in READ_ONLY_TOOLS):
+                    bid = c.get("id")
+                    if bid and bid in day_seen:
+                        continue
+                    if bid:
+                        day_seen.add(bid)
+                    tools += 1
+            if not tools:
+                continue
+            ctx = ((u.get("input_tokens") or 0) + (u.get("cache_read_input_tokens") or 0)
+                   + (u.get("cache_creation_input_tokens") or 0))
+            n, w = out.get(day, (0, 0))
+            out[day] = (n + tools, w + tools * ctx)
+    _CLASSIFIER_MEMO[key] = out
+    return out
+
+
 def classifier_calls(paths, day=None, skip_sids=None):
     """(n_calls, weighted_context_tokens) for auto-mode, non-read-only tool calls on `day`."""
+    want = day or TODAY
     n = 0
     weighted = 0
     for path in set(paths):
         if skip_sids and _session_id_of(path) in skip_sids:
             continue
-        try:
-            f = open(path, "r", errors="ignore")
-        except OSError:
-            continue
-        mode = None
-        seen_blocks = set()
-        with f:
-            for line in f:
-                if '"permissionMode"' not in line and '"assistant"' not in line:
-                    continue
-                try:
-                    d = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                pm = d.get("permissionMode")
-                if pm:
-                    mode = pm
-                if d.get("type") != "assistant" or mode != "auto":
-                    continue
-                if not _record_is_today(d, day):
-                    continue
-                msg = d.get("message") or {}
-                model = msg.get("model") or ""
-                if rate_for(model) is None or is_local_message_id(msg.get("id")):
-                    continue  # local/spoofed/synthetic — not a gateway turn
-                u = msg.get("usage") or {}
-                # A tool_use block can be repeated across records of one response; its own
-                # id is the unit, so each call is counted once.
-                tools = 0
-                for c in msg.get("content") or []:
-                    if (isinstance(c, dict) and c.get("type") == "tool_use"
-                            and c.get("name") not in READ_ONLY_TOOLS):
-                        bid = c.get("id")
-                        if bid and bid in seen_blocks:
-                            continue
-                        if bid:
-                            seen_blocks.add(bid)
-                        tools += 1
-                if not tools:
-                    continue
-                ctx = ((u.get("input_tokens") or 0) + (u.get("cache_read_input_tokens") or 0)
-                       + (u.get("cache_creation_input_tokens") or 0))
-                n += tools
-                weighted += tools * ctx
+        c, w = _classifier_events(path).get(want, (0, 0))
+        n += c
+        weighted += w
     return n, weighted
 
 
