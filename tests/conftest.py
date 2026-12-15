@@ -58,6 +58,11 @@ def load_ct(tmp_path, today="2026-09-03", cap=None, savings_cmd="/bin/false",
     os.environ.pop("COST_TRACKER_MARKUP", None)
     os.environ.pop("COST_TRACKER_FEE", None)
     os.environ.pop("COST_TRACKER_APPLY_GAP", None)
+    # The phantom is shown at Sonnet prices with caching assumed since 0.38.0. Inherited, this
+    # machine's config would rescale every saved figure in the suite, so every test starts on the
+    # stored basis (opus, uncached); tests of the real defaults delete these two variables.
+    os.environ["COST_TRACKER_PHANTOM_BASIS"] = "opus"
+    os.environ["COST_TRACKER_PHANTOM_CACHE"] = "off"
     # The CONNECTION decides which cap and fee apply (0.12.0). Inherited, this machine's real
     # ANTHROPIC_BASE_URL would decide it, so the suite would pass on a gateway box and fail on a
     # stranger's. Pin a neutral, UNREGISTERED gateway (fee 1.0, learned caps apply) — the shape

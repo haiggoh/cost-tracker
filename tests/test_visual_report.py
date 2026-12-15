@@ -99,12 +99,15 @@ def test_the_sonnet_basis_halves_the_phantom_and_spares_spend(tmp_path):
     assert "40.00" in out, "spend must be untouched by the basis"
 
 
-def test_the_default_basis_changes_nothing(tmp_path):
-    """opus is the stored figure's own basis, so a default run is byte-identical to before this
-    feature existed — the safest possible default for a number people have been reading."""
+def test_the_stored_basis_changes_nothing(tmp_path, monkeypatch):
+    """opus + uncached is the stored figure's own basis, so choosing it reproduces the recorded
+    number byte for byte. (0.38.0 made Sonnet with caching assumed the DEFAULT, see
+    test_phantom_basis.py; this is the explicit way back, and the anchor every other test runs on.)"""
     # load_ct returns (module, ledger) -- the tuple, not the module.
     ct, _ledger = load_ct(tmp_path)
-    assert _basis(ct, "opus") == pytest.approx(1.0)
+    monkeypatch.setenv("COST_TRACKER_PHANTOM_BASIS", "opus")
+    monkeypatch.setenv("COST_TRACKER_PHANTOM_CACHE", "off")
+    assert ct.phantom_basis_factor() == pytest.approx(1.0)
     assert ct.phantom_basis_name() == "Opus 5.5 (as recorded)"
     data = {"period": "today", "cloud_usd": 1.0, "local_phantom_usd": 100.0,
             "local_phantom_basis_usd": 100.0, "local_saved_basis_usd": 0.0,

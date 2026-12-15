@@ -588,36 +588,82 @@ PHANTOM_BASIS_OPUS = 1.0
 PHANTOM_BASIS_SONNET = 0.5
 
 
-def phantom_basis_factor():
-    """Factor for rendering the savings axis, from the basis config. `opus` (default) is the
-    stored figure's own basis and changes nothing; `sonnet` re-prices what the same work would
-    have cost on Sonnet 5.5. A bare number is taken as a custom factor."""
+# 0.38.0: what is DISPLAYED is the stored figure x phantom_basis_factor() = basis x cache.
+# The stored figure (ledger field 4) is the client's own: the free lane reports no cache reads, so
+# every turn's whole context is priced as fresh Opus 5.5 input. Measured 2026-12-15 over 90 free
+# sessions: booked / re-priced-uncached median 1.03, and a run that cached (full price only for what
+# each turn ADDS to the context, the rest read at 0.05x) costs 0.095 of that (IQR 0.08-0.12, 0.126
+# for 10-60 turns, 0.074 for 200+). Sonnet 5.5 is exactly half of Opus 5.5 in budget-tally's table.
+PHANTOM_CACHE_FACTOR = 0.095
+_PHANTOM_CACHE_OFF = ("off", "none", "uncached", "no")
+_PHANTOM_WARNED = set()
+
+
+def _phantom_setting(env_name, key):
+    """The raw setting, lower-cased: the environment wins over config `phantom.<key>`; None = unset."""
+    env = os.environ.get(env_name)
+    if env and env.strip():
+        return env.strip().lower()
     try:
         cfg = read_config() or {}
     except Exception:
         cfg = {}
-    basis = os.environ.get("COST_TRACKER_PHANTOM_BASIS") \
-        or ((cfg.get("phantom") or {}).get("basis") if isinstance(cfg.get("phantom"), dict) else None) \
-        or "opus"
-    basis = str(basis).strip().lower()
+    ph = cfg.get("phantom") if isinstance(cfg.get("phantom"), dict) else {}
+    val = ph.get(key)
+    return str(val).strip().lower() if val is not None else None
+
+
+def _phantom_basis_part():
+    """(factor, name) of the basis alone: sonnet (the default), opus, or a bare number."""
+    basis = _phantom_setting("COST_TRACKER_PHANTOM_BASIS", "basis") or "sonnet"
     if basis in ("sonnet", "sonnet-5.5", "sonnet-5"):
-        return PHANTOM_BASIS_SONNET
+        return PHANTOM_BASIS_SONNET, "Sonnet 5.5"
     if basis in ("opus", "opus-5.5", "opus-5", "stored", "as-recorded"):
-        return PHANTOM_BASIS_OPUS
+        return PHANTOM_BASIS_OPUS, "Opus 5.5"
     try:
         v = float(basis)
     except ValueError:
-        return PHANTOM_BASIS_OPUS
-    return v if v > 0 else PHANTOM_BASIS_OPUS
+        return PHANTOM_BASIS_OPUS, "Opus 5.5"
+    return (v, f"custom ×{v:g}") if v > 0 else (PHANTOM_BASIS_OPUS, "Opus 5.5")
+
+
+def phantom_cache_factor():
+    """What a run that cached would have paid, as a share of the uncached price: the measured
+    default, 1.0 for off/none/uncached, or a number in (0, 1]. A set but invalid value names itself
+    on stderr once and falls back to the default (a render path must not abort)."""
+    raw = _phantom_setting("COST_TRACKER_PHANTOM_CACHE", "cache")
+    if raw in (None, "", "assumed", "on", "default"):
+        return PHANTOM_CACHE_FACTOR
+    if raw in _PHANTOM_CACHE_OFF:
+        return 1.0
+    try:
+        v = float(raw)
+    except ValueError:
+        v = 0.0
+    if 0 < v <= 1:
+        return v
+    if raw not in _PHANTOM_WARNED:
+        _PHANTOM_WARNED.add(raw)
+        print(f"cost-tracker: ignoring invalid phantom cache setting {raw!r} "
+              f"(COST_TRACKER_PHANTOM_CACHE / phantom.cache); using {PHANTOM_CACHE_FACTOR}",
+              file=sys.stderr)
+    return PHANTOM_CACHE_FACTOR
+
+
+def phantom_basis_factor():
+    """Factor for rendering the savings axis: basis x cache. `opus` + cache `off` is the stored
+    figure's own basis and changes nothing; the default is Sonnet 5.5 with caching assumed."""
+    return _phantom_basis_part()[0] * phantom_cache_factor()
 
 
 def phantom_basis_name():
-    f = phantom_basis_factor()
-    if f == PHANTOM_BASIS_OPUS:
+    _, base = _phantom_basis_part()
+    cache = phantom_cache_factor()
+    if base == "Opus 5.5" and cache == 1.0:
         return "Opus 5.5 (as recorded)"
-    if f == PHANTOM_BASIS_SONNET:
-        return "Sonnet 5.5 basis"
-    return f"custom ×{f:g}"
+    if cache == PHANTOM_CACHE_FACTOR:
+        return f"{base}, caching assumed"
+    return f"{base}, " + ("uncached" if cache == 1.0 else f"caching ×{cache:g}")
 
 
 def _median(xs):
@@ -2232,6 +2278,7 @@ def collect(period="today", since=None, fast=False, days=None, ndays=None,
         # computed for a render that will not show it.
         "daily_series": (daily_totals(sorted(days)) if want_series and len(days) > 1 else None),
         "phantom_basis": phantom_basis_name(),
+        "phantom_factor": basis_factor,
         # Period-scoped (0.21.5): a malformed row from another day cannot change this
         # period's figure, so it no longer marks it INCOMPLETE. `doctor` lists them all.
         "quarantined": scope_quarantine(quarantined, days),
