@@ -50,6 +50,7 @@ n=$(COST_TRACKER_CODEX_TOKEN=sk-ambient OPENAI_API_KEY=sk-ambient bash -c \
 is "ambient COST_TRACKER_CODEX_TOKEN/OPENAI_API_KEY are scrubbed for children" "0" "$n"
 
 TMP="$(mktemp -d)"
+export TMP   # the B5 guard's Python reads os.environ['TMP']; unexported it KeyError'd and the guard passed vacuously
 trap 'rm -rf "$TMP"' EXIT
 
 # A fake renderer stands in for statusline-render.sh so we can prove the passthrough is verbatim.
@@ -363,6 +364,8 @@ is "a genuinely unknown model is still reported" "$(price_of claude-nonexistent-
 
 # --- B5: THE RECURRENCE GUARD. Every model id actually present in recent transcripts must be
 # priceable. This is what fails at the NEXT model rename, instead of silently tallying $0.
+mkdir -p "$TMP/transcripts"
+printf '%s\n' '{"message":{"model":"claude-opus-5-5","usage":{"input_tokens":1}}}' > "$TMP/transcripts/t1.jsonl"
 unpriced="$(python3 - <<'PY'
 import glob, importlib.util, json, os
 spec = importlib.util.spec_from_file_location("bt", os.environ["TALLY"])
