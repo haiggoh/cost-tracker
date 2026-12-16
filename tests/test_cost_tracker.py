@@ -640,3 +640,26 @@ def test_five_field_line_parses_without_quarantine(tmp_path):
     (ledger / sid).write_text("2026-09-03 0 0 90.5 73.77")
     data = ct.collect("today")
     assert data["quarantined"] == []
+
+
+# --- the fast path must not open every ledger file ever written -----------------------------
+def test_fast_merged_records_never_opens_files_older_than_today(tmp_path):
+    """2026-12-16 outage: `statusline --fast --json` opened ~1,450 per-session files at
+    50-70 ms each (110.9 s of a 121.9 s run) and the engine kills a run at 30 s, so the
+    panel showed "statusline failed". The per-session file is OVERWRITTEN every render
+    with the CURRENT day's row, so a file not written since UTC midnight cannot hold a
+    today row. The fast read therefore never opens one: proven by an old file whose
+    content would quarantine — it stays unread on the fast path and is still read on
+    the slow one."""
+    import os
+    from datetime import datetime, timezone
+    ct, ledger = load_ct(tmp_path)
+    (ledger / "aaaaaaaa-0000-0000-0000-000000000001").write_text("2026-09-03 12.5")
+    old = ledger / "bbbbbbbb-0000-0000-0000-000000000002"
+    old.write_text("NOT A LEDGER LINE")          # if opened, it is quarantined
+    before_today = datetime(2026, 9, 2, 23, 59, tzinfo=timezone.utc).timestamp()
+    os.utime(old, (before_today, before_today))
+    _m, fast_bad, _d = ct._merged_records(fast=True)
+    assert all(q["session_id"] != old.name for q in fast_bad)     # never opened
+    _m, slow_bad, _d = ct._merged_records(fast=False)
+    assert any(q["session_id"] == old.name for q in slow_bad)     # the slow path still reads it

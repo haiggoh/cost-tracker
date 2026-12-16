@@ -1029,8 +1029,21 @@ def parse_ledger_line(session_id, text):
     return parse_ledger_fields(session_id, fields, text.strip())
 
 
-def read_ledger():
-    """Every record currently in the ledger dir, valid or quarantined."""
+def _utc_day_start(day):
+    """Epoch seconds of `day` 00:00 UTC — the mtime floor for a today-scoped read."""
+    d = date.fromisoformat(day)
+    return datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp()
+
+
+def read_ledger(mtime_floor=None):
+    """Every record currently in the ledger dir, valid or quarantined.
+
+    mtime_floor: epoch seconds — files last modified BEFORE it are never opened. The
+    per-session file is OVERWRITTEN every render with the CURRENT day's row, so a file
+    not written since the floor cannot hold a row at or after it; a caller scoped to
+    "today" passes _utc_day_start(TODAY) instead of opening every file ever written
+    (2026-12-16 outage: ~1,450 files x 50-70 ms per refresh = 110.9 s of a 121.9 s run
+    against the engine's 30 s timeout)."""
     out = []
     try:
         names = sorted(os.listdir(LEDGER_DIR))
@@ -1040,6 +1053,12 @@ def read_ledger():
         if name.endswith(".tmp") or name.startswith("."):
             continue
         path = os.path.join(LEDGER_DIR, name)
+        if mtime_floor is not None:
+            try:
+                if os.path.getmtime(path) < mtime_floor:
+                    continue
+            except OSError:
+                pass                    # unstatable: let the open below decide
         try:
             if not os.path.isfile(path):
                 continue
@@ -1657,7 +1676,10 @@ def _merged_records(fast=False):
     our daily figure against the gateway's, and that comparison is worthless if the
     reported total and the calibrated total are assembled by two different code paths.
     """
-    ledger = read_ledger()
+    # fast is today-scoped (collect("today", fast=True)): a ledger file last written
+    # before UTC midnight cannot hold a today row, so it is never opened — read_ledger
+    # used to open every file ever written per refresh (2026-12-16: 110.9 s of 121.9 s).
+    ledger = read_ledger(mtime_floor=_utc_day_start(TODAY) if fast else None)
     # History is read on the FAST path too (0.24.0). The per-session ledger file holds
     # only the LAST render, so without history a session resumed under a new key booked
     # its whole day to that last key (2026-11-26: Code4 $51.46 on the fast path vs
