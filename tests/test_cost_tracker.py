@@ -643,7 +643,7 @@ def test_five_field_line_parses_without_quarantine(tmp_path):
 
 
 # --- the fast path must not open every ledger file ever written -----------------------------
-def test_fast_merged_records_never_opens_files_older_than_today(tmp_path):
+def test_fast_merged_records_never_opens_files_older_than_today(tmp_path, monkeypatch):
     """2026-12-16 outage: `statusline --fast --json` opened ~1,450 per-session files at
     50-70 ms each (110.9 s of a 121.9 s run) and the engine kills a run at 30 s, so the
     panel showed "statusline failed". The per-session file is OVERWRITTEN every render
@@ -651,6 +651,7 @@ def test_fast_merged_records_never_opens_files_older_than_today(tmp_path):
     today row. The fast read therefore never opens one: proven by an old file whose
     content would quarantine — it stays unread on the fast path and is still read on
     the slow one."""
+    import builtins
     import os
     from datetime import datetime, timezone
     ct, ledger = load_ct(tmp_path)
@@ -659,7 +660,40 @@ def test_fast_merged_records_never_opens_files_older_than_today(tmp_path):
     old.write_text("NOT A LEDGER LINE")          # if opened, it is quarantined
     before_today = datetime(2026, 9, 2, 23, 59, tzinfo=timezone.utc).timestamp()
     os.utime(old, (before_today, before_today))
+    # spy on the OPEN itself: quarantine-list absence alone would stay green under an
+    # opens-then-discards refactor (review finding, gemini-3.8-flash 2026-12-16)
+    opened = []
+    real_open = builtins.open
+
+    def spy_open(path, *a, **k):
+        opened.append(os.fspath(path))
+        return real_open(path, *a, **k)
+
+    monkeypatch.setattr(builtins, "open", spy_open)
     _m, fast_bad, _d = ct._merged_records(fast=True)
-    assert all(q["session_id"] != old.name for q in fast_bad)     # never opened
+    fast_opened = list(opened)
+    assert all(q["session_id"] != old.name for q in fast_bad)     # never quarantined
+    assert not any(p.endswith(old.name) for p in fast_opened)     # and never OPENED
     _m, slow_bad, _d = ct._merged_records(fast=False)
     assert any(q["session_id"] == old.name for q in slow_bad)     # the slow path still reads it
+
+
+def test_collect_asks_for_the_fast_ledger_read_only_when_today_scoped(tmp_path, monkeypatch):
+    """fast=True means 'today-scoped read': _merged_records then skips every ledger file
+    not written since UTC midnight (the 2026-12-16 outage fix). A multi-day collect that
+    inherited that flag would silently drop old-day rows from its aggregation, so the
+    flag may only travel with a day set of exactly {TODAY} — anything else must arrive
+    as the full read."""
+    ct, _ledger = load_ct(tmp_path)
+    seen = []
+    real = ct._merged_records
+
+    def spy(fast=False):
+        seen.append(fast)
+        return real(fast=fast)
+
+    monkeypatch.setattr(ct, "_merged_records", spy)
+    ct.collect("today", fast=True)
+    ct.collect("week", fast=True)     # the trap: a fast multi-day read would under-report
+    ct.collect("today", fast=False)
+    assert seen == [True, False, False]

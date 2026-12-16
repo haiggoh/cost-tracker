@@ -2021,7 +2021,10 @@ def collect(period="today", since=None, fast=False, days=None, ndays=None,
         else:
             label = (PERIODS.get(period, (period, ""))[0] if not since
                      else f"since {since}")
-    merged, quarantined, deltas = _merged_records(fast=fast)
+    # fast=True reaches _merged_records ONLY when the resolved day set is exactly
+    # {TODAY}: the fast read skips every ledger file not written since UTC midnight,
+    # so a multi-day collect inheriting it would silently drop old-day rows.
+    merged, quarantined, deltas = _merged_records(fast=fast and days == {TODAY})
 
     per_session_day = {k: v for k, v in merged.items() if k[1] in days}
 
