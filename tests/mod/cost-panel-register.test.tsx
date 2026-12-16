@@ -56,8 +56,12 @@ const rangeValue = (n: number) => ({
     source: i < n - 3 ? 'estimate' : 'gateway',
   })),
 })
+// statusFail: how bin/'s `statusline` run fails (a result, or an Error the run rejects with, as
+// at the engine's 30 s timeout); scripts/ is then absent, as in the marketplace layout (sh: 127)
+type StatusFail = { exitCode: number; stderr: string } | Error
+const EXIT_NOT_FOUND = 127
 const engine = (on: On, o: { binExists?: boolean; status?: object; range?: (n: number) => object; session?: object;
-  env?: Record<string, string> } = {}) => {
+  env?: Record<string, string>; statusFail?: StatusFail } = {}) => {
   const binExists = o.binExists ?? true
   const status = o.status ?? STATUS
   const range = o.range ?? rangeValue
@@ -72,6 +76,12 @@ const engine = (on: On, o: { binExists?: boolean; status?: object; range?: (n: n
     const isBin = e.argv.some(a => a.includes('/bin/'))
     if (e.argv.some(a => a.endsWith('cost-tracker'))) {
       if (isBin && !binExists) return result(EXIT2)
+      const fail = o.statusFail
+      if (fail && e.argv.includes('statusline')) {
+        if (!isBin) return { value: { ...result(EXIT_NOT_FOUND).value, stderr: 'sh: cannot open scripts/cost-tracker: No such file' } }
+        if (fail instanceof Error) return { deny: fail.message } as never // a hook's deny rejects the $ call
+        return { value: { ...result(fail.exitCode).value, stderr: fail.stderr } }
+      }
       if (e.argv.includes('range')) return result(EXIT0, JSON.stringify(range(Number(e.argv[e.argv.indexOf('--days') + 1]))))
       return result(EXIT0, JSON.stringify(e.argv.includes('session-info') ? (o.session ?? SESSION) : status))
     }
@@ -167,6 +177,32 @@ test('refresh is single-flight', async ($, on) => {
   await renderPane($ as never)
   const after = statuslineRuns(rec).length
   expect(after - before).toBeLessThanOrEqual(2) // one refresh's probe of bin/ and scripts/
+})
+
+const paneText = async ($: unknown) => {
+  const mounted = (await renderPane($ as never)) as { findAll: (q: { type: string }) => Promise<unknown[]> }
+  return JSON.stringify(await mounted.findAll({ type: 'Text' }))
+}
+
+// 2026-12-16: the panel read only 'statusline failed — run it in a shell' while every run hit the
+// engine's 30 s process.run timeout; the reason must reach the screen, with the command to run
+test('a failed statusline run names its exit code and last stderr line, from the layout that exists', async ($, on) => {
+  engine(on, { statusFail: { exitCode: EXIT1, stderr: 'Traceback (most recent call last):\n  ...\nValueError: boom\n' } })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await runPanel($ as never)
+  const screen = await paneText($)
+  expect(screen).toContain('exit 1: ValueError: boom')
+  expect(screen).not.toContain('No such file') // the absent scripts/ layout is not the reason
+  expect(screen).toContain('run: cost-tracker statusline --fast --json')
+})
+
+test('a statusline run the engine rejects (its timeout) shows the engine\'s reason', async ($, on) => {
+  engine(on, { statusFail: new Error('process.run: still running after 30000 ms') })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await runPanel($ as never)
+  const screen = await paneText($)
+  expect(screen).toContain('still running after 30000 ms')
+  expect(screen).toContain('run: cost-tracker statusline --fast --json')
 })
 
 test('portable layout: scripts/ is probed when bin/ is absent', async ($, on) => {

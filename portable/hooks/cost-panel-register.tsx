@@ -44,11 +44,29 @@ const WINDOWS: readonly { id: PaneWindow; label: string }[] = [
 const RANGE_POLL_MS = 5_000 // while a rebuild is pending: re-read the cache at most this often
 
 // The CLI lives in bin/ (marketplace layout) or scripts/ (portable layout): first one that exits 0.
-const runCli = async ($: EngineInterface, argv: readonly string[]): Promise<string | null> => {
-  const runs = await Promise.all(LAYOUT_DIRS.map(dir =>
-    $.process.run([CLI_RUNNER, `${$.plugin.root}/${dir}/cost-tracker`, ...argv]).catch(() => null)))
-  return runs.find(r => r !== null && r.exitCode === 0)?.stdout ?? null
+// A failure keeps its reason: 2026-12-16 every run hit process.run's 30 s timeout and the panel
+// could only say "failed — run it in a shell", which named neither the cause nor the command.
+type CliRun = { stdout: string; why?: undefined } | { stdout: null; why: string }
+type RunOutcome = { exitCode: number; stdout: string; stderr: string } | { rejected: string }
+const EXIT_NOT_FOUND = 127 // sh on a layout that is absent here
+const lastLine = (s: string) => s.split('\n').map(l => l.trim()).filter(Boolean).pop() ?? ''
+const failureReason = (r: RunOutcome): string => {
+  if ('rejected' in r) return r.rejected
+  const line = lastLine(r.stderr) // a Python traceback's last line is the exception itself
+  return line ? `exit ${r.exitCode}: ${line}` : `exit ${r.exitCode}`
 }
+const runCli = async ($: EngineInterface, argv: readonly string[]): Promise<CliRun> => {
+  const runs: RunOutcome[] = await Promise.all(LAYOUT_DIRS.map(dir =>
+    $.process.run([CLI_RUNNER, `${$.plugin.root}/${dir}/cost-tracker`, ...argv])
+      .catch((e: unknown): RunOutcome => ({ rejected: e instanceof Error ? e.message : String(e) }))))
+  const ok = runs.find(r => !('rejected' in r) && r.exitCode === 0)
+  if (ok && !('rejected' in ok)) return { stdout: ok.stdout }
+  // the absent layout always fails too; the reason worth showing is the other one's
+  const real = runs.find(r => 'rejected' in r || r.exitCode !== EXIT_NOT_FOUND) ?? runs[0]
+  return { stdout: null, why: real ? failureReason(real) : 'no layout to run' }
+}
+const failedText = (argv: readonly string[], why: string) =>
+  `cost-tracker ${argv[0]} failed (${why}) — run: cost-tracker ${argv.join(' ')}`
 
 // The session block reads THIS session's transcript: Desktop sends no status-line payload.
 const loadSession = async ($: EngineInterface): Promise<SessionInfo | null> => {
@@ -59,13 +77,13 @@ const loadSession = async ($: EngineInterface): Promise<SessionInfo | null> => {
   // the session's lane comes from its base URL; a surface that does not hand it over leaves the
   // argv as it was, and the panel draws the paid view
   const url = await $.env.get('ANTHROPIC_BASE_URL').catch(() => undefined)
-  const out = await runCli($, [...SESSION_INFO_ARGV, '--session', id, ...(url ? ['--base-url', url] : [])])
-  return out === null ? null : parseSessionInfo(out)
+  const { stdout } = await runCli($, [...SESSION_INFO_ARGV, '--session', id, ...(url ? ['--base-url', url] : [])])
+  return stdout === null ? null : parseSessionInfo(stdout)
 }
 
 const load = async ($: EngineInterface): Promise<Reply> => {
-  const [out, session] = await Promise.all([runCli($, STATUSLINE_ARGV), loadSession($)])
-  const reply = out === null ? { data: null, error: 'cost-tracker statusline failed — run it in a shell to see why' } : parseStatusline(out)
+  const [run, session] = await Promise.all([runCli($, STATUSLINE_ARGV), loadSession($)])
+  const reply = run.stdout === null ? { data: null, error: failedText(STATUSLINE_ARGV, run.why) } : parseStatusline(run.stdout)
   return { ...reply, session }
 }
 
@@ -118,10 +136,11 @@ const loadRange = async ($: EngineInterface, n: RangeWindow) => {
   try {
     const at = await $.clock.now()
     await update($, rangeAt, () => at)
-    const out = await runCli($, rangeArgv(n))
-    const reply: RangeReply = out === null
-      ? { data: null, pending: false, error: 'cost-tracker range failed — run it in a shell to see why' }
-      : parseRange(out)
+    const argv = rangeArgv(n)
+    const run = await runCli($, argv)
+    const reply: RangeReply = run.stdout === null
+      ? { data: null, pending: false, error: failedText(argv, run.why) }
+      : parseRange(run.stdout)
     if (n === 7) await update($, range7, () => reply)
     else await update($, range30, () => reply)
   } finally {
