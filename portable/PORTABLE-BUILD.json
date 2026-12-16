@@ -136,7 +136,7 @@
     }
   ],
   "files": {
-    ".claude-plugin/plugin.json": "ef478603ead15c5ec4002bf46cd651e1fe89750c040c5730726b84248c376652",
+    ".claude-plugin/plugin.json": "6fa44487729bcc395012f23ec258c995e9b4593e6fda8a739c63536ed3020c04",
     "commands/cost-today.md": "36018b49f7f931f95f830e42cf7ee5088db379ea6b9e0f61d2a3cb1ff5f9d211",
     "docs/history-and-incidents.md": "e7624dbf940eec702e8d46aa9b38c6eb2d6bf31de4fd55f382dbf542b742319a",
     "hooks/cost-panel-register.tsx": "d1b894c83496d27a812ada77717427a8c784c6bce308597b4e4a4ad1910d14bf",
@@ -170,7 +170,7 @@
     "types/index.d.ts": "2ae9b5dd8055700065d5e583708a6499f775c6ff8cfa82c973c4987f5503b079"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "494645d20b88440b56ecafa2e746ef78301fb248",
+  "source_commit": "961a3c0f391b4e67f9733675476588388b3de686",
   "source_repo": "haiggoh/cost-tracker",
   "transform_version": "1"
 }

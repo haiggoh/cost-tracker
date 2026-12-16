@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.38.1] — 2026-12-16 — the panel names its failures; the fast read stops re-reading the ledger
+
+### Fixed — the message, the cause, and the guard
+
+- **The panel says why a run failed, and names the command.** A failed or timed-out run
+  used to render only "cost-tracker statusline failed — run it in a shell to see why".
+  The panel now shows `exit N: <last stderr line>` (a traceback's last line is the
+  exception) or the engine's own timeout text, then the exact command:
+  `— run: cost-tracker statusline --fast --json`. A layout that is simply absent
+  (sh: 127) no longer shadows the real reason. (1c783fb)
+- **The 2026-12-16 outage root cause is fixed.** `statusline --fast --json` re-opened
+  every per-session ledger file on every refresh — ~1,450 files × 50–70 ms per open,
+  ~110 s against the engine's 30 s timeout, so the panel showed "statusline failed"
+  under load (7-day views kept working: they read one cache). The fast read now opens
+  only files written since UTC midnight — a per-session file is overwritten every
+  render, so an older file cannot hold a today row. Live measured on the same
+  ~1,450-file ledger: 0.61 s. Slow readers (range, doctor, calibrate) are unchanged.
+  (494645d, 961a3c0)
+- **The budget-ledger recurrence guard (B5) can fail again.** Since cf649f2 it passed
+  vacuously twice over — `TMP` was set but never exported (the guard's Python hit a
+  KeyError and the assertion read empty output as "none"), and the sandbox transcripts
+  that commit's message describes were never written. A planted unpriceable model id
+  now turns the guard red. (6e09572)
 ## [0.38.0] — 2026-12-15 — what free work saved is priced at Sonnet 5.5 with caching assumed
 
 ### Changed — the phantom's price is Sonnet 5.5 with caching assumed, not uncached Opus 5.5 list
