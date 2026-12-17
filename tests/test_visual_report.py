@@ -122,11 +122,13 @@ def test_a_custom_factor_is_honoured_and_never_silently_ignored(tmp_path):
     ct, _ledger = load_ct(tmp_path)
     assert _basis(ct, "0.25") == pytest.approx(0.25)
     assert _basis(ct, "1") == pytest.approx(1.0)
-    # A word that is not a known basis degrades to the stored basis rather than inventing one
-    assert _basis(ct, "banana") == pytest.approx(1.0)
-    # A non-positive factor is refused rather than flipping the axis negative
-    assert _basis(ct, "0") == pytest.approx(1.0)
-    assert _basis(ct, "-2") == pytest.approx(1.0)
+    # 0.38.2: an unknown word or a non-positive factor is refused. main() stops every command but
+    # the status line on it (tests/test_phantom_overrides.py); the render path itself draws at the
+    # DEFAULT basis, never the stored Opus one (that silent fallback doubled every saved figure).
+    default = _basis(ct, "sonnet")
+    assert _basis(ct, "banana") == pytest.approx(default)
+    assert _basis(ct, "0") == pytest.approx(default)
+    assert _basis(ct, "-2") == pytest.approx(default)
 
 
 def test_a_bar_is_clamped_so_a_long_value_cannot_overflow_the_track(tmp_path):

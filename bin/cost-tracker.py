@@ -617,10 +617,9 @@ def _phantom_setting(env_name, key):
     return str(val).strip().lower(), f"phantom.{key}"
 
 
-def _phantom_basis_part():
-    """(factor, name) of the basis alone: sonnet (the default), opus, or a bare number."""
-    basis, _source = _phantom_setting("COST_TRACKER_PHANTOM_BASIS", "basis")
-    basis = basis or "sonnet"
+def _parse_basis(raw):
+    """(factor, name) for a basis value; None when it is not one (unset reads as the default)."""
+    basis = raw or "sonnet"
     if basis in ("sonnet", "sonnet-5.5", "sonnet-5"):
         return PHANTOM_BASIS_SONNET, "Sonnet 5.5"
     if basis in ("opus", "opus-5.5", "opus-5", "stored", "as-recorded"):
@@ -628,15 +627,12 @@ def _phantom_basis_part():
     try:
         v = float(basis)
     except ValueError:
-        return PHANTOM_BASIS_OPUS, "Opus 5.5"
-    return (v, f"custom ×{v:g}") if v > 0 else (PHANTOM_BASIS_OPUS, "Opus 5.5")
+        return None
+    return (v, f"custom ×{v:g}") if v > 0 else None
 
 
-def phantom_cache_factor():
-    """What a run that cached would have paid, as a share of the uncached price: the measured
-    default, 1.0 for off/none/uncached, or a number in (0, 1]. A set but invalid value names itself
-    on stderr once and falls back to the default (a render path must not abort)."""
-    raw, source = _phantom_setting("COST_TRACKER_PHANTOM_CACHE", "cache")
+def _parse_cache(raw):
+    """The caching share for a cache value; None when it is not one (unset reads as the default)."""
     if raw in (None, "", "assumed", "on", "default"):
         return PHANTOM_CACHE_FACTOR
     if raw in _PHANTOM_CACHE_OFF:
@@ -644,14 +640,50 @@ def phantom_cache_factor():
     try:
         v = float(raw)
     except ValueError:
-        v = 0.0
-    if 0 < v <= 1:
+        return None
+    return v if 0 < v <= 1 else None
+
+
+_PHANTOM_SETTINGS = (
+    ("COST_TRACKER_PHANTOM_BASIS", "basis", _parse_basis, "sonnet, opus or a number above 0"),
+    ("COST_TRACKER_PHANTOM_CACHE", "cache", _parse_cache, "assumed, off or a number in (0, 1]"),
+)
+
+
+def phantom_override_problem():
+    """Why a SET phantom setting is invalid, naming the env var or config key that holds it; None
+    when every setting is valid or unset. main() refuses every command but the status line render
+    on it (0.38.2: a typo'd basis used to double every saved figure without a word)."""
+    for env_name, key, parse, allowed in _PHANTOM_SETTINGS:
+        raw, source = _phantom_setting(env_name, key)
+        if raw not in (None, "") and parse(raw) is None:
+            return f"invalid phantom {key} {raw!r} from {source} (use {allowed})"
+    return None
+
+
+def _phantom_value(env_name, key, parse):
+    """The setting's parsed value. Only the status line render reaches an invalid one (main()
+    refuses the rest): it names the setting on stderr once and draws at the default."""
+    raw, source = _phantom_setting(env_name, key)
+    v = parse(raw)
+    if v is not None:
         return v
     if (raw, source) not in _PHANTOM_WARNED:
         _PHANTOM_WARNED.add((raw, source))
-        print(f"cost-tracker: ignoring invalid phantom cache setting {raw!r} from {source}; "
-              f"using {PHANTOM_CACHE_FACTOR}", file=sys.stderr)
-    return PHANTOM_CACHE_FACTOR
+        print(f"cost-tracker: ignoring invalid phantom {key} setting {raw!r} from {source}; "
+              f"using the default", file=sys.stderr)
+    return parse(None)
+
+
+def _phantom_basis_part():
+    """(factor, name) of the basis alone: sonnet (the default), opus, or a bare number above 0."""
+    return _phantom_value("COST_TRACKER_PHANTOM_BASIS", "basis", _parse_basis)
+
+
+def phantom_cache_factor():
+    """What a run that cached would have paid, as a share of the uncached price: the measured
+    default, 1.0 for off/none/uncached, or a number in (0, 1]."""
+    return _phantom_value("COST_TRACKER_PHANTOM_CACHE", "cache", _parse_cache)
 
 
 def phantom_basis_factor():
@@ -4125,9 +4157,9 @@ def main(argv=None):
                      help="add the visual section: spend by category and savings on the free "
                           "lanes, as labelled percentage bars")
     rep.add_argument("--phantom-basis", metavar="BASIS", dest="phantom_basis",
-                     help="basis for the savings axis: opus (as recorded, default) or sonnet "
-                          "(what the same work would have cost on Sonnet 5.5). Also settable as "
-                          "COST_TRACKER_PHANTOM_BASIS")
+                     help="basis for the savings axis: sonnet (the default: what the same work "
+                          "would have cost on Sonnet 5.5), opus (as recorded) or a number above 0. "
+                          "Also settable as COST_TRACKER_PHANTOM_BASIS")
 
     st = sub.add_parser("statusline", help="one-line statusline segment (today)")
     st.add_argument("--combined", action="store_true", help="show the combined Claude Code + Codex estimate, computed live")
@@ -4257,10 +4289,20 @@ def main(argv=None):
     cmd = args.cmd or "report"
     if cmd == "report" and args.cmd is None:
         args = ap.parse_args(["report"] + (argv or []))
+    # The flag is a VIEW on the same setting the env var and config already read, not a rival
+    # source of truth: setting it here lets phantom_basis_factor() stay the only place the
+    # precedence is decided. A flag value wins for this run and is not persisted. It is applied
+    # BEFORE the override check below, so that one check sees what the run will use (0.38.2:
+    # applied after it, a typo'd flag slipped past the check).
+    basis_flag = getattr(args, "phantom_basis", None)
+    if basis_flag:
+        if _parse_basis(basis_flag.strip().lower()) is None:
+            ap.error(f"--phantom-basis {basis_flag!r}: use sonnet, opus or a number above 0")
+        os.environ["COST_TRACKER_PHANTOM_BASIS"] = basis_flag
     # an explicit override that points nowhere aborts every command except the statusline
     # render, which must never break (it then simply renders without the overlay)
     if cmd != "statusline":
-        problem = key_corrections_override_problem()
+        problem = key_corrections_override_problem() or phantom_override_problem()
         if problem:
             print("cost-tracker: " + problem, file=sys.stderr)
             return 2
@@ -4526,12 +4568,6 @@ def main(argv=None):
         return 0
 
     period = getattr(args, "period", "today")
-    # The flag is a VIEW on the same setting the env var and config already read, not a rival
-    # source of truth: setting it here lets phantom_basis_factor() stay the only place the
-    # precedence is decided. A flag value wins for this run and is not persisted.
-    basis_flag = getattr(args, "phantom_basis", None)
-    if basis_flag:
-        os.environ["COST_TRACKER_PHANTOM_BASIS"] = basis_flag
     # The per-day series is a second pass over the merged records, so it is requested only when
     # the breakdown will actually draw it — never for a plain report, and never for the statusline.
     data = collect(period, since, fast=getattr(args, "fast", False) and not getattr(args, "combined", False),

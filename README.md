@@ -271,8 +271,11 @@ ledger is rewritten; `report` still prints the recorded figure ("recorded on the
 basis: $X"), and the pane adds a dim line with the uncached list figure.
 
 To see the recorded figure everywhere: `COST_TRACKER_PHANTOM_BASIS=opus
-COST_TRACKER_PHANTOM_CACHE=off` (or `phantom.basis` / `phantom.cache` in the config). A cache
-value outside `off` or (0, 1] is ignored with one line on stderr naming it.
+COST_TRACKER_PHANTOM_CACHE=off` (or `phantom.basis` / `phantom.cache` in the config). A set but
+invalid value (a basis other than `sonnet`, `opus` or a number above 0; a cache share outside
+`assumed`, `off` or (0, 1]) stops every command with exit 2 and a line naming the env var or
+config key (0.38.2). Only the status line keeps drawing, at the default basis, with the same line
+on stderr.
 
 ## Honesty rules it enforces
 
