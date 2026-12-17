@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.38.2] — 2026-12-17 — a mistyped phantom setting stops the command instead of doubling the figures
+
+### Fixed — a mistyped phantom setting no longer changes the figures silently
+
+- **A typo in the basis doubled every saved figure without a word.** In 0.38.0,
+  `COST_TRACKER_PHANTOM_BASIS=sonet` (or `-1`, `0`, `inf`) fell back to the recorded Opus basis:
+  factor 0.095 instead of the 0.0475 default, exit 0, nothing on stderr. Now a set but invalid
+  basis or cache share (env var or config `phantom.basis` / `phantom.cache`) stops every command
+  with exit 2 and a line naming the env var or the config key. This follows the rule the key
+  corrections file already uses.
+- **The status line keeps drawing**, because it must never break. It uses the DEFAULT basis
+  (Sonnet 5.5, caching assumed), never Opus, and prints the same line on stderr.
+- **`range` no longer hides the warning.** It used to compute the share in the detached rebuild
+  child, whose stderr goes nowhere. `range` now refuses before it would start a rebuild.
+- **`report --phantom-basis` is checked too.** The flag was applied after the check, so a typo
+  there slipped past it. Its help now names the real default (`sonnet`).
+- Values still accepted: `sonnet`, `opus`, a finite number above 0; `assumed`, `on`, `default`,
+  `off` (or `none`, `uncached`, `no`) or a number in (0, 1]. Case and spaces do not matter. An empty
+  value reads as unset.
+
 ## [0.38.1] — 2026-12-16 — the panel names its failures; the fast read stops re-reading the ledger
 
 ### Fixed — the message, the cause, and the guard
