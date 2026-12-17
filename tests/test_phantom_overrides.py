@@ -41,7 +41,7 @@ COMMANDS = [("report", "--json"), ("range", "--days", "7", "--fast", "--json"),
             ("session-info", "--json", "--session", "nope"), ("keys", "--json")]
 
 
-@pytest.mark.parametrize("bad", ["sonet", "-1", "0", "opus5"])
+@pytest.mark.parametrize("bad", ["sonet", "-1", "0", "opus5", "inf", "nan"])
 @pytest.mark.parametrize("argv", COMMANDS, ids=lambda a: a[0])
 def test_an_invalid_basis_aborts_every_command_naming_it(tmp_path, monkeypatch, bad, argv):
     ct = _ct(tmp_path, monkeypatch, COST_TRACKER_PHANTOM_BASIS=bad)
@@ -89,7 +89,10 @@ def test_the_status_line_still_renders_at_the_default_and_says_why(tmp_path, mon
 
 @pytest.mark.parametrize("env", [{}, {"COST_TRACKER_PHANTOM_BASIS": "opus"},
                                  {"COST_TRACKER_PHANTOM_BASIS": "0.3", "COST_TRACKER_PHANTOM_CACHE": "off"},
-                                 {"COST_TRACKER_PHANTOM_CACHE": "assumed"}, {"COST_TRACKER_PHANTOM_CACHE": ""}])
+                                 {"COST_TRACKER_PHANTOM_CACHE": "assumed"}, {"COST_TRACKER_PHANTOM_CACHE": ""},
+                                 {"COST_TRACKER_PHANTOM_CACHE": "on"}, {"COST_TRACKER_PHANTOM_CACHE": "default"},
+                                 {"COST_TRACKER_PHANTOM_BASIS": "Opus"}, {"COST_TRACKER_PHANTOM_BASIS": " sonnet "},
+                                 {"COST_TRACKER_PHANTOM_BASIS": ""}])
 def test_valid_or_unset_settings_still_run(tmp_path, monkeypatch, env):
     ct = _ct(tmp_path, monkeypatch, **env)
     rc, _, err = _run(ct, "report", "--json")
@@ -114,3 +117,18 @@ def test_the_flag_help_names_the_real_default(tmp_path, monkeypatch):
     ct = _ct(tmp_path, monkeypatch)
     _, out, _ = _run(ct, "report", "--help")
     assert "sonnet (the default" in " ".join(out.split())
+
+
+def test_an_invalid_cache_in_the_config_is_named_by_its_config_key(tmp_path, monkeypatch):
+    ct = _ct(tmp_path, monkeypatch)
+    ct.write_config({"contract": 1, "phantom": {"cache": "bogus"}})
+    rc, _, err = _run(ct, "report", "--json")
+    assert rc == 2 and "phantom.cache" in err and "COST_TRACKER_PHANTOM_CACHE" not in err
+
+
+@pytest.mark.parametrize("phantom", ["sonnet", ["opus"], 3])
+def test_a_phantom_config_that_is_not_a_table_reads_as_unset(tmp_path, monkeypatch, phantom):
+    ct = _ct(tmp_path, monkeypatch)
+    ct.write_config({"contract": 1, "phantom": phantom})
+    rc, _, err = _run(ct, "report", "--json")
+    assert rc == 0 and "Traceback" not in err

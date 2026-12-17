@@ -628,7 +628,8 @@ def _parse_basis(raw):
         v = float(basis)
     except ValueError:
         return None
-    return (v, f"custom ×{v:g}") if v > 0 else None
+    # finite too: "inf" parses as a float above 0 and would make every saved figure infinite
+    return (v, f"custom ×{v:g}") if 0 < v < float("inf") else None
 
 
 def _parse_cache(raw):
