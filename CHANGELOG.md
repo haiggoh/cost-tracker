@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.39.0] — 2026-12-18 — the free-session savings use a measured caching share
+
+### Changed — the caching share is 0.134, measured from real sessions
+
+- **0.38.0 undercounted the savings by about 29%.** It priced free-session work at Sonnet 5.5
+  with a caching share of 0.095. That is the share an IDEAL caching run would reach. Real paid
+  sessions also pay for cache writes and cache misses. Over 141 paid Claude Opus 5.5 sessions from
+  December 2026 that really cached, the actual cost was 0.134 of the uncached list price, weighted
+  by cost (median 0.125, p10 0.094, p90 0.195); 126 of the 141 sat above 0.095.
+- **The default factor is now 0.5 × 0.134 = 0.067** (was 0.0475). Every saved figure (status line,
+  panel, `range`, `session-info`, `report`) is about 41% higher. The ledger is not rewritten, and
+  `opus` + `off` still shows the recorded uncached figure.
+
+### Added — measure the share on your own machine
+
+- **`cost-tracker calibrate --phantom-cache [--json] [--phantom-days N]`** prices this machine's
+  paid Claude sessions from the last N days (default 30) with and without their cache. It shows
+  the measured share, the share in use and where that comes from (env, config, measured,
+  built-in). A session counts when it has at least 20 messages and read at least half its input
+  from cache; a free lane that reports a Claude model id reads almost nothing from cache and is
+  left out.
+- **`--learn-phantom-cache`** stores the result as `phantom.cache_measured` in the config, and it
+  then replaces the built-in 0.134. It needs at least 20 sessions that count and records nothing
+  below that (exit 0, with the reason). An explicit `phantom.cache` or
+  `COST_TRACKER_PHANTOM_CACHE` still wins. A stored value that is unusable reads as absent: it
+  never blocks a command, because the tool wrote it, not the user.
+
 ## [0.38.2] — 2026-12-17 — a mistyped phantom setting stops the command instead of doubling the figures
 
 ### Fixed — a mistyped phantom setting no longer changes the figures silently

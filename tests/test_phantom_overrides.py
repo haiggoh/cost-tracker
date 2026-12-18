@@ -14,7 +14,7 @@ import pytest
 
 from conftest import load_ct
 
-DEFAULT = 0.5 * 0.095
+DEFAULT = 0.5 * 0.134   # Sonnet basis x the built-in caching share (0.39.0)
 
 
 def _ct(tmp_path, monkeypatch, **env):

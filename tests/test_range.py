@@ -241,7 +241,7 @@ def test_range_phantom_is_shown_at_the_phantom_basis(tmp_path, monkeypatch):
     for var in ("COST_TRACKER_PHANTOM_BASIS", "COST_TRACKER_PHANTOM_CACHE"):
         monkeypatch.delenv(var, raising=False)
     rows = {r["day"]: r["phantom_usd"] for r in ct.range_days(7)["days"]}
-    assert rows["2026-12-14"] == pytest.approx(16.73 * 0.5 * 0.095, abs=1e-4)      # 0.7947
+    assert rows["2026-12-14"] == pytest.approx(16.73 * 0.5 * 0.134, abs=1e-4)      # 1.1209
     assert [v for d, v in rows.items() if d != "2026-12-14"] == [0.0] * 6
     monkeypatch.setenv("COST_TRACKER_PHANTOM_BASIS", "opus")
     monkeypatch.setenv("COST_TRACKER_PHANTOM_CACHE", "off")

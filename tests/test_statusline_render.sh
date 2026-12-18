@@ -364,15 +364,15 @@ MOVED="$(spend_line "$(frender http://localhost:8000)")"
 has "the session figure tracks the ledger (planted 99.0)" "$MOVED" 'saved $99.00'
 has "…and today tracks it too (99.0 + 7.5)"               "$MOVED" '$106.50 saved'
 
-# 0.38.0: the figures are shown at the phantom basis (Sonnet 5.5, caching assumed: x0.5 x0.095),
+# 0.38.0: the figures are shown at the phantom basis (Sonnet 5.5, caching assumed: x0.5 x0.134 since 0.39.0),
 # one rule on all three displays. Stored 120 + 80: this session 120 -> 5.70, today 200 -> 9.50.
 printf '%s 0 0 120\n' "$FTODAY" > "$FLED/sess-x"
 printf '%s 0 0 80\n'  "$FTODAY" > "$FLED/sess-y"
 BASIS="$(printf '%s' "$FPAY" | env -u COST_TRACKER_PHANTOM_BASIS -u COST_TRACKER_PHANTOM_CACHE \
     COST_TRACKER_STATUSLINE=1 COST_TRACKER_LEDGER_DIR="$FLED" COST_TRACKER_HISTORY="$FTMP/none.log" \
     ANTHROPIC_BASE_URL=http://localhost:8000 sh "$RENDER" 2>/dev/null | sed $'s/\033\[[0-9;]*m//g')"
-has "the session figure is the stored phantom x the basis (120 x 0.0475)" "$(spend_line "$BASIS")" 'saved $5.70'
-has "today is the basis figures summed (200 x 0.0475)"                    "$(spend_line "$BASIS")" '$9.50 saved'
+has "the session figure is the stored phantom x the basis (120 x 0.067)" "$(spend_line "$BASIS")" 'saved $8.04'
+has "today is the basis figures summed (200 x 0.067)"                    "$(spend_line "$BASIS")" '$13.40 saved'
 OPUSOFF="$(printf '%s' "$FPAY" | env COST_TRACKER_PHANTOM_BASIS=opus COST_TRACKER_PHANTOM_CACHE=off \
     COST_TRACKER_STATUSLINE=1 COST_TRACKER_LEDGER_DIR="$FLED" COST_TRACKER_HISTORY="$FTMP/none.log" \
     ANTHROPIC_BASE_URL=http://localhost:8000 sh "$RENDER" 2>/dev/null | sed $'s/\033\[[0-9;]*m//g')"
@@ -405,7 +405,7 @@ hasnt "…and never NaN or a blank figure"            "$(spend_line "$ZROW")" 'N
 printf '%s 0 0 99.0\n' "$FTODAY" > "$FLED/sess-x"
 printf '%s 0 0 7.5\n'  "$FTODAY" > "$FLED/sess-y"
 # Dispatch savings are part of today's figure at the same basis (the first draft summed only the phantom):
-# (120 + 80 phantom + 40 dispatched) x 0.0475 = 11.40; the session figure stays 120 x 0.0475
+# (120 + 80 phantom + 40 dispatched) x 0.067 = 16.08; the session figure stays 120 x 0.067
 printf '%s 0 0 120\n' "$FTODAY" > "$FLED/sess-x"
 printf '%s 0 0 80\n'  "$FTODAY" > "$FLED/sess-y"
 SAVSTUB="$FTMP/savings-stub.sh"
@@ -413,8 +413,8 @@ printf '#!/bin/sh\necho %s\n' "'{\"saved_usd\": 40.0, \"events\": 1}'" > "$SAVST
 DISP="$(printf '%s' "$FPAY" | env -u COST_TRACKER_PHANTOM_BASIS -u COST_TRACKER_PHANTOM_CACHE \
     COST_TRACKER_STATUSLINE=1 COST_TRACKER_LEDGER_DIR="$FLED" COST_TRACKER_HISTORY="$FTMP/none.log" \
     COST_TRACKER_SAVINGS_CMD="$SAVSTUB" ANTHROPIC_BASE_URL=http://localhost:8000 sh "$RENDER" 2>/dev/null | sed $'s/\033\[[0-9;]*m//g')"
-has "today includes the dispatch savings at the basis ((200+40) x 0.0475)" "$(spend_line "$DISP")" '$11.40 saved'
-has "…and the session figure is its own phantom at the basis"              "$(spend_line "$DISP")" 'saved $5.70'
+has "today includes the dispatch savings at the basis ((200+40) x 0.067)" "$(spend_line "$DISP")" '$16.08 saved'
+has "…and the session figure is its own phantom at the basis"              "$(spend_line "$DISP")" 'saved $8.04'
 printf '%s 0 0 99.0\n' "$FTODAY" > "$FLED/sess-x"
 printf '%s 0 0 7.5\n'  "$FTODAY" > "$FLED/sess-y"
 

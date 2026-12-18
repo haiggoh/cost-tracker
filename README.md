@@ -203,6 +203,7 @@ normalises a `v`-prefixed tag, preserves the file's mode, and `--check` gates a 
 | `cost-tracker keys [--json] [--reconstruct --since D [--until D] [--write]]` | per-key registry, today's spend per key, caps, labels, and the pooled-budget flag — hints only; `--reconstruct` re-attributes past days from refusals (dry run unless `--write`) |
 | `cost-tracker fee [--set F] [--clear] [--json]` | the gateway's published fee, its source, and why a direct account has none |
 | `cost-tracker calibrate [--json] [--tolerance USD] [--since-days N] [--learn-gap]` | our daily total (list × fee) vs the gateway's own figure; **exits 1 on a measured undercount** |
+| `cost-tracker calibrate --phantom-cache [--json] [--phantom-days N] [--learn-phantom-cache]` | the caching share measured from this machine's paid sessions vs the one in use; `--learn-phantom-cache` stores it (0.39.0) |
 | `cost-tracker markup [--set F] [--clear] [--json]` | pre-0.12 name: fee and measured gap together |
 | `cost-tracker prices [--refresh] [--json]` | which price table applies (official Anthropic, or the gateway's own), the derived markup, custom rows, and every model's billed rate |
 
@@ -263,11 +264,12 @@ input price, so that figure overstates what the work would have cost by about te
 
 What is *shown* (status line, panel, `range`, `session-info`, `report`) is the stored figure
 × the **phantom basis**: Sonnet 5.5 (×0.5, exact: its prices are half of Opus 5.5's) × an
-assumed caching share of **0.095**, the median over those 90 sessions of what a run that cached
-(full price only for what each turn adds to the context, the rest read from the cache) costs
-against the uncached figure (middle half 0.08–0.12; 0.126 for sessions of 10–60 turns, 0.074 for
-200+). It is a flat factor, so a single session can sit about a third off it. Nothing in the
-ledger is rewritten; `report` still prints the recorded figure ("recorded on the Opus 5.5
+caching share of **0.134** (0.39.0). That share is measured, not simulated: over 141 paid Claude
+Opus 5.5 sessions from December 2026 that really cached, the actual cost was 0.134 of the
+same tokens at uncached list price, weighted by cost (median 0.125, p10 0.094, p90 0.195). 0.38.0
+used 0.095, the share an ideally caching run would reach; real sessions pay for cache writes and
+cache misses, and 126 of the 141 sat above it, so 0.095 undercounted by about 29%. It is a flat
+factor, so a single session can sit about a third off it. Nothing in the ledger is rewritten; `report` still prints the recorded figure ("recorded on the Opus 5.5
 basis: $X"), and the pane adds a dim line with the uncached list figure.
 
 To see the recorded figure everywhere: `COST_TRACKER_PHANTOM_BASIS=opus
@@ -276,6 +278,15 @@ invalid value (a basis other than `sonnet`, `opus` or a number above 0; a cache 
 `assumed`, `off` or (0, 1]) stops every command with exit 2 and a line naming the env var or
 config key (0.38.2). Only the status line keeps drawing, at the default basis, with the same line
 on stderr.
+
+**Measure it on your own machine (0.39.0).** `cost-tracker calibrate --phantom-cache [--json]
+[--phantom-days N]` prices this machine's own paid Claude sessions from the last N days (default
+30) with and without their cache, and shows the measured share next to the one in use and where
+that comes from (env, config, measured, built-in). A session counts when it has at least 20
+messages and read at least half its input from cache; `--learn-phantom-cache` stores the result
+as `phantom.cache_measured` in the config, and it then replaces the built-in 0.134. It needs at
+least 20 such sessions and records nothing below that. An explicit `phantom.cache` or
+`COST_TRACKER_PHANTOM_CACHE` still wins over the measured share.
 
 ## Honesty rules it enforces
 

@@ -50,7 +50,7 @@ export interface Statusline {
   /** the two above at the phantom basis (stored x phantom_factor); absent before 0.38 */
   local_saved_basis_usd?: number | null;
   local_phantom_basis_usd?: number | null;
-  /** the price they are shown at: basis x assumed caching (0.5 x 0.095 by default); absent before 0.38 */
+  /** the price they are shown at: basis x assumed caching (0.5 x 0.134 by default since 0.39; 0.095 in 0.38); absent before 0.38 */
   phantom_factor?: number;
   /** that price in words, e.g. "Sonnet 5.5, caching assumed" */
   phantom_basis?: string;

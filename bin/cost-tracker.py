@@ -590,11 +590,17 @@ PHANTOM_BASIS_SONNET = 0.5
 
 # 0.38.0: what is DISPLAYED is the stored figure x phantom_basis_factor() = basis x cache.
 # The stored figure (ledger field 4) is the client's own: the free lane reports no cache reads, so
-# every turn's whole context is priced as fresh Opus 5.5 input. Measured 2026-12-15 over 90 free
-# sessions: booked / re-priced-uncached median 1.03, and a run that cached (full price only for what
-# each turn ADDS to the context, the rest read at 0.05x) costs 0.095 of that (IQR 0.08-0.12, 0.126
-# for 10-60 turns, 0.074 for 200+). Sonnet 5.5 is exactly half of Opus 5.5 in budget-tally's table.
-PHANTOM_CACHE_FACTOR = 0.095
+# every turn's whole context is priced as fresh Opus 5.5 input. Sonnet 5.5 is exactly half of Opus 5.5
+# in budget-tally's table.
+# 0.39.0: the cache share is MEASURED, not simulated. 0.38.0's 0.095 simulated ideal caching (the
+# context only grows, every turn hits the cache) and under-counted totals by ~29%. Real paid sessions
+# pay 5-minute cache misses, compaction resets and 1-hour writes at 2x: measured 2026-12-18 over 141
+# paid claude-opus-5-5 sessions that really cached, actual / uncached cost was 0.134 cost-weighted
+# (median 0.125, p10 0.094, p90 0.195). Cost-weighted, because a total sums sessions. This is the
+# built-in default; `calibrate --learn-phantom-cache` measures this machine's own and stores it.
+PHANTOM_CACHE_FACTOR = 0.134
+PHANTOM_CACHE_MIN_SESSIONS = 20
+PHANTOM_CACHE_REFERENCE_MODEL = "claude-opus-5-5"    # the phantom's own basis prices the share
 _PHANTOM_CACHE_OFF = ("off", "none", "uncached", "no")
 _PHANTOM_WARNED = set()
 
@@ -632,10 +638,30 @@ def _parse_basis(raw):
     return (v, f"custom ×{v:g}") if 0 < v < float("inf") else None
 
 
+def _measured_cache_share():
+    """The share `calibrate --learn-phantom-cache` stored, or None. Tool-written state, not a user
+    override: an unusable value reads as absent (the built-in default applies) and never blocks."""
+    try:
+        ph = (read_config() or {}).get("phantom")
+    except Exception:
+        return None
+    slot = ph.get("cache_measured") if isinstance(ph, dict) else None
+    v = slot.get("share") if isinstance(slot, dict) else None
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    return float(v) if 0 < v <= 1 else None
+
+
+def _default_cache_share():
+    """What "caching assumed" means here: the measured share when one is stored, else the built-in."""
+    measured = _measured_cache_share()
+    return PHANTOM_CACHE_FACTOR if measured is None else measured
+
+
 def _parse_cache(raw):
     """The caching share for a cache value; None when it is not one (unset reads as the default)."""
     if raw in (None, "", "assumed", "on", "default"):
-        return PHANTOM_CACHE_FACTOR
+        return _default_cache_share()
     if raw in _PHANTOM_CACHE_OFF:
         return 1.0
     try:
@@ -698,9 +724,125 @@ def phantom_basis_name():
     cache = phantom_cache_factor()
     if base == "Opus 5.5" and cache == 1.0:
         return "Opus 5.5 (as recorded)"
-    if cache == PHANTOM_CACHE_FACTOR:
+    if cache == _default_cache_share():
         return f"{base}, caching assumed"
     return f"{base}, " + ("uncached" if cache == 1.0 else f"caching ×{cache:g}")
+
+
+def measure_phantom_cache(days=30, min_sessions=PHANTOM_CACHE_MIN_SESSIONS):
+    """What caching really cost this machine's paid Claude sessions, as a share of their uncached
+    price: {share (cost-weighted), median, sessions, excluded, window_days}, plus `reason` when
+    fewer than `min_sessions` sessions count.
+
+    A session counts when it has >= 20 distinct messages and read >= 50% of its input from cache;
+    one that read less did not really cache (a free lane reporting a Claude model id) and is
+    `excluded`. Every session is priced with the reference model's multipliers, so the share
+    reflects the token shape alone."""
+    rate = _budget_tally().rate_for(PHANTOM_CACHE_REFERENCE_MODEL) or {}
+    inp = rate.get("input") or 0
+    if not inp:
+        return {"sessions": 0, "excluded": 0, "window_days": days,
+                "reason": f"no price for {PHANTOM_CACHE_REFERENCE_MODEL}"}
+    cw5, cw1, cr_m = (rate["cache_write_5m"] / inp, rate["cache_write_1h"] / inp,
+                      rate["cache_read"] / inp)
+    out_m = rate["output"] / inp
+    since = time.time() - days * 86400
+    shares, act_sum, unc_sum, excluded = [], 0.0, 0.0, 0
+    for path in glob.glob(os.path.join(TRANSCRIPTS_DIR, "*", "*.jsonl")):
+        try:
+            if os.path.getmtime(path) < since:
+                continue
+            usages = {}
+            with open(path, errors="replace") as f:
+                for line in f:
+                    if '"usage"' not in line:
+                        continue
+                    try:
+                        r = json.loads(line)
+                    except ValueError:
+                        continue
+                    m = r.get("message") if isinstance(r, dict) else None
+                    if (r.get("type") != "assistant" or not isinstance(m, dict)
+                            or not str(m.get("model") or "").startswith("claude-")):
+                        continue
+                    usages[m.get("id") or len(usages)] = m.get("usage") or {}
+        except OSError:
+            continue
+        if len(usages) < 20:
+            continue
+        act = unc = read = fresh = 0.0
+        for u in usages.values():
+            i = u.get("input_tokens") or 0
+            r_ = u.get("cache_read_input_tokens") or 0
+            c1 = (u.get("cache_creation") or {}).get("ephemeral_1h_input_tokens") or 0
+            c5 = max((u.get("cache_creation_input_tokens") or 0) - c1, 0)
+            o = u.get("output_tokens") or 0
+            act += i + c5 * cw5 + c1 * cw1 + r_ * cr_m + o * out_m
+            unc += i + c5 + c1 + r_ + o * out_m
+            read += r_
+            fresh += i + c5 + c1 + r_
+        if not unc:
+            continue
+        if not fresh or read / fresh < 0.5:
+            excluded += 1
+            continue
+        shares.append(act / unc)
+        act_sum += act
+        unc_sum += unc
+    out = {"sessions": len(shares), "excluded": excluded, "window_days": days}
+    if shares:
+        out["share"] = round(act_sum / unc_sum, 4)
+        out["median"] = round(_median(shares), 4)
+    if len(shares) < min_sessions:
+        out["reason"] = (f"{len(shares)} paid session(s) that really cached in the last {days} "
+                         f"day(s); at least {min_sessions} are needed")
+    return out
+
+
+def _cache_source():
+    """Where the caching share in use comes from: env, config, measured or built-in."""
+    raw, source = _phantom_setting("COST_TRACKER_PHANTOM_CACHE", "cache")
+    if raw not in (None, "", "assumed", "on", "default"):
+        return source
+    return "measured" if _measured_cache_share() is not None else "built-in"
+
+
+def cmd_phantom_cache(args):
+    m = measure_phantom_cache(days=args.phantom_days)
+    if args.learn_phantom_cache:
+        if m.get("reason") or "share" not in m:
+            print("cost-tracker: no caching share recorded — " + m.get("reason", "nothing measured"))
+            return 0
+        cfg = read_config() or {"contract": CONTRACT}
+        ph = cfg.get("phantom") if isinstance(cfg.get("phantom"), dict) else {}
+        ph["cache_measured"] = {
+            "share": m["share"], "median": m["median"], "sessions": m["sessions"],
+            "window_days": m["window_days"],
+            "measured_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        cfg["phantom"] = ph
+        if not write_config(cfg):
+            print(f"cost-tracker: could not write {CONFIG_PATH}", file=sys.stderr)
+            return 1
+        print(f"cost-tracker: recorded a caching share of {m['share']:.4f} from {m['sessions']} paid "
+              f"session(s) over {m['window_days']} day(s) (median {m['median']:.4f}). It is now the "
+              f"default; COST_TRACKER_PHANTOM_CACHE or phantom.cache still override it.")
+        return 0
+    doc = {"measured": m, "in_use": phantom_cache_factor(), "in_use_source": _cache_source(),
+           "built_in": PHANTOM_CACHE_FACTOR}
+    if args.json:
+        print(json.dumps(doc, indent=2))
+        return 0
+    if "share" in m:
+        print(f"measured caching share: {m['share']:.4f} cost-weighted (median {m['median']:.4f}) over "
+              f"{m['sessions']} paid session(s) in {m['window_days']} day(s); {m['excluded']} that "
+              f"barely cached left out")
+    if m.get("reason"):
+        print("not enough to learn from: " + m["reason"])
+    print(f"in use: {doc['in_use']:.4f} ({doc['in_use_source']}); built-in {PHANTOM_CACHE_FACTOR}")
+    if "share" in m and not m.get("reason"):
+        print("record it as the default with: cost-tracker calibrate --learn-phantom-cache")
+    return 0
 
 
 def _median(xs):
@@ -4207,6 +4349,16 @@ def main(argv=None):
                      help="record the measured GAP (gateway / (list x fee)) so it is reported and "
                           "projected; refused unless the per-day ratios are steady. Never "
                           "changes the fee. (--learn-markup is the pre-0.12 name)")
+    cal.add_argument("--phantom-cache", action="store_true", dest="phantom_cache",
+                     help="measure what caching really cost this machine's paid Claude sessions "
+                          "as a share of their uncached price, and show the share in use")
+    cal.add_argument("--phantom-days", type=int, default=30, dest="phantom_days", metavar="N",
+                     help="with --phantom-cache / --learn-phantom-cache: how many days of "
+                          "transcripts to measure (default 30)")
+    cal.add_argument("--learn-phantom-cache", action="store_true", dest="learn_phantom_cache",
+                     help="measure as --phantom-cache does and store the share as the default "
+                          "for the free-lane savings figures; refused below "
+                          f"{PHANTOM_CACHE_MIN_SESSIONS} sessions")
 
     fe = sub.add_parser("fee", help="show the gateway FEE (published, deterministic) and its source")
     fe.add_argument("--set", metavar="FACTOR", dest="set_fee",
@@ -4340,6 +4492,8 @@ def main(argv=None):
         ap.error("--refresh-shared was removed in 0.29.0 — shared scope was retired; "
                  "per-key budgets replace it")
 
+    if cmd == "calibrate" and (args.phantom_cache or args.learn_phantom_cache):
+        return cmd_phantom_cache(args)
     if cmd == "calibrate":
         data = calibrate(since_days=args.since_days, tolerance=args.tolerance)
         if getattr(args, "learn_gap", False):

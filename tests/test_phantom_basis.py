@@ -3,7 +3,7 @@
 The stored figure (ledger field 4, `local_phantom_usd`) is the client's own: uncached Opus 5.5 list
 price, measured 2026-12-15 over 90 free sessions (booked / re-priced median 1.03; 1 of 90 reports any
 cache read). What is DISPLAYED is stored x phantom_basis_factor(): basis (opus 1.0, sonnet 0.5, which
-is exact: Sonnet 5.5 is half of Opus 5.5 in budget-tally's table) x cache (0.095, the median ratio of
+is exact: Sonnet 5.5 is half of Opus 5.5 in budget-tally's table) x cache (0.134 since 0.39.0, measured from paid sessions; 0.38.0's 0.095 was the median ratio of
 a caching run's cost to the uncached one over those 90 sessions).
 """
 import json
@@ -12,7 +12,8 @@ import pytest
 
 from conftest import load_ct
 
-DEFAULT = 0.5 * 0.095
+CACHE = 0.134   # the built-in share, pinned in tests/test_phantom_cache_calibrate.py
+DEFAULT = 0.5 * CACHE
 
 
 def _savings_stub(tmp_path, payload):
@@ -43,14 +44,14 @@ def test_default_is_sonnet_with_caching_assumed(tmp_path, monkeypatch):
 @pytest.mark.parametrize("basis,cache,factor,name", [
     ("opus", "off", 1.0, "Opus 5.5 (as recorded)"),       # the stored figure, unchanged
     ("sonnet", "off", 0.5, "Sonnet 5.5, uncached"),
-    ("opus", None, 0.095, "Opus 5.5, caching assumed"),
+    ("opus", None, CACHE, "Opus 5.5, caching assumed"),
     ("sonnet", "none", 0.5, "Sonnet 5.5, uncached"),
     ("sonnet", "uncached", 0.5, "Sonnet 5.5, uncached"),
     ("sonnet", "0.2", 0.1, "Sonnet 5.5, caching ×0.2"),
     ("sonnet", "1", 0.5, "Sonnet 5.5, uncached"),
     ("0.3", "off", 0.3, "custom ×0.3, uncached"),
     ("sonnet", "no", 0.5, "Sonnet 5.5, uncached"),               # every spelling of off
-    ("0.3", None, 0.3 * 0.095, "custom ×0.3, caching assumed"),
+    ("0.3", None, 0.3 * CACHE, "custom ×0.3, caching assumed"),
     ("0.3", "0.2", 0.06, "custom ×0.3, caching ×0.2"),
     ("opus", "0.4", 0.4, "Opus 5.5, caching ×0.4"),               # the share is formatted, not hardcoded
     ("sonnet", "0.4", 0.2, "Sonnet 5.5, caching ×0.4"),
@@ -147,7 +148,7 @@ def test_the_fast_path_still_honors_the_savings_cmd_override(tmp_path, monkeypat
 
 def test_the_report_renders_the_dispatch_row_scaled_once_at_the_default_basis(tmp_path, monkeypatch):
     """Every OTHER suite is pinned on opus+off (the regression anchor), so the report's dispatch
-    row was only ever drawn at x1. This draws it at the default basis: 50 x 0.0475 = 2.38, and a
+    row was only ever drawn at x1. This draws it at the default basis: 50 x 0.067 = 3.35, and a
     second scaling somewhere between collect() and the rendered row would print 0.11."""
     payload = {"saved_usd": 50.0, "events": 2,
                "by_session": [{"session": "sess-a", "saved_usd": 50.0, "events": 2}]}
@@ -158,14 +159,14 @@ def test_the_report_renders_the_dispatch_row_scaled_once_at_the_default_basis(tm
     assert data["savings_by_session"][sid] == pytest.approx(100.0 * DEFAULT)
     assert data["dispatch_by_session"]["sess-a"] == pytest.approx(50.0 * DEFAULT)
     out = ct.render_breakdown(data)
-    assert "2.38" in out, "the dispatch row is pre-scaled once: 50 x 0.0475"
+    assert "3.35" in out, "the dispatch row is pre-scaled once: 50 x 0.067"
     assert "0.11" not in out, "0.11 would be a second scaling of an already-scaled figure"
 
 
 def test_a_multi_day_free_session_donates_only_its_day_slice_scaled(tmp_path, monkeypatch):
     """A free session spanning midnight carries its phantom CUMULATIVE (field 4) with the
     phantom CARRIED INTO the day as field 5, so today's saving is the delta (60), never the
-    160 anchor — and the per-day range row is that slice at the default basis (60 x 0.0475
+    160 anchor — and the per-day range row is that slice at the default basis (60 x 0.067
     = 2.85). The 2026-10-13 c441f503 defect re-donated ~$73.77 of pre-midnight phantom."""
     ct, ledger = _ct(tmp_path, monkeypatch)
     sid = "cccccccc-0000-0000-0000-000000000004"
@@ -178,4 +179,4 @@ def test_a_multi_day_free_session_donates_only_its_day_slice_scaled(tmp_path, mo
     totals = ct.daily_totals(["2026-09-03"])
     assert totals["2026-09-03"]["phantom_usd"] == pytest.approx(60.0)
     rows = {r["day"]: r["phantom_usd"] for r in ct.range_days(7)["days"]}
-    assert rows["2026-09-03"] == pytest.approx(round(60.0 * DEFAULT, 4))     # 2.85
+    assert rows["2026-09-03"] == pytest.approx(round(60.0 * DEFAULT, 4))     # 4.02
