@@ -1847,6 +1847,10 @@ def _merge_codex_into_keys(data, combined):
 def _merged_records(fast=False):
     """(session_id, day) -> Record for everything on record, plus the quarantine list.
 
+    fast=True is today-scoped BY CONSTRUCTION (0.39.1): only TODAY's records come back,
+    because the floored ledger read cannot vouch for any other day. fast=False (the
+    default) skips nothing.
+
     Shared by collect() and daily_totals() ON PURPOSE: the calibration harness compares
     our daily figure against the gateway's, and that comparison is worthless if the
     reported total and the calibrated total are assembled by two different code paths.
@@ -1938,6 +1942,12 @@ def _merged_records(fast=False):
             quarantined.append({"source": "history", "session_id": key[0],
                                 "reason": "restored-counter-carry-in",
                                 "raw": f"{key[1]} cum {rec.cum:.4f} baseline 0"})
+    if fast:
+        # The floor left every pre-today ledger file unread, so under fast this function
+        # can only vouch for TODAY — return exactly that (0.39.1). The guard moved inside
+        # from collect()'s call site: any caller wanting other days must arrive as
+        # fast=False, where nothing is skipped.
+        merged = {k: v for k, v in merged.items() if k[1] == TODAY}
     return merged, quarantined, deltas
 
 

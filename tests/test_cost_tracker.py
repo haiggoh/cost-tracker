@@ -697,3 +697,27 @@ def test_collect_asks_for_the_fast_ledger_read_only_when_today_scoped(tmp_path, 
     ct.collect("week", fast=True)     # the trap: a fast multi-day read would under-report
     ct.collect("today", fast=False)
     assert seen == [True, False, False]
+
+
+def test_fast_merged_records_scopes_result_to_today(tmp_path):
+    """0.39.1: the guard moved inside — fast=True is today-scoped BY CONSTRUCTION, so
+    the function returns only the rows its floored ledger read can vouch for. A future
+    caller that wants other days must arrive as fast=False (the default), where nothing
+    is skipped; before this, a direct fast=True caller for an old day silently lost the
+    live-ledger overlay of that day (review finding, 2026-12-17). Quarantine stays
+    diagnostic and UNscoped on both paths (review 2026-12-18, gpt-oss-120b): history is
+    read in full either way, and a carry-in pop already names days absent from merged."""
+    ct, ledger = load_ct(tmp_path)
+    yday = "2026-09-02"
+    (tmp_path / "history.log").write_text(
+        "2026-09-02T10:00:00Z sid-old 2026-09-02 3.0 1.0 3.0\n"
+        "2026-09-03T10:00:00Z sid-new 2026-09-03 5.0 1.0 5.0\n"
+        "NOT A HISTORY LINE\n"
+    )
+    (ledger / "sid-new").write_text("2026-09-03 5.5")
+    merged_fast, q_fast, _d = ct._merged_records(fast=True)
+    assert set(merged_fast) == {("sid-new", "2026-09-03")}
+    assert any(q["source"].startswith("history:") for q in q_fast)
+    merged_slow, q_slow, _d = ct._merged_records(fast=False)
+    assert {("sid-old", yday), ("sid-new", "2026-09-03")} <= set(merged_slow)
+    assert any(q["source"].startswith("history:") for q in q_slow)
