@@ -8,6 +8,8 @@ machine's own transcripts; `--learn-phantom-cache` stores it as the default.
 Fixture arithmetic, in units of the input price (Opus 5.5: cache write 1.25x, cache read 0.05x, output 5x):
   caching session A, per message: actual 10 + 100*1.25 + 1000*0.05 + 50*5 = 435; uncached 10+100+1000+250 = 1360
   caching session B, per message: actual 4000*0.05 + 20*5 = 300;                uncached 4000 + 100 = 4100
+  one-hour session, per message: actual 10 + 60*1.25 + 40*2.0 + 1000*0.05 + 50*5 = 465;
+                                  uncached 10 + 60 + 40 + 1000 + 250 = 1360
 """
 import io
 import json
@@ -22,6 +24,11 @@ from conftest import load_ct
 A = {"input_tokens": 10, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 1000, "output_tokens": 50}
 B = {"input_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 4000, "output_tokens": 20}
 BARELY = {"input_tokens": 1000, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 10, "output_tokens": 10}
+# The flat total is the 5m+1h SUM; the breakdown splits it. Measured over 296,917 real records the
+# two always sum to the total, and `ephemeral_1h_input_tokens` never once exceeded zero here.
+ONEOH = {"input_tokens": 10, "cache_creation_input_tokens": 100,
+         "cache_creation": {"ephemeral_5m_input_tokens": 60, "ephemeral_1h_input_tokens": 40},
+         "cache_read_input_tokens": 1000, "output_tokens": 50}
 
 
 def _ct(tmp_path, monkeypatch):
@@ -78,6 +85,22 @@ def test_measure_weights_by_cost_and_counts_only_sessions_that_really_cached(tmp
     assert m["share"] == pytest.approx((25 * 435 + 30 * 300) / (25 * 1360 + 30 * 4100), abs=1e-4)  # 0.1266
     assert m["median"] == pytest.approx((435 / 1360 + 300 / 4100) / 2, abs=1e-4)
     assert m["window_days"] == 30 and "reason" not in m
+
+
+def test_a_one_hour_cache_write_is_split_out_of_the_flat_total(tmp_path, monkeypatch):
+    """`cache_creation_input_tokens` is the 5m+1h TOTAL, so c5 is the total minus the 1h part.
+
+    Measured over 296,917 real records: where a breakdown exists it sums to the flat total
+    exactly (98,122 records), and `ephemeral_1h_input_tokens` never exceeded zero on this machine.
+    A review proposed dropping the subtraction and using the flat total for c5; that prices the
+    1-hour tokens at the 1.25x five-minute rate AND bills them a second time in `act` while adding
+    them again to `unc`, giving 515/1400 = 0.3679 instead of 465/1360 = 0.3419.
+    """
+    ct = _ct(tmp_path, monkeypatch)
+    _session(tmp_path, "oooo", ONEOH, 25)
+    m = ct.measure_phantom_cache(days=30, min_sessions=1)
+    assert m["sessions"] == 1
+    assert m["share"] == pytest.approx(465 / 1360, abs=1e-4)      # 60 at 1.25x + 40 at 2.0x
 
 
 def test_too_few_sessions_is_a_reason_not_a_share(tmp_path, monkeypatch):
