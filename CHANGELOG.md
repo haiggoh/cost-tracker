@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.39.1] — 2026-12-18 — the fast-read today-only guard now lives inside _merged_records
+
+### Fixed — the fast-read today-only guard now lives inside `_merged_records`
+
+- `fast=True` used to mean "the caller only consumes today" — a precondition `collect()`
+  enforced at its own call site. A direct `_merged_records(fast=True)` caller reading other
+  days would bypass it and silently lose those rows: the mtime floor leaves pre-midnight
+  ledger files unread while the result still claims every day.
+- The guard moved inside the function: `fast=True` is today-scoped BY CONSTRUCTION (only
+  the rows a floored ledger read can vouch for come back), and `fast=False` skips nothing.
+  No current route changes — `collect()`'s guard stays, and the statusline estimate
+  refresh is today-only.
+- `test_fast_merged_records_scopes_result_to_today` pins the contract (red before the fix
+  and under four mutations, green after); the quarantine payload stays diagnostic and
+  unscoped on both paths by design, and is now pinned that way too.
+- portable/ regenerated; 883 tests pass on Python 3.14 and 3.15.
 ## [0.39.0] — 2026-12-18 — the free-session savings use a measured caching share
 
 ### Changed — the caching share is 0.134, measured from real sessions
