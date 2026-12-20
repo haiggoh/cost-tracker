@@ -97,6 +97,7 @@ def test_sliced_equals_per_window_tally(tmp_path, monkeypatch):
     assert flat["claude-opus-5"] == 1000 + 10  # dup id counted once, in its FIRST slice
     assert got[1][0]["claude-opus-5"]["input"] == 200   # the on-boundary record belongs to the later slice
     assert "some-unknown-model" in got[-2][1] | got[-1][1]   # 15:00 falls in slice [b2, b3) = index 3
+    assert {"claude-opus-5", "claude-sonnet-5", "some-unknown-model"} <= bt.SEEN_MODELS   # tally()'s side effect
 
 
 def test_sliced_skips_sessions(tmp_path, monkeypatch):
@@ -135,5 +136,74 @@ def test_estimate_split_single_pass(tmp_path, monkeypatch):
     monkeypatch.setattr(bt, "tally_sliced", counting_sliced)
     got = bt._estimate_split(paths, day=DAY)
     assert got == (by_hint, unattributed, unknown, priced_any)
-    assert calls["tally"] + calls["sliced"] <= 2, calls
+    assert calls == {"tally": 0, "sliced": 2}, calls     # one pass per job, no per-window calls
     assert by_hint and priced_any
+
+
+def _split_env(bt, monkeypatch, paths, periods, skip=None):
+    monkeypatch.setattr(bt, "surface_of", lambda p: "desktop" if p.endswith("s1.jsonl") else "other")
+    monkeypatch.setattr(bt, "desktop_key_periods", lambda: periods)
+    monkeypatch.setattr(bt, "desktop_process_starts", lambda: {})
+    monkeypatch.setattr(bt, "desktop_app_starts", lambda: [])
+
+
+def _reference_split(bt, paths, slices_by_job, skip=None):
+    """The OLD per-window loop, spelled out: one tally() per non-zero-width slice."""
+    by_hint, unattributed = {}, 0.0
+    for ps, slices in slices_by_job:
+        for a, b, hint in slices:
+            if a >= b or not ps:
+                continue
+            usd, _p, _u = bt._price(bt.tally(ps, day=DAY, skip_sids=skip, window=(a, b))[0])
+            if hint:
+                by_hint[hint] = round(by_hint.get(hint, 0.0) + usd, 4)
+            else:
+                unattributed += usd
+    return by_hint, round(unattributed, 4)
+
+
+def test_estimate_split_falls_back_on_unsorted_periods(tmp_path, monkeypatch):
+    """Slices that chain end-to-start but whose starts go DOWN are not bucketable: the guard must send
+    them down the per-window path, and the answer must equal the old loop's (overlaps and all)."""
+    bt = _load_bt(tmp_path, monkeypatch)
+    paths = _fixture(tmp_path)
+    p1, p2 = _epoch("12:00:00"), _epoch("06:00:00")          # descending
+    _split_env(bt, monkeypatch, paths, [(p1, "k1"), (p2, "k2")])
+    inf = float("inf")
+    desk = [p for p in paths if p.endswith("s1.jsonl")]
+    oth = [p for p in paths if not p.endswith("s1.jsonl")]
+    want = _reference_split(bt, paths, [(oth, [(-inf, inf, None)]),
+                                        (desk, [(-inf, p1, None), (p1, p2, "k1"), (p2, inf, "k2")])])
+    calls = {"sliced": 0}
+    real = bt.tally_sliced
+    monkeypatch.setattr(bt, "tally_sliced", lambda *a, **k: (calls.__setitem__("sliced", calls["sliced"] + 1), real(*a, **k))[1])
+    got = bt._estimate_split(paths, day=DAY)
+    assert (got[0], got[1]) == want
+    assert calls["sliced"] == 1                              # only the 'other' job (a single slice) is bucketed
+
+
+def test_estimate_split_honours_skip_sids(tmp_path, monkeypatch):
+    bt = _load_bt(tmp_path, monkeypatch)
+    paths = _fixture(tmp_path)
+    b = [_epoch("06:00:00"), _epoch("12:00:00")]
+    _split_env(bt, monkeypatch, paths, [(b[0], "k1"), (b[1], "k2")])
+    inf = float("inf")
+    desk = [p for p in paths if p.endswith("s1.jsonl")]
+    oth = [p for p in paths if not p.endswith("s1.jsonl")]
+    want = _reference_split(bt, paths, [(oth, [(-inf, inf, None)]),
+                                        (desk, [(-inf, b[0], None), (b[0], b[1], "k1"), (b[1], inf, "k2")])],
+                            skip={"s1"})
+    by_hint, unattributed, _u, _p = bt._estimate_split(paths, day=DAY, skip_sids={"s1"})
+    assert (by_hint, unattributed) == want
+    assert set(by_hint.values()) == {0.0} and unattributed > 0   # s1 (desktop) fully skipped, s2 still priced
+    unskipped = bt._estimate_split(paths, day=DAY)[0]
+    assert any(v > 0 for v in unskipped.values())            # the fixture does carry desktop spend
+
+
+def test_estimate_split_skips_zero_width_slice(tmp_path, monkeypatch):
+    bt = _load_bt(tmp_path, monkeypatch)
+    paths = _fixture(tmp_path)
+    b0, b1 = _epoch("06:00:00"), _epoch("12:00:00")
+    _split_env(bt, monkeypatch, paths, [(b0, "k1"), (b1, "k2"), (b1, "k3")])   # k2 = [b1, b1)
+    by_hint = bt._estimate_split(paths, day=DAY)[0]
+    assert "k2" not in by_hint and {"k1", "k3"} <= set(by_hint), by_hint
