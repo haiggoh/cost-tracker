@@ -81,7 +81,10 @@ def test_sliced_equals_per_window_tally(tmp_path, monkeypatch):
     bt = _load_bt(tmp_path, monkeypatch)
     paths = _fixture(tmp_path)
     starts = _starts()
+    bt.SEEN_MODELS.clear()
     got = bt.tally_sliced(paths, starts, day=DAY)
+    # asserted HERE, before the reference tally() calls below add the same models themselves
+    assert {"claude-opus-5", "claude-sonnet-5", "some-unknown-model"} <= bt.SEEN_MODELS
     assert len(got) == len(starts)
     inf = float("inf")
     ends = starts[1:] + [inf]
@@ -97,7 +100,6 @@ def test_sliced_equals_per_window_tally(tmp_path, monkeypatch):
     assert flat["claude-opus-5"] == 1000 + 10  # dup id counted once, in its FIRST slice
     assert got[1][0]["claude-opus-5"]["input"] == 200   # the on-boundary record belongs to the later slice
     assert "some-unknown-model" in got[-2][1] | got[-1][1]   # 15:00 falls in slice [b2, b3) = index 3
-    assert {"claude-opus-5", "claude-sonnet-5", "some-unknown-model"} <= bt.SEEN_MODELS   # tally()'s side effect
 
 
 def test_sliced_skips_sessions(tmp_path, monkeypatch):
