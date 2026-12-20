@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.39.2] — 2026-12-20 — the budget-tally reader prices the flat cache-write total even when the breakdown is all zero
+
+### Fixed — a cache-write record shape that priced its writes at zero
+
+- `cache_creation_input_tokens` is the 5m+1h SUM; the `cache_creation` breakdown merely
+  splits it (measured on 296,917 real records: wherever a breakdown exists it sums to the
+  flat total exactly, and `ephemeral_1h_input_tokens` never once exceeded zero here).
+- The reader priced cache writes from the breakdown whenever that object was present, and
+  fell back to the flat total only when it was ABSENT. An older/SDK shape — a breakdown
+  that is all zero while the flat total is large (219 real records on this machine) —
+  therefore priced its cache writes at ZERO. Dollar impact today is $0 (every triggering
+  record is an unpriced `gpt-astra` row); the defect was latent, and this closes it before
+  a priced model writes that shape.
+- The reader now takes `w5 = max(flat_total − w1, breakdown_5m)` — the same expression
+  `bin/cost-tracker.py` uses — so tokens are conserved on every shape and the
+  absent-breakdown fallback is subsumed (w1 is 0 there). Reviewed out-of-family
+  (Gemini 3.8 Flash): no defects; every pre-existing shape reproduces the old behavior.
+- Also resyncs `docs/ROADMAP.md`, which v0.39.1 shipped still reading 0.39.0. The manifest
+  itself was clean, so version-keyed installers never misread; fixed forward here rather
+  than moving the published tag.
+
 ## [0.39.1] — 2026-12-18 — the fast-read today-only guard now lives inside _merged_records
 
 ### Fixed — the fast-read today-only guard now lives inside `_merged_records`

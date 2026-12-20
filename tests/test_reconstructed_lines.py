@@ -141,3 +141,35 @@ def test_the_wording_labels_the_permanent_slice(bt):
     line = bt.format_line(*bt.compute())
     assert "permanent-recorded" in line, line
     assert "$2.50 permanent-recorded from 1 session(s) that never rendered" in line, line
+
+
+# --- the reader prices the flat cache-write total even when the breakdown is all zero ----------
+def test_a_zero_breakdown_does_not_drop_the_flat_cache_write_total(bt):
+    """`cache_creation_input_tokens` is the 5m+1h SUM and the breakdown merely splits it; a
+    record can carry a breakdown that is all zero while the flat total is large (older/SDK
+    shape — 219 real records on this machine, 2026-12-18). The reader must conserve tokens:
+    the same 100 five-minute writes price the same however they are spelled."""
+    def rec(mid, breakdown, flat):
+        usage = {"input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 0,
+                 "cache_creation_input_tokens": flat}
+        if breakdown is not None:
+            usage["cache_creation"] = breakdown
+        return json.dumps({"type": "assistant", "timestamp": bt.TODAY + "T12:00:00.000Z",
+                           "message": {"id": mid, "model": "claude-opus-5-5", "usage": usage}})
+
+    d = os.path.join(os.environ["COST_TRACKER_PROJECTS_DIR"], "-Users-t-p")
+    os.makedirs(d, exist_ok=True)
+
+    def price(*lines):
+        p = os.path.join(d, "flat-total.jsonl")
+        with open(p, "w") as fh:
+            fh.write("\n".join(lines) + "\n")
+        return bt._price(bt.tally([p])[0])[0]
+
+    plain = price(rec("m0", None, 0))                       # no cache writes at all
+    spelled = price(rec("m1", {"ephemeral_5m_input_tokens": 100, "ephemeral_1h_input_tokens": 0}, 100))
+    flat_only = price(rec("m2", {"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 0}, 100))
+    assert spelled > plain, "the fixture must actually price a cache write"
+    assert flat_only == pytest.approx(spelled), (
+        f"the all-zero breakdown dropped the flat total's writes: {flat_only} vs {spelled} "
+        f"(no writes at all prices {plain})")

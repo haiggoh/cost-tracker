@@ -1150,11 +1150,12 @@ def _assistant_rows(path):
             if not model or not u:
                 continue
             cc = u.get("cache_creation") or {}
-            w5 = cc.get("ephemeral_5m_input_tokens", 0) or 0
             w1 = cc.get("ephemeral_1h_input_tokens", 0) or 0
-            if not cc:
-                # Older/SDK records give only the flat total; it is a 5-minute write.
-                w5 = u.get("cache_creation_input_tokens", 0) or 0
+            # The flat total is the 5m+1h SUM and the breakdown merely splits it; an
+            # older/SDK record can carry a breakdown that is all zero while the total is
+            # large, so the total minus the 1h part wins whenever it is the larger read.
+            w5 = max((u.get("cache_creation_input_tokens", 0) or 0) - w1,
+                     cc.get("ephemeral_5m_input_tokens", 0) or 0)
             rows.append(({"timestamp": d.get("timestamp")}, model, msg.get("id"),
                          u.get("input_tokens", 0) or 0, u.get("output_tokens", 0) or 0,
                          w5, w1, u.get("cache_read_input_tokens", 0) or 0))
