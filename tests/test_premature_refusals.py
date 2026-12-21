@@ -82,6 +82,24 @@ def test_refusal_followed_by_same_key_spend_is_premature():
     assert ct.is_premature(ref, deltas) is True
 
 
+def test_refusals_on_survives_a_non_string_observed_at():
+    """A malformed observed_at (a non-str whose str() names the day — e.g. a date object
+    from hand-edited config) used to TypeError: _norm_ts passes non-str through unchanged,
+    then ref_n[:10] (is_premature) and d_n <= ref_n (_compute_premature_and_serving)
+    subscript/compare it. A non-str time now behaves like an unparseable string: not
+    premature, not serving (found by pyright, fixed pre-0.39.3)."""
+    from datetime import date
+    ct = _load_ct()
+    ref = _refusal(ct, D, "10:00", "aaaa", 40.0, 40.0)
+    ref["observed_at"] = date(2026, 9, 3)     # non-str; str()[:10] still names D
+    deltas = _deltas_from(ct, D, [("10:05", "s1", 2.0, "aaaa")])
+    deltas[0]["ts"] = date(2026, 9, 3)        # review finding: pin the DELTA side too
+    out = ct.refusals_on({"keys": {"aaaa": ref}}, D, deltas)
+    assert "aaaa" in out                       # classified, not crashed
+    assert out["aaaa"]["premature"] is False   # no comparable refusal time -> not premature
+    assert out["aaaa"]["serving"] == 0
+
+
 def test_last_refusal_of_day_is_the_wall():
     """The last refusal of a day with no later same-key spend is NOT premature."""
     ct = _load_ct()

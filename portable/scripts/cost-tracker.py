@@ -440,6 +440,8 @@ def is_premature(refusal, deltas):
     if not ref_ts:
         return False
     ref_n = _norm_ts(ref_ts)
+    if not isinstance(ref_n, str):
+        return False                     # unparseable refusal time: not comparable -> not premature
     ref_day = ref_n[:10]
 
     for d in deltas:
@@ -448,7 +450,7 @@ def is_premature(refusal, deltas):
         if d.get("hint") != ref_hint:
             continue
         d_n = _norm_ts(d.get("ts"))
-        if not d_n or d_n[:10] != ref_day:
+        if not isinstance(d_n, str) or d_n[:10] != ref_day:
             continue
         if d_n <= ref_n:
             continue
@@ -468,8 +470,11 @@ def _compute_premature_and_serving(cfg, day, deltas):
         hint = ki.hint_of(o.get("key_hint") or "")
         if not hint:
             continue
+        raw_cost = o.get("cost_at_kill_usd")
+        if raw_cost is None:
+            continue
         try:
-            cost = float(o.get("cost_at_kill_usd"))
+            cost = float(raw_cost)
         except (TypeError, ValueError):
             continue
 
@@ -485,9 +490,9 @@ def _compute_premature_and_serving(cfg, day, deltas):
             if d.get("hint") != hint:
                 continue
             d_n = _norm_ts(d.get("ts"))
-            if not d_n or d_n[:10] != day:
+            if not isinstance(d_n, str) or d_n[:10] != day:
                 continue
-            if d_n <= ref_n:
+            if not isinstance(ref_n, str) or d_n <= ref_n:
                 continue
             if _delta_usd(d) is None:
                 continue
@@ -522,8 +527,11 @@ def refusals_on(cfg, day, deltas=None):
         if not isinstance(o, dict) or str(o.get("observed_at") or "")[:10] != day:
             continue
         hint = ki.hint_of(o.get("key_hint") or "")
+        raw_cost = o.get("cost_at_kill_usd")
+        if raw_cost is None:
+            continue
         try:
-            cost = float(o.get("cost_at_kill_usd"))
+            cost = float(raw_cost)
         except (TypeError, ValueError):
             continue
         if hint:
@@ -616,7 +624,9 @@ def _phantom_setting(env_name, key):
         cfg = read_config() or {}
     except Exception:
         cfg = {}
-    ph = cfg.get("phantom") if isinstance(cfg.get("phantom"), dict) else {}
+    ph = cfg.get("phantom")
+    if not isinstance(ph, dict):
+        ph = {}
     val = ph.get(key)
     if val is None:
         return None, None
@@ -716,11 +726,13 @@ def phantom_cache_factor():
 def phantom_basis_factor():
     """Factor for rendering the savings axis: basis x cache. `opus` + cache `off` is the stored
     figure's own basis and changes nothing; the default is Sonnet 5.5 with caching assumed."""
-    return _phantom_basis_part()[0] * phantom_cache_factor()
+    # unreachable: _parse_basis(None)/_parse_cache(None) each return the default, never None
+    basis_part = _phantom_basis_part() or (1.0, "Sonnet 5.5")
+    return basis_part[0] * (phantom_cache_factor() or 0.0)
 
 
 def phantom_basis_name():
-    _, base = _phantom_basis_part()
+    _, base = _phantom_basis_part() or (1.0, "Sonnet 5.5")   # unreachable: basis parse(None) is the default
     cache = phantom_cache_factor()
     if base == "Opus 5.5" and cache == 1.0:
         return "Opus 5.5 (as recorded)"
@@ -2003,7 +2015,10 @@ def _connection():
         from importlib.machinery import SourceFileLoader
         here = os.path.dirname(os.path.realpath(__file__))
         loader = SourceFileLoader("cost_connection", os.path.join(here, "cost_connection.py"))
-        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        if spec is None:                  # unreachable for a real loader; keeps module_from_spec typed
+            raise ImportError(f"no import spec for {loader.name}")
+        mod = importlib.util.module_from_spec(spec)
         sys.modules[loader.name] = mod
         loader.exec_module(mod)
         _CC_MODULE = mod
@@ -2058,7 +2073,10 @@ def _budget_tally():
         # exec_module, not load_module: Python 3.15 removed load_module(), and the estimate's
         # catch-all turned that into a silent $0 side spend (0.11.0 on the live CLI).
         loader = SourceFileLoader("budget_tally", os.path.join(here, "budget-tally.py"))
-        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        if spec is None:                  # unreachable for a real loader; keeps module_from_spec typed
+            raise ImportError(f"no import spec for {loader.name}")
+        mod = importlib.util.module_from_spec(spec)
         sys.modules[loader.name] = mod   # what load_module did; dataclasses etc. look it up
         loader.exec_module(mod)
         _BT_MODULE = mod
@@ -3766,7 +3784,10 @@ def _gateway_spend():
         from importlib.machinery import SourceFileLoader
         here = os.path.dirname(os.path.realpath(__file__))
         loader = SourceFileLoader("gateway_spend", os.path.join(here, "gateway_spend.py"))
-        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        if spec is None:                  # unreachable for a real loader; keeps module_from_spec typed
+            raise ImportError(f"no import spec for {loader.name}")
+        mod = importlib.util.module_from_spec(spec)
         sys.modules[loader.name] = mod
         loader.exec_module(mod)
         _GS_MODULE = mod
@@ -3783,7 +3804,10 @@ def _proxy_prices():
         from importlib.machinery import SourceFileLoader
         here = os.path.dirname(os.path.realpath(__file__))
         loader = SourceFileLoader("proxy_prices", os.path.join(here, "proxy_prices.py"))
-        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        if spec is None:                  # unreachable for a real loader; keeps module_from_spec typed
+            raise ImportError(f"no import spec for {loader.name}")
+        mod = importlib.util.module_from_spec(spec)
         sys.modules[loader.name] = mod
         loader.exec_module(mod)
         _PP_MODULE = mod
