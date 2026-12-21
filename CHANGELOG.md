@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.39.5] — 2026-12-21 — malformed refusal times no longer crash premature detection
+
+### Fixed — malformed refusal times no longer crash premature detection
+
+- A refusal or ledger delta carrying a **non-string timestamp** (e.g. a `date` object from
+  hand-edited config) crashed premature detection with a `TypeError`: `_norm_ts` passes
+  non-str values through unchanged, and `is_premature` then subscripted (`ref_n[:10]`) and
+  `_compute_premature_and_serving` compared (`d_n <= ref_n`) the result. Found by pyright
+  triage of the recorded advisory findings, not by a user report.
+- A non-string time now behaves like an unparseable string: **not premature** (the wall is
+  assumed real, never hidden) and **not serving**. `test_refusals_on_survives_a_non_string_observed_at`
+  watched red at each of the three guarded sites under isolated mutations.
+
+### Changed — the parse paths pyright flagged are typed honestly
+
+- Explicit `None` guards before `float()` where the `except (TypeError, ValueError)` already
+  handled it (the malformed-cost sites in both refusal paths); the `_phantom_setting` ternary
+  pyright could not narrow; tuple-guarded unreachable-`None` fallbacks in the phantom factor
+  math (`parse(None)` always returns the default); the `spec_from_loader` `| None` guarded at
+  all four one-line loader sites. Behavior-identical on every input (out-of-family review:
+  Gemini 3.8 Flash — one test hole and one tuple-guard nit adopted before commit).
+- pyright CLI on `bin/cost-tracker.py`: 72 → 59 errors; the named sites are clean. The
+  remaining ~59 (budget-tally + render regions) stay tracked on the advisory waypoint.
+
+Gates: 895 passed on Python 3.14 and 3.15 (`-rfEs`, no unexpected skips; load 15-24);
+ruff 82 → 81, no new rules; portable/ regenerated.
 ## [0.39.4] — 2026-12-21 — the session-start hook prices only today's ledger records and greps the rewind scan
 
 ### Fixed — the SessionStart hook's ledger read opened every ledger file ever written
