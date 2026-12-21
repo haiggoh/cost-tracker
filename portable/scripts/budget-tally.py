@@ -67,6 +67,7 @@ Test overrides (all optional):
   BUDGET_TALLY_STAMP          path to the once-per-day warn stamp (default ~/.claude/.budget-tally-warned)
   BUDGET_TALLY_TODAY          override "today" as YYYY-MM-DD (for testing)
 """
+import bisect
 import glob
 import json
 import time
@@ -1111,6 +1112,48 @@ def tally(paths, day=None, skip_sids=None, window=None):
     return usage, unknown_models
 
 
+def tally_sliced(paths, starts, day=None, skip_sids=None):
+    """tally() for every contiguous window at once, in ONE pass over the records.
+
+    `starts` is ascending with starts[0] == -inf; bucket i covers [starts[i], starts[i+1]) and the
+    last is open-ended — so result[i] equals tally(paths, day, skip_sids, window=(starts[i],
+    starts[i+1])). A zero-width bucket (a repeated start) stays empty: bisect_right sends a record
+    to the LAST start <= its time, so one on a boundary belongs to the later window, as in tally().
+    Same order and filters as tally(): the message id is claimed once, globally, BEFORE bucketing.
+    _estimate_split used to call tally() once per slice (230 times for one desktop day)."""
+    buckets = [(defaultdict(lambda: defaultdict(int)), set()) for _ in starts]
+    seen_ids = set()
+    for path in sorted(set(paths)):
+        if skip_sids and _session_id_of(path) in skip_sids:
+            continue
+        for d, model, mid, inp, out, w5, w1, cr in _assistant_rows(path):
+            if not _record_is_today(d, day):
+                continue
+            if is_local_message_id(mid):
+                continue
+            if mid:
+                if mid in seen_ids:
+                    continue
+                seen_ids.add(mid)
+            try:
+                t = datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00")).timestamp()
+            except (KeyError, AttributeError, ValueError):
+                continue
+            i = bisect.bisect_right(starts, t) - 1
+            if i < 0:
+                continue
+            usage, unknown_models = buckets[i]
+            usage[model]["input"] += inp
+            usage[model]["output"] += out
+            usage[model]["cache_write_5m"] += w5
+            usage[model]["cache_write_1h"] += w1
+            usage[model]["cache_read"] += cr
+            if not is_priced(model) and not is_non_billable(model):
+                unknown_models.add(model)
+            SEEN_MODELS.add(model)
+    return buckets
+
+
 _ROWS_CACHE = {}
 
 
@@ -1668,10 +1711,19 @@ def _estimate_split(paths, day=None, skip_sids=None):
     for ps, slices in jobs:
         if not ps:
             continue
-        for a, b, hint in slices:
+        # The slices are contiguous by construction; tally_sliced buckets them in ONE pass. A job
+        # that is not (first start -inf, each end == the next start, last end inf) keeps the
+        # per-window tally() so a malformed table can never mis-bucket.
+        contiguous = (slices[0][0] == -inf and slices[-1][1] == inf
+                      and all(slices[i][1] == slices[i + 1][0] for i in range(len(slices) - 1))
+                      and all(slices[i][0] <= slices[i + 1][0] for i in range(len(slices) - 1)))
+        sliced = tally_sliced(ps, [a for a, _b, _h in slices], day=day, skip_sids=skip_sids) \
+            if contiguous else None
+        for n, (a, b, hint) in enumerate(slices):
             if a >= b:
                 continue
-            usage, unk = tally(ps, day=day, skip_sids=skip_sids, window=(a, b))
+            usage, unk = sliced[n] if sliced is not None else \
+                tally(ps, day=day, skip_sids=skip_sids, window=(a, b))
             usd, priced, unpriced = _price(usage)
             unknown |= unk | unpriced
             priced_any = priced_any or priced
