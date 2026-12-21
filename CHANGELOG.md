@@ -1,5 +1,44 @@
 # Changelog
 
+## [0.39.4] — 2026-12-21 — the session-start hook prices only today's ledger records and greps the rewind scan
+
+### Fixed — the SessionStart hook's ledger read opened every ledger file ever written
+
+- `read_ledger_today` consumed only today's records but called the sibling's
+  `_merged_records(fast=False)`, re-opening all 1524 ledger files plus the 2.4 MB
+  history log on every session start. Profiled: `compute()` alone ran 22 s cold /
+  11 s warm at load ~12 — over the hook's 10 s cap before any load multiplier, and
+  the driver of the overnight >150 s wall at load ~25. It now calls `fast=True`
+  (the 0.39.1 today-scoped guard built for exactly this shape — the statusline's
+  identical bug measured 110.9 s of 121.9 s on 2026-12-16), and the ledger-file
+  fallback gets the same mtime floor: a file last written before UTC midnight
+  cannot hold a today row and is never opened.
+- `_find_continued_in_pairs` python-read every candidate transcript to EOF hunting
+  `continuedInSessionId` (5.7 s cold / 3.4 s warm — today's transcripts are the big
+  ones). The probe is now one `grep -l` at C speed; only matching files are parsed,
+  and the python walk remains as the fallback for a grep error (rc 2) or an
+  unspawnable grep.
+- Outputs are unchanged end-to-end (A/B vs 0.39.3 on live data: identical), the full
+  suite passes (894), and both guards are mutation-checked RED.
+
+## [0.39.3] — 2026-12-21 — the budget-tally reader prices the flat cache-write total even when the breakdown is all zero
+
+### Fixed — a cache-write record shape that priced its writes at zero
+
+- `cache_creation_input_tokens` is the 5m+1h SUM; the `cache_creation` breakdown merely
+  splits it (measured on 296,917 real records: wherever a breakdown exists it sums to the
+  flat total exactly, and `ephemeral_1h_input_tokens` never once exceeded zero here).
+- The reader priced cache writes from the breakdown whenever that object was present, and
+  fell back to the flat total only when it was ABSENT. An older/SDK shape — a breakdown
+  that is all zero while the flat total is large (219 real records on this machine) —
+  therefore priced its cache writes at ZERO. Dollar impact today is $0 (every triggering
+  record is an unpriced `gpt-astra` row); the defect was latent, and this closes it before
+  a priced model writes that shape.
+- The reader now takes `w5 = max(flat_total − w1, breakdown_5m)` — the same expression
+  `bin/cost-tracker.py` uses — so tokens are conserved on every shape and the
+  absent-breakdown fallback is subsumed (w1 is 0 there). Reviewed out-of-family
+  (Gemini 3.8 Flash): no defects; every pre-existing shape reproduces the old behavior.
+
 ## [0.39.2] — 2026-12-21 — startup latency: budget-tally prices today's records in one pass (230 tally passes -> 1)
 
 - Perf (SessionStart hook): `_estimate_split` priced today's records once per desktop-app-start

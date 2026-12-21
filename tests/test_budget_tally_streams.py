@@ -99,3 +99,72 @@ def test_history_readers_accept_the_pid_token(tmp_path, monkeypatch):
     bt = _load_bt(ROOT / "bin" / "budget-tally.py", ledger, monkeypatch)
     assert bt._ledger_first_cum("s1") == 3.0          # field 4 of the FIRST row, unshifted
     assert "s1" in bt.local_lane_sessions(D)          # 8-field local row still detected
+
+
+def _counting_open_dir(monkeypatch, prefix):
+    """Counts opens of any file under `prefix` (ledger-dir variant of the
+    continued-scan test's counting open)."""
+    real_open = open
+    opened = []
+
+    def counting(file, *a, **k):
+        try:
+            p = os.fspath(file)
+        except TypeError:
+            p = None
+        if p and p.startswith(str(prefix)):
+            opened.append(p)
+        return real_open(file, *a, **k)
+
+    monkeypatch.setattr("builtins.open", counting)
+    return opened
+
+
+def _pretoday_fixture(tmp_path):
+    """One today ledger session + one pre-today one whose mtime is also old."""
+    from datetime import datetime, timezone
+    ledger = tmp_path / "cost-ledger"
+    ledger.mkdir()
+    hist = tmp_path / "cost-ledger-history.log"
+    old_ts = datetime(2026, 9, 1, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+    old = ledger / "s-old"
+    old.write_text("2026-09-01 40.00 30.00\n")
+    os.utime(old, (old_ts, old_ts))
+    (ledger / "s-new").write_text(f"{D} 9.48 0\n")
+    hist.write_text("")
+    return ledger, hist
+
+
+def test_read_ledger_today_skips_pretoday_ledger_files(tmp_path, monkeypatch):
+    """0.39.4: the sibling read uses _merged_records(fast=True) — a ledger file last
+    written before UTC midnight cannot hold a today row and is never opened (the
+    0.39.1 statusline guard; the hook path never switched over). RED on 0.39.3:
+    fast=False opened every ledger file ever written on every session start
+    (1524 files on the real machine, 3-10 s of compute())."""
+    ledger, hist = _pretoday_fixture(tmp_path)
+    bt = _load_bt(ROOT / "bin" / "budget-tally.py", ledger, monkeypatch)
+    opened = _counting_open_dir(monkeypatch, tmp_path)
+    out = bt.read_ledger_today()
+    assert out == {"s-new": pytest.approx(9.48)}
+    assert all(not p.endswith("s-old") for p in opened), opened
+
+
+def test_read_ledger_today_fallback_also_gates_pretoday_files(tmp_path, monkeypatch):
+    """The ledger-file fallback (no sibling) gets the same mtime gate: a pre-today
+    file is never opened and the today figure is unchanged."""
+    from datetime import datetime, timezone
+    ledger, hist = _pretoday_fixture(tmp_path)
+    old_ts = datetime(2026, 9, 1, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+    (ledger / "s-old2").write_text("2026-09-01 40.00 30.00\n")
+    os.utime(ledger / "s-old2", (old_ts, old_ts))
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    shutil.copy(ROOT / "bin" / "budget-tally.py", bindir / "budget-tally.py")
+    bt = _load_bt(bindir / "budget-tally.py", ledger, monkeypatch)
+    opened = _counting_open_dir(monkeypatch, tmp_path)
+    out = bt.read_ledger_today()
+    assert out == {"s-new": pytest.approx(9.48)}
+    assert bt._LEDGER_TODAY_SOURCE == "ledger-file"
+    probed = [p for p in opened if p.startswith(str(ledger))]
+    assert "s-new" in " ".join(probed)
+    assert all(not p.endswith(("s-old", "s-old2")) for p in probed), probed
