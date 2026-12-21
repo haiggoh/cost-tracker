@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.39.2] — 2026-12-21 — startup latency: budget-tally prices today's records in one pass (230 tally passes -> 1)
+
+- Perf (SessionStart hook): `_estimate_split` priced today's records once per desktop-app-start
+  slice (230 `tally()` passes on one real day, each walking every cached row), part of why the
+  hook was killed at its 10 s timeout and the spend line never reached the session. New
+  `tally_sliced()` buckets all contiguous slices in ONE pass with `bisect_right` (a record exactly
+  on a boundary belongs to the later slice; a zero-width slice stays empty), keeping `tally()`'s
+  order and filters: the message id is claimed once, globally, before bucketing; local ids, other
+  days and `skip_sids` are excluded the same way; `SEEN_MODELS` and unknown-model rules match.
+  `_estimate_split` falls back to the per-window `tally()` unless its slices are contiguous
+  (first start `-inf`, each end equal to the next start, ascending, last end `inf`).
+- Equivalence: live A/B against the installed 0.39.1 gives the identical result sha with `tally()`
+  calls 230 -> 0 (wall 0.87 s -> 0.46 s on a quiet machine). Output is unchanged.
+- Tests: `tests/test_budget_tally_sliced.py` (6 tests): equality with the per-window path on a
+  fixture with three boundaries, a duplicate message id across slices, an on-boundary record, a
+  zero-width slice, a local id, a timestamp-less record and an other-day record; the contiguity
+  fallback; `skip_sids`; the pass count. Each guard was mutation-checked RED one at a time, after an
+  out-of-family review by a free model.
+
 ## [0.39.1] — 2026-12-18 — the fast-read today-only guard now lives inside _merged_records
 
 ### Fixed — the fast-read today-only guard now lives inside `_merged_records`
