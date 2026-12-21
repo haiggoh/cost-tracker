@@ -779,7 +779,12 @@ def read_ledger_today():
     ct = _load_cost_tracker()
     if ct is not None:
         try:
-            merged, _quarantined, _deltas = ct._merged_records(fast=False)
+            # 0.39.4: fast=True — this caller consumes only TODAY, and the fast path
+            # vouches for exactly that (0.39.1's guard). fast=False re-opened every
+            # ledger file ever written on every session start (1524 on the real
+            # machine, 3-10 s of compute(); the identical statusline bug measured
+            # 110.9 s of 121.9 s on 2026-12-16).
+            merged, _quarantined, _deltas = ct._merged_records(fast=True)
             out = {}
             for (sid, day), rec in merged.items():
                 if day == TODAY and rec.valid:
@@ -810,6 +815,11 @@ def read_ledger_today():
         path = os.path.join(LEDGER_DIR, name)
         try:
             if not os.path.isfile(path):
+                continue
+            # 0.39.4: same floor as _merged_records(fast=True) — a file last written
+            # before UTC midnight cannot hold a today row, so it is never read.
+            if os.path.getmtime(path) < datetime.fromisoformat(
+                    TODAY + "T00:00:00+00:00").timestamp():
                 continue
             with open(path, "r", errors="ignore") as f:
                 parts = f.read().split()
@@ -937,16 +947,40 @@ def _ledger_first_cum(sid):
     return None
 
 
+def _pairs_from_marker_files(paths):
+    """[(parent, child), ...] from the FIRST continued-in record of each file."""
+    pairs = []
+    for fpath in paths:
+        try:
+            with open(fpath, "r", errors="ignore") as f:
+                for line in f:
+                    if "continuedInSessionId" in line:
+                        d = json.loads(line)
+                        parent = d.get("sessionId")
+                        child = d.get("continuedInSessionId")
+                        if parent and child:
+                            pairs.append((parent, child))
+                        break
+        except (OSError, json.JSONDecodeError):
+            continue
+    return pairs
+
+
 def _find_continued_in_pairs(candidate_sids=None):
     """Scan transcript files for `continued-in` records, returning [(parent, child), ...].
 
-    With `candidate_sids`, only transcripts of those sessions are opened. The sole caller
+    With `candidate_sids`, only transcripts of those sessions are probed. The sole caller
     (_dedupe_rewind_pairs) keeps a pair only when BOTH ends are in its ledger-today set, and
     the file holding a continued-in record always belongs to one end of the pair — so the
     restriction loses nothing. 2026-12-13: the unrestricted walk read every transcript under
-    PROJECTS_DIR (~3 GB / 3,150 files) and cost ~22 s of the SessionStart hook's 25 s."""
-    pairs = []
+    PROJECTS_DIR (~3 GB / 3,150 files) and cost ~22 s of the SessionStart hook's 25 s.
+    0.39.4: the candidate-restricted walk still read every candidate transcript to EOF in
+    python (5.7 s cold / 3.4 s warm of compute() at load ~12 — today's transcripts are the
+    big ones). The probe is now ONE `grep -l` at C speed; only matching files are parsed.
+    grep rc 1 means no marker anywhere; rc 2 (a real error) or an unspawnable grep falls
+    back to the original python walk."""
     wanted = set(candidate_sids) if candidate_sids is not None else None
+    paths = []
     for root, _dirs, files in os.walk(PROJECTS_DIR):
         for fname in files:
             if not fname.endswith(".jsonl"):
@@ -954,19 +988,30 @@ def _find_continued_in_pairs(candidate_sids=None):
             fpath = os.path.join(root, fname)
             if wanted is not None and _session_id_of(fpath) not in wanted:
                 continue
-            try:
-                with open(fpath, "r", errors="ignore") as f:
-                    for line in f:
-                        if "continuedInSessionId" in line:
-                            d = json.loads(line)
-                            parent = d.get("sessionId")
-                            child = d.get("continuedInSessionId")
-                            if parent and child:
-                                pairs.append((parent, child))
-                            break
-            except (OSError, json.JSONDecodeError):
-                continue
-    return pairs
+            paths.append(fpath)
+    if paths:
+        import subprocess
+        matches = None
+        try:
+            found = []
+            failed = False
+            # chunked: the unrestricted mode can hand grep thousands of paths
+            for i in range(0, len(paths), 400):
+                r = subprocess.run(["grep", "-l", "--", "continuedInSessionId",
+                                    *paths[i:i + 400]],
+                                   capture_output=True, timeout=60)
+                if r.returncode == 0:
+                    found.extend(r.stdout.decode("utf-8", "replace").splitlines())
+                elif r.returncode != 1:
+                    failed = True
+                    break
+            if not failed:
+                matches = found
+        except (OSError, subprocess.SubprocessError):
+            matches = None
+        if matches is not None:
+            return _pairs_from_marker_files(matches)
+    return _pairs_from_marker_files(paths)
 
 
 def current_session_path():

@@ -98,3 +98,69 @@ def test_find_continued_in_pairs_candidate_filter(tmp_path, monkeypatch):
     bt = _load_bt(projects, ledger, hist, monkeypatch)
     assert sorted(bt._find_continued_in_pairs({parent, child})) == [(parent, child)]
     assert sorted(bt._find_continued_in_pairs()) == [(parent, child), ("x", "y")]
+
+
+class _FakeGrep:
+    def __init__(self, returncode, stdout=b"", stderr=b""):
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+def test_find_continued_in_pairs_greps_only_candidates(tmp_path, monkeypatch):
+    """0.39.4: the scan is ONE grep over the candidate files (C-speed) instead of a
+    full python read of every candidate transcript to EOF (5.7 s cold / 3.4 s warm of
+    compute() at load ~12 — today's transcripts are the big ones). Only candidate
+    files may be handed to grep, and only matched files are python-parsed."""
+    import subprocess
+    projects = tmp_path / "projects"
+    ledger = tmp_path / "cost-ledger"
+    ledger.mkdir()
+    hist = tmp_path / "cost-ledger-history.log"
+    hist.write_text("")
+    parent, child = "sess-parent", "sess-child"
+    _write_transcript(projects, parent, [_continued_record(parent, child)])
+    _write_transcript(projects, "sess-other", [_continued_record("x", "y")])
+    for i in range(20):
+        _write_transcript(projects, "sess-dummy-%02d" % i,
+                          [{"type": "user", "timestamp": D + "T09:00:00Z"}])
+    bt = _load_bt(projects, ledger, hist, monkeypatch)
+    argvs = []
+
+    def fake_run(cmd, *a, **k):
+        argvs.append(cmd)
+        match = str(projects / ("proj-" + parent) / (parent + ".jsonl")).encode()
+        return _FakeGrep(0, match + b"\n")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert bt._find_continued_in_pairs({parent, child}) == [(parent, child)]
+    assert argvs, "the scan must go through grep"
+    for cmd in argvs:
+        joined = " ".join(cmd)
+        assert "sess-other" not in joined, joined
+        assert "sess-dummy" not in joined, joined
+
+
+def test_find_continued_in_pairs_grep_rc_semantics(tmp_path, monkeypatch):
+    """grep rc 1 = no matches (empty pairs, no fallback needed); rc 2 or a spawn
+    error = fall back to the python walk, which must still find the pairs."""
+    import subprocess
+    projects = tmp_path / "projects"
+    ledger = tmp_path / "cost-ledger"
+    ledger.mkdir()
+    hist = tmp_path / "cost-ledger-history.log"
+    hist.write_text("")
+    parent, child = "sess-parent", "sess-child"
+    _write_transcript(projects, parent, [_continued_record(parent, child)])
+    bt = _load_bt(projects, ledger, hist, monkeypatch)
+    # rc 1 with nothing on disk: no marker anywhere, no pairs, no crash.
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: _FakeGrep(1))
+    assert bt._find_continued_in_pairs({parent, child}) == []
+    # rc 2 (real grep error): the python walk still finds the pair.
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: _FakeGrep(2, b"", b"grep: boom"))
+    assert bt._find_continued_in_pairs({parent, child}) == [(parent, child)]
+    # grep not spawnable at all: same fallback.
+    def raise_oserror(*a, **k):
+        raise OSError("no grep")
+    monkeypatch.setattr(subprocess, "run", raise_oserror)
+    assert bt._find_continued_in_pairs({parent, child}) == [(parent, child)]
