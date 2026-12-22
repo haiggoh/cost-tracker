@@ -20,6 +20,8 @@ def _hermetic_cowork(tmp_path_factory, monkeypatch):
     # probe and the gateway refresh reach the REAL desktop config and credential helper (0.33)
     monkeypatch.delenv("CLAUDE_CODE_ENTRYPOINT", raising=False)
     monkeypatch.setenv("KEYSWITCH_CONFIG_DIR", str(tmp_path_factory.mktemp("keyswitch-none")))
+    # a test running budget-tally's __main__ must never read or write the REAL scan cache (0.40.0)
+    monkeypatch.setenv("BUDGET_TALLY_SCAN_CACHE", "off")
 
 
 def _load():

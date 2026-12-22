@@ -899,10 +899,15 @@ def read_reconstructed_today():
         names = os.listdir(RECON_DIR)
     except OSError:
         return out
+    floor = datetime.fromisoformat(TODAY + "T00:00:00+00:00").timestamp()
     for name in names:
         if name.endswith(".tmp"):
             continue
         try:
+            # 0.40.0: the ledger reader's floor — a file last written before UTC midnight cannot
+            # hold a today line, and each open costs ~10 ms under the endpoint scanner (116 files).
+            if os.path.getmtime(os.path.join(RECON_DIR, name)) < floor:
+                continue
             with open(os.path.join(RECON_DIR, name), errors="ignore") as fh:
                 parts = fh.read().split()
         except OSError:
@@ -983,6 +988,20 @@ def _find_continued_in_pairs(candidate_sids=None):
     where the old errors="ignore" text read would match; Claude Code transcripts are UTF-8 JSONL,
     so upgrade only if a real UTF-16 transcript ever shows up."""
     wanted = set(candidate_sids) if candidate_sids is not None else None
+    if _SCAN_CACHE is not None:
+        # Hook run: the shared (cached) listing, and each file's marker from its incremental scan.
+        pairs = []
+        for fpath in transcript_paths():
+            if wanted is not None and _session_id_of(fpath) not in wanted:
+                continue
+            try:
+                st = os.stat(fpath)
+            except OSError:
+                continue
+            m = _scan(fpath, st)["marker"]
+            if m:
+                pairs.append((m[0], m[1]))
+        return pairs
     paths = []
     for root, _dirs, files in os.walk(PROJECTS_DIR):
         for fname in files:
@@ -1058,7 +1077,10 @@ def _transcript_mode(mode):
     return env
 
 
-def _walk_jsonl(root):
+_COWORK_RE = re.compile(r"^(?:[^./][^/]*/)*\.claude/projects/(?:[^./][^/]*/)*[^./][^/]*\.jsonl$")
+
+
+def _walk_jsonl(root, cowork=False):
     """Every *.jsonl under `root` in ONE os.scandir pass per directory, with glob's `**/*.jsonl`
     semantics (the test oracle is glob.glob itself): dot-directories and dot-files are skipped and a
     symlinked directory is followed. The glob scans each directory about three times, which on a machine
@@ -1070,28 +1092,28 @@ def _walk_jsonl(root):
     stack = [root]
     while stack:
         d = stack.pop()
-        try:
-            it = os.scandir(d)
-        except OSError:
+        entries = _listing(d)
+        if entries is None:
             continue
-        with it:
-            for e in it:
-                if e.name.startswith("."):
-                    continue
-                try:
-                    is_dir = e.is_dir()
-                except OSError:
-                    continue
-                if is_dir:
-                    if e.is_symlink():
-                        real = os.path.realpath(e.path)
-                        here = os.path.realpath(d)
-                        if real in followed or here == real or here.startswith(real + os.sep):
-                            continue
-                        followed.add(real)
-                    stack.append(e.path)
-                elif e.name.endswith(".jsonl"):
-                    out.append(e.path)
+        in_dot_claude = os.path.basename(d) == ".claude"
+        for name, is_dir, is_link in entries:
+            # cowork: glob's `**/.claude/projects/**` descends the literal `.claude`, and inside it
+            # only `projects` (the result is filtered by _COWORK_RE); otherwise dot-names are skipped.
+            if cowork and in_dot_claude and name != "projects":
+                continue
+            if name.startswith(".") and not (cowork and is_dir and name == ".claude"):
+                continue
+            path = os.path.join(d, name)
+            if is_dir:
+                if is_link:
+                    real = os.path.realpath(path)
+                    here = os.path.realpath(d)
+                    if real in followed or here == real or here.startswith(real + os.sep):
+                        continue
+                    followed.add(real)
+                stack.append(path)
+            else:
+                out.append(path)
     return out
 
 
@@ -1121,9 +1143,14 @@ def transcript_paths(mode=None):
     else:
         out = glob.glob(os.path.join(PROJECTS_DIR, "**", "*.jsonl"), recursive=True)
     if os.path.isdir(cowork):
-        out += [p for p in glob.glob(os.path.join(cowork, "**", ".claude", "projects", "**",
-                                                  "*.jsonl"), recursive=True)
-                if os.path.basename(p) != "audit.jsonl"]
+        if _SCAN_CACHE is not None:
+            # hook run: the cached walk (the glob cost 10.4 s of a 26 s warm run, 2026-12-22)
+            found = [p for p in _walk_jsonl(cowork, cowork=True)
+                     if _COWORK_RE.match(os.path.relpath(p, cowork))]
+        else:
+            found = glob.glob(os.path.join(cowork, "**", ".claude", "projects", "**",
+                                           "*.jsonl"), recursive=True)
+        out += [p for p in found if os.path.basename(p) != "audit.jsonl"]
     _PATHS_MEMO[key] = tuple(out)
     return out
 
@@ -1274,6 +1301,221 @@ def tally_sliced(paths, starts, day=None, skip_sids=None):
     return buckets
 
 
+# ── Persistent scan cache (0.40.0) ─────────────────────────────────────────────────────────
+# Under load the SessionStart hook spent its time in SYSCALLS, not parsing: 2026-12-22, load 20+,
+# 111 s profile — 3,114 scandir calls 62 s (20 ms each), 1,257 opens 32 s, json 4 s. A directory
+# stat cost 0.01 s for all 1,493 directories against 13-26 s to scandir them. So across runs we
+# keep (a) each directory's listing keyed by its mtime — an entry added, removed or renamed bumps
+# it — and (b) per transcript, what was derived from it up to a byte offset, keyed by
+# (inode, size, mtime). An unchanged file is never opened; a grown one is read from its offset,
+# after checking that the 64 bytes before it are unchanged (else it is re-read whole).
+# Only the hook entry points load it (scan_cache_load); every other caller, tests included, takes
+# the plain read paths, which stay the oracle the cached figures are tested against.
+SCAN_CACHE_SCHEMA = 1
+_SCAN_CACHE = None   # {"path", "dirs", "files", "used_dirs", "used_files"} once loaded
+_TAIL_BYTES = 64
+
+
+def _scan_cache_path():
+    """The cache file, or None when BUDGET_TALLY_SCAN_CACHE=off. A set path whose directory
+    does not exist raises, naming it (an explicit override never falls through)."""
+    v = os.environ.get("BUDGET_TALLY_SCAN_CACHE")
+    if v in ("off", "0"):
+        return None
+    if v:
+        if not os.path.isdir(os.path.dirname(os.path.abspath(v))):
+            raise ValueError("BUDGET_TALLY_SCAN_CACHE: directory does not exist: " + v)
+        return v
+    return os.path.join(CONFIG_DIR, "budget-tally-scan-cache.json")
+
+
+def _scan_cache_stamp():
+    # Any edit to this script (an upgrade included) changes size/mtime and so drops the cache:
+    # a parse rule that changed can never be served from data the old rule derived.
+    st = os.stat(os.path.realpath(__file__))
+    return [SCAN_CACHE_SCHEMA, st.st_size, st.st_mtime_ns]
+
+
+def scan_cache_load():
+    """Turn the persistent cache on for this process. A missing, unreadable or stale file
+    starts an empty cache."""
+    global _SCAN_CACHE
+    path = _scan_cache_path()
+    if path is None:
+        return
+    dirs, files, registry = {}, {}, {}
+    try:
+        with open(path) as f:
+            data = json.load(f)
+        if data.get("stamp") == _scan_cache_stamp():
+            dirs, files, registry = data["dirs"], data["files"], data["registry"]
+            for e in files.values():
+                e["cls"]["seen"] = {k: set(v) for k, v in e["cls"]["seen"].items()}
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        dirs, files, registry = {}, {}, {}
+    # key_identity's registry memo ({path: [mtime_ns, size, row]}) persists with the rest
+    _SCAN_CACHE = {"path": path, "dirs": dirs, "files": files, "registry": registry,
+                   "used_dirs": set(), "used_files": set()}
+    try:
+        setattr(_load_key_identity(), "REGISTRY_MEMO", registry)
+    except Exception:
+        pass   # fail-open: without the module the desktop key split is unknown anyway
+
+
+def scan_cache_save():
+    """Write what THIS run used (the rest is pruned) atomically; never raises."""
+    c = _SCAN_CACHE
+    if c is None:
+        return
+    tmp = "%s.%d.tmp" % (c["path"], os.getpid())   # per-pid: concurrent hooks never share a tmp
+    try:
+        files = {p: dict(e, cls=dict(e["cls"], seen={k: list(v) for k, v in e["cls"]["seen"].items()}))
+                 for p, e in c["files"].items() if p in c["used_files"]}
+        dirs = {d: v for d, v in c["dirs"].items() if d in c["used_dirs"]}
+        os.makedirs(os.path.dirname(os.path.abspath(c["path"])), exist_ok=True)
+        with open(tmp, "w") as f:
+            # dumps, not dump: dump streams through the pure-python encoder (1.8 s for 6.8 MB)
+            f.write(json.dumps({"stamp": _scan_cache_stamp(), "dirs": dirs, "files": files,
+                                "registry": c["registry"]}, separators=(",", ":")))
+        os.replace(tmp, c["path"])
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def _scandir_entries(d):
+    """[[name, is_dir, is_symlink], …] of `d` (dot-names skipped except `.claude`, which the
+    Cowork walk descends; only directories and *.jsonl kept), or None when `d` cannot be listed."""
+    try:
+        it = os.scandir(d)
+    except OSError:
+        return None
+    out = []
+    with it:
+        for e in it:
+            if e.name.startswith(".") and e.name != ".claude":
+                continue
+            try:
+                is_dir = e.is_dir()
+            except OSError:
+                continue
+            if is_dir:
+                out.append([e.name, True, e.is_symlink()])
+            elif e.name.endswith(".jsonl"):
+                out.append([e.name, False, False])
+    return out
+
+
+def _listing(d):
+    """_scandir_entries(d), served from the cache while d's mtime is unchanged.
+    shortcut: a symlinked dir whose TARGET changes type without the link itself changing keeps its
+    cached kind until the parent dir changes; transcript trees hold no such links."""
+    c = _SCAN_CACHE
+    if c is None:
+        return _scandir_entries(d)
+    try:
+        mt = os.stat(d).st_mtime_ns      # BEFORE the scandir: a change in between re-lists next run
+    except OSError:
+        return None
+    c["used_dirs"].add(d)
+    hit = c["dirs"].get(d)
+    if hit is not None and hit[0] == mt:
+        return hit[1]
+    ent = _scandir_entries(d)
+    if ent is not None:
+        c["dirs"][d] = [mt, ent]
+    return ent
+
+
+def _prompt_of(d):
+    """(entrypoint, text) of a user record, or None for any other record."""
+    if d.get("type") != "user":
+        return None
+    c = (d.get("message") or {}).get("content")
+    if isinstance(c, list):
+        c = " ".join(b.get("text", "") for b in c if isinstance(b, dict))
+    return d.get("entrypoint"), c if isinstance(c, str) else ""
+
+
+def _new_entry(sig):
+    return {"st": sig, "off": 0, "tail": "", "n": 0, "rows": [], "cls": _cls_state(),
+            "surface": None, "prompt": None, "marker": None}
+
+
+def _scan(path, st):
+    """Everything the tally derives from one transcript, brought up to date with only the bytes
+    appended since the last run. `marker` is None (no continued-in record yet), [] (first one had
+    no pair / did not parse) or [parent, child]; `surface` and `prompt` stay None until found."""
+    c = _SCAN_CACHE
+    assert c is not None
+    c["used_files"].add(path)
+    sig = [st.st_ino, st.st_size, st.st_mtime_ns]
+    e = c["files"].get(path)
+    if e is not None and e["st"] == sig:
+        return e
+    if e is not None and (e["st"][0] != st.st_ino or st.st_size < e["off"]):
+        e = None                         # replaced or truncated: start over
+    try:
+        f = open(path, "rb")
+    except OSError:
+        return _new_entry(sig)
+    with f:
+        tail = b""
+        if e is not None:
+            tail = bytes.fromhex(e["tail"])
+            f.seek(e["off"] - len(tail))
+            if f.read(len(tail)) != tail:
+                e, tail = None, b""      # rewritten, not appended: start over
+        if e is None:
+            e = _new_entry(sig)
+            f.seek(0)
+        data = f.read()
+    cut = data.rfind(b"\n") + 1
+    lines = data[:cut].split(b"\n")[:-1]
+    rest = data[cut:]
+    if rest.strip():
+        # A last line with no newline yet counts once it parses — the plain read counts it too.
+        try:
+            json.loads(rest)
+            lines.append(rest)
+            cut = len(data)
+        except ValueError:
+            pass
+    for raw in lines:
+        s = raw.decode("utf-8", "ignore")
+        _cls_feed(e["cls"], s)
+        try:
+            d = json.loads(s)
+        except ValueError:
+            d = None
+        if not isinstance(d, dict):
+            d = None
+        if d is not None:
+            row = _row_of(d)
+            if row is not None:
+                e["rows"].append(row)
+            if e["prompt"] is None:
+                p = _prompt_of(d)
+                if p is not None:
+                    e["prompt"] = list(p)
+        if e["surface"] is None and e["n"] < 50 and d is not None:
+            ep = d.get("entrypoint")
+            if ep:
+                e["surface"] = "desktop" if ep in DESKTOP_ENTRYPOINTS else "other"
+        if e["marker"] is None and "continuedInSessionId" in s:
+            parent = d.get("sessionId") if d else None
+            child = d.get("continuedInSessionId") if d else None
+            e["marker"] = [parent, child] if parent and child else []
+        e["n"] += 1
+    e["tail"] = (tail + data[:cut])[-_TAIL_BYTES:].hex()
+    e["off"] += cut
+    e["st"] = sig
+    c["files"][path] = e
+    return e
+
+
 _ROWS_CACHE = {}
 
 
@@ -1291,6 +1533,10 @@ def _assistant_rows(path):
     rows = _ROWS_CACHE.get(key)
     if rows is not None:
         return rows
+    if _SCAN_CACHE is not None:
+        rows = [({"timestamp": r[0]}, *r[1:]) for r in _scan(path, st)["rows"]]
+        _ROWS_CACHE[key] = rows
+        return rows
     rows = []
     try:
         f = open(path, "r", errors="ignore")
@@ -1305,25 +1551,33 @@ def _assistant_rows(path):
                 d = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if d.get("type") != "assistant":
-                continue
-            msg = d.get("message") or {}
-            model = msg.get("model")
-            u = msg.get("usage") or {}
-            if not model or not u:
-                continue
-            cc = u.get("cache_creation") or {}
-            w1 = cc.get("ephemeral_1h_input_tokens", 0) or 0
-            # The flat total is the 5m+1h SUM and the breakdown merely splits it; an
-            # older/SDK record can carry a breakdown that is all zero while the total is
-            # large, so the total minus the 1h part wins whenever it is the larger read.
-            w5 = max((u.get("cache_creation_input_tokens", 0) or 0) - w1,
-                     cc.get("ephemeral_5m_input_tokens", 0) or 0)
-            rows.append(({"timestamp": d.get("timestamp")}, model, msg.get("id"),
-                         u.get("input_tokens", 0) or 0, u.get("output_tokens", 0) or 0,
-                         w5, w1, u.get("cache_read_input_tokens", 0) or 0))
+            row = _row_of(d)
+            if row is not None:
+                rows.append(({"timestamp": row[0]}, *row[1:]))
     _ROWS_CACHE[key] = rows
     return rows
+
+
+def _row_of(d):
+    """[timestamp, model, id, input, output, cache_write_5m, cache_write_1h, cache_read] of one
+    assistant record, or None. Shared by the plain read and the persistent scan (_scan)."""
+    if d.get("type") != "assistant":
+        return None
+    msg = d.get("message") or {}
+    model = msg.get("model")
+    u = msg.get("usage") or {}
+    if not model or not u:
+        return None
+    cc = u.get("cache_creation") or {}
+    w1 = cc.get("ephemeral_1h_input_tokens", 0) or 0
+    # The flat total is the 5m+1h SUM and the breakdown merely splits it; an
+    # older/SDK record can carry a breakdown that is all zero while the total is
+    # large, so the total minus the 1h part wins whenever it is the larger read.
+    w5 = max((u.get("cache_creation_input_tokens", 0) or 0) - w1,
+             cc.get("ephemeral_5m_input_tokens", 0) or 0)
+    return [d.get("timestamp"), model, msg.get("id"),
+            u.get("input_tokens", 0) or 0, u.get("output_tokens", 0) or 0,
+            w5, w1, u.get("cache_read_input_tokens", 0) or 0]
 
 
 def _price(usage):
@@ -1434,55 +1688,85 @@ def _classifier_events(path):
     hit = _CLASSIFIER_MEMO.get(key)
     if hit is not None:
         return hit
-    out = {}
-    seen = {}
+    if _SCAN_CACHE is not None:
+        out = _cls_view(_scan(path, st)["cls"]["out"])
+        _CLASSIFIER_MEMO[key] = out
+        return out
+    state = _cls_state()
     try:
         f = open(path, "r", errors="ignore")
     except OSError:
-        return out
-    mode = None
+        return {}
     with f:
         for line in f:
-            if '"permissionMode"' not in line and '"assistant"' not in line:
-                continue
-            try:
-                d = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            pm = d.get("permissionMode")
-            if pm:
-                mode = pm
-            if d.get("type") != "assistant" or mode != "auto":
-                continue
-            day = _record_day(d)
-            if day is None:
-                continue
-            msg = d.get("message") or {}
-            model = msg.get("model") or ""
-            if rate_for(model) is None or is_local_message_id(msg.get("id")):
-                continue  # local/spoofed/synthetic — not a gateway turn
-            u = msg.get("usage") or {}
-            # A tool_use block can be repeated across records of one response; its own
-            # id is the unit, so each call is counted once (per day, as before).
-            day_seen = seen.setdefault(day, set())
-            tools = 0
-            for c in msg.get("content") or []:
-                if (isinstance(c, dict) and c.get("type") == "tool_use"
-                        and c.get("name") not in READ_ONLY_TOOLS):
-                    bid = c.get("id")
-                    if bid and bid in day_seen:
-                        continue
-                    if bid:
-                        day_seen.add(bid)
-                    tools += 1
-            if not tools:
-                continue
-            ctx = ((u.get("input_tokens") or 0) + (u.get("cache_read_input_tokens") or 0)
-                   + (u.get("cache_creation_input_tokens") or 0))
-            n, w = out.get(day, (0, 0))
-            out[day] = (n + tools, w + tools * ctx)
+            _cls_feed(state, line)
+    out = _cls_view(state["out"])
     _CLASSIFIER_MEMO[key] = out
     return out
+
+
+def _cls_state():
+    return {"mode": None, "seen": {}, "out": {}}
+
+
+def _cls_feed(state, line):
+    """Fold one transcript line into classifier `state` ({mode, seen: {day: set(tool ids)},
+    out: {day: {model: [n, weighted]}}}). The permission mode carries across lines. Counts are
+    kept PER MODEL and the price filter is applied by _cls_view at read time, so a persisted
+    state never bakes in a price table that a later sync changes."""
+    if '"permissionMode"' not in line and '"assistant"' not in line:
+        return
+    try:
+        d = json.loads(line)
+    except json.JSONDecodeError:
+        return
+    pm = d.get("permissionMode")
+    if pm:
+        state["mode"] = pm
+    if d.get("type") != "assistant" or state["mode"] != "auto":
+        return
+    day = _record_day(d)
+    if day is None:
+        return
+    msg = d.get("message") or {}
+    model = msg.get("model") or ""
+    if is_local_message_id(msg.get("id")):
+        return  # local/spoofed/synthetic — not a gateway turn
+    u = msg.get("usage") or {}
+    # A tool_use block can be repeated across records of one response; its own
+    # id is the unit, so each call is counted once (per day, as before).
+    day_seen = state["seen"].setdefault(day, set())
+    tools = 0
+    for c in msg.get("content") or []:
+        if (isinstance(c, dict) and c.get("type") == "tool_use"
+                and c.get("name") not in READ_ONLY_TOOLS):
+            bid = c.get("id")
+            if bid and bid in day_seen:
+                continue
+            if bid:
+                day_seen.add(bid)
+            tools += 1
+    if not tools:
+        return
+    ctx = ((u.get("input_tokens") or 0) + (u.get("cache_read_input_tokens") or 0)
+           + (u.get("cache_creation_input_tokens") or 0))
+    nw = state["out"].setdefault(day, {}).setdefault(model, [0, 0])
+    nw[0] += tools
+    nw[1] += tools * ctx
+
+
+def _cls_view(out):
+    """{day: (n_calls, weighted)} over the models that have a gateway rate NOW."""
+    view = {}
+    for day, by_model in out.items():
+        n = w = 0
+        for model, (mn, mw) in by_model.items():
+            if rate_for(model) is not None:
+                n += mn
+                w += mw
+        if n:
+            view[day] = (n, w)
+    return view
 
 
 def classifier_calls(paths, day=None, skip_sids=None):
@@ -1634,6 +1918,12 @@ def security_stop_reviews(day):
 
 def _first_user_prompt(path):
     """(entrypoint, text) of a transcript's first user record, or (None, '')."""
+    if _SCAN_CACHE is not None:
+        try:
+            p = _scan(path, os.stat(path))["prompt"]
+        except OSError:
+            p = None
+        return (p[0], p[1]) if p else (None, "")
     try:
         with open(path, "r", errors="ignore") as f:
             for line in f:
@@ -1641,12 +1931,9 @@ def _first_user_prompt(path):
                     d = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                if d.get("type") != "user":
-                    continue
-                c = (d.get("message") or {}).get("content")
-                if isinstance(c, list):
-                    c = " ".join(b.get("text", "") for b in c if isinstance(b, dict))
-                return d.get("entrypoint"), c if isinstance(c, str) else ""
+                p = _prompt_of(d)
+                if p is not None:
+                    return p
     except OSError:
         pass
     return None, ""
@@ -1732,6 +2019,11 @@ _DESKTOP_APP_STARTS = []    # one-slot per-process cache: [[desktop process star
 
 def surface_of(path):
     """"desktop" when the transcript's first `entrypoint` (within 50 lines) is a desktop one."""
+    if _SCAN_CACHE is not None:
+        try:
+            return _scan(path, os.stat(path))["surface"] or "other"
+        except OSError:
+            return "other"
     try:
         with open(path, "r", errors="ignore") as f:
             for i, line in enumerate(f):
@@ -2377,7 +2669,11 @@ Environment:
   COST_TRACKER_APPLY_GAP=0                      do not project the measured gap in warnings
   BUDGET_TALLY_TRANSCRIPT_WALK=walk|glob        how the transcript tree is listed (default walk;
                                                 glob = --glob-paths); any other value is an error
-  COST_TRACKER_LEDGER_DIR                       ledger directory (default ~/.claude/cost-ledger)
+  BUDGET_TALLY_SCAN_CACHE=<path>|off            the hook's persistent scan cache (directory listings
+                                                + per-transcript partial results up to a byte offset;
+                                                default <config dir>/budget-tally-scan-cache.json);
+                                                off = re-read everything; a path in a missing dir is an error
+  COST_TRACKER_LEDGER_DIR                      ledger directory (default ~/.claude/cost-ledger)
   COST_TRACKER_CONFIG_DIR                       config dir holding the learned cap and markup
   COST_TRACKER_HISTORY                          history log path
   BUDGET_TALLY_PROJECTS_DIR                     transcripts dir used for reconstruction
@@ -2431,9 +2727,13 @@ if __name__ == "__main__":
             print(json.dumps(_saved_prices(), indent=2, sort_keys=True))
         sys.exit(0)
     try:
+        scan_cache_load()
         if "--check" in args:
             main_check()
         else:
             main_session_start()
     except Exception as e:  # never break a hook over a tallying bug
         print(f"budget-tally: skipped ({e})", file=sys.stderr)
+    finally:
+        sys.stdout.flush()   # the line is out before the cache write
+        scan_cache_save()
