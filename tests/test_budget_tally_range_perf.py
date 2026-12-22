@@ -10,6 +10,8 @@ import importlib.machinery
 import importlib.util
 import json
 import pathlib
+
+import pytest
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -63,21 +65,33 @@ def _tree(tmp_path):
     return p
 
 
-def test_seven_days_walk_the_tree_once(tmp_path, monkeypatch):
+@pytest.mark.parametrize("mode", ["walk", "glob"])
+def test_seven_days_walk_the_tree_once(tmp_path, monkeypatch, mode):
+    """Listing the tree happens ONCE across seven days, in the default single-pass walk (0.39.7) and in the
+    opt-in glob alike: paths_for_day() must never re-list it per day."""
+    monkeypatch.setenv("BUDGET_TALLY_TRANSCRIPT_WALK", mode)
     bt = _load_bt(tmp_path, monkeypatch)
     _tree(tmp_path)
     calls = []
     real_glob = glob.glob
+    real_walk = bt._walk_jsonl
 
     def counting_glob(pattern, *a, **k):
-        calls.append(pattern)
+        calls.append(("glob", pattern))
         return real_glob(pattern, *a, **k)
 
+    def counting_walk(root):
+        calls.append(("walk", root))
+        return real_walk(root)
+
     monkeypatch.setattr(bt.glob, "glob", counting_glob)
+    monkeypatch.setattr(bt, "_walk_jsonl", counting_walk)
     for d in DAYS:
         bt.paths_for_day(d)
-    walks = [c for c in calls if c.startswith(str(tmp_path / "projects"))]
-    assert len(walks) == 1, walks
+    walks = [c for c in calls if c[0] == mode and c[1].startswith(str(tmp_path / "projects"))]
+    assert len(walks) == 1, calls
+    other = "glob" if mode == "walk" else "walk"
+    assert not [c for c in calls if c[0] == other and c[1].startswith(str(tmp_path / "projects"))], calls
 
 
 def test_each_transcript_opened_once_for_classifier_calls(tmp_path, monkeypatch):
