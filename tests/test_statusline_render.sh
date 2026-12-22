@@ -20,6 +20,16 @@ export LC_ALL=C
 HERE="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RENDER="$HERE/../bin/statusline-render.sh"
 
+# The banner's brand word is DYNAMIC: the renderer reads it from the credential agent's own
+# installed statusline (COST_TRACKER_BRAND_FROM, default ~/.claude/joyia-statusline.sh — the
+# artifact `joyia agent --setup` writes), and cost-tracker's code never names it. Pin the suite
+# to a fixture copy of that artifact so the pre-existing 'JoyIA' assertions hold hermetically on
+# machines where the agent is not installed.
+BRAND_FIXTURE="$(mktemp -d)/joyia-statusline.sh"
+mkdir -p "$(dirname "$BRAND_FIXTURE")"
+printf '# joyia stand-in, installed by the agent --setup\nBRAND="${BOLD}${BLUE}JoyIA${RESET}"\n' > "$BRAND_FIXTURE"
+export COST_TRACKER_BRAND_FROM="$BRAND_FIXTURE"
+
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); printf '  ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL+1)); printf '  FAIL %s\n     expected: %s\n     actual:   %s\n' "$1" "$2" "$3"; }
@@ -270,6 +280,16 @@ has "an unrecognised flag names itself" "$BADOUT" 'unrecognised option: --nope'
 # ...and the normal stdin path is untouched by the new parsing.
 has "a payload on stdin still renders normally" \
     "$(ANTHROPIC_BASE_URL=https://api.anthropic.com render '{"model":{"display_name":"Opus 5"},"cost":{"total_cost_usd":1.0}}' | sed -n 1p)" 'JoyIA'
+# The brand is the credential agent's own, never ours: a DIFFERENT setup's installed statusline
+# carries a different brand and that one is rendered instead; nothing installed -> no brand word.
+ALT_BRAND="$(mktemp -d)/other-agent-statusline.sh"
+printf 'BRAND="${BOLD}${BLUE}Acme${RESET}"\n' > "$ALT_BRAND"
+has "a different credential setup's own brand is the one rendered" \
+    "$(COST_TRACKER_BRAND_FROM="$ALT_BRAND" ANTHROPIC_BASE_URL=https://api.anthropic.com render '{"model":{"display_name":"Opus 5"},"cost":{"total_cost_usd":1.0}}' | sed -n 1p)" 'Acme'
+hasnt "…and the joyia name is not rendered when it is not that setup's brand" \
+    "$(COST_TRACKER_BRAND_FROM="$ALT_BRAND" ANTHROPIC_BASE_URL=https://api.anthropic.com render '{"model":{"display_name":"Opus 5"},"cost":{"total_cost_usd":1.0}}' | sed -n 1p)" 'JoyIA'
+hasnt "no agent statusline installed -> no brand word at all" \
+    "$(COST_TRACKER_BRAND_FROM="$(mktemp -d)/absent.sh" ANTHROPIC_BASE_URL=https://api.anthropic.com render '{"model":{"display_name":"Opus 5"},"cost":{"total_cost_usd":1.0}}' | sed -n 1p)" 'JoyIA'
 
 # --- 0.5.1: WEIGHT makes today the primary figure, and both share one line -----------
 # Order is NOT the emphasis mechanism here (today already led and still read as equal).

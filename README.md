@@ -452,7 +452,7 @@ the two reasons for that apart:
   its [pricing page](https://llmgateway.io/pricing)). It applies **only** to sessions routed
   through that provider. Billed figures are `list × fee`. A private gateway hostname is
   mapped to a provider **locally**, so it is never shipped:
-  `cost-tracker connection --map-host llmgw.example.corp llmgateway.io`. `fee --set` records
+  `cost-tracker connection --map-host gateway.example.corp llmgateway.io`. `fee --set` records
   one by hand.
 - **Gap**: whatever the gateway charges beyond `list × fee`. `calibrate` measures it from the
   gateway's own `Current cost` at refusals, and `--learn-gap` records it once at least 5

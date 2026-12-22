@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """budget-tally.py — SessionStart + Stop hook.
 
-Purpose: tally today's actual Claude Code API spend against the llmgw
+Purpose: tally today's actual Claude Code API spend against the gateway's
 $40/day cap and print a summary the user sees as a system message.
 
 Two invocations, two jobs:

@@ -86,6 +86,10 @@ Environment:
   COST_TRACKER_LEDGER_DIR     per-session ledger dir (default ~/.claude/cost-ledger); the
                               free-lane phantom is read from this session's entry there
   COST_TRACKER_STATUSLINE_KEYS  current|all — per-key segment scope (default: current)
+  COST_TRACKER_BRAND_FROM     the credential agent's installed statusline to read the
+                              banner brand word from (default ~/.claude/joyia-statusline.sh,
+                              the artifact `joyia agent --setup` writes); absent or
+                              unparseable -> no brand word
   COST_TRACKER_PYTHON         the Python interpreter for cost-tracker code (>= 3.9);
                               invalid -> a visible notice naming this variable
   COST_FREE_AGENTS_BIN        absolute path to the free-agents bin dir; overrides the
@@ -424,8 +428,20 @@ case "$ACTUAL_MODEL_DISPLAY" in
     ''|unknown|*' → '*) ;;
     *) MODEL_LABEL="$ACTUAL_MODEL_DISPLAY" ;;
 esac
-if [ "$SESSION_KIND" = "cloud" ]; then
-    LINE1="${BOLD}${BLUE}JoyIA${RESET}${SEP}${BOLD}${MODEL_LABEL}${RESET}"
+# The brand word is the credential agent's own, never ours: read it from the statusline
+# script that agent installs (`joyia agent --setup` writes ~/.claude/joyia-statusline.sh
+# with its own BRAND= line). Another setup's agent carries its own brand and that one
+# flows through; nothing installed or unparseable -> no brand word at all.
+BRAND_WORD=""
+BRAND_FROM="${COST_TRACKER_BRAND_FROM:-$HOME/.claude/joyia-statusline.sh}"
+if [ -f "$BRAND_FROM" ]; then
+    # shellcheck disable=SC2016  # the ${BLUE}/${RESET} literals are sed PATTERN text, not expansions
+    BRAND_WORD=$(grep -m1 '^BRAND=' "$BRAND_FROM" 2>/dev/null \
+        | sed 's/.*\${BLUE}//; s/\${RESET}.*//; s/"//g')
+fi
+case "$BRAND_WORD" in ''|*[!A-Za-z0-9]*) BRAND_WORD="" ;; esac
+if [ "$SESSION_KIND" = "cloud" ] && [ -n "$BRAND_WORD" ]; then
+    LINE1="${BOLD}${BLUE}${BRAND_WORD}${RESET}${SEP}${BOLD}${MODEL_LABEL}${RESET}"
 else
     LINE1="${BOLD}${MODEL_LABEL}${RESET}"
 fi

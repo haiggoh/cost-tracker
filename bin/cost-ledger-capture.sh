@@ -93,7 +93,7 @@ if command -v jq >/dev/null 2>&1; then
   # GATE ON THE ACTUAL ENDPOINT, not CLAUDE_IS_LOCAL. That flag LEAKS: a gateway `claude`
   # launched from a shell that earlier ran launch-claude-agent.sh inherits CLAUDE_IS_LOCAL=true,
   # which under the old flag-only gate booked REAL gateway spend as $0 — silently undercounting
-  # the $40 cap (confirmed 2026-07-24: session 48cc2c86 on llmgw recorded $0). The launcher points
+  # the $40 cap (confirmed 2026-07-24: session 48cc2c86 on the gateway recorded $0). The launcher points
   # ANTHROPIC_BASE_URL at http://localhost:<port>, so the endpoint is the ground truth; if it's
   # unset we fail SAFE (record real cost, never wrongly zero).
   #
