@@ -168,3 +168,25 @@ def test_read_ledger_today_fallback_also_gates_pretoday_files(tmp_path, monkeypa
     probed = [p for p in opened if p.startswith(str(ledger))]
     assert "s-new" in " ".join(probed)
     assert all(not p.endswith(("s-old", "s-old2")) for p in probed), probed
+
+
+def test_restored_pretoday_mtime_ledger_file_is_never_read_by_design(tmp_path, monkeypatch):
+    """CHARACTERIZATION (retro-QC 2026-12-22, premortem R6): a ledger file restored or copied with
+    its mtime preserved from BEFORE UTC midnight (Time Machine restore, `cp -p`, clock skew) is
+    never opened, even if it holds a today row - on the sibling fast path (the 0.39.1 contract) and
+    on the fallback. The floor trades that edge for not re-opening ~1500 ledger files per session
+    start. This test pins the trade-off so changing it is a conscious decision, not a drift."""
+    from datetime import datetime, timezone
+    ledger, hist = _pretoday_fixture(tmp_path)
+    old_ts = datetime(2026, 9, 1, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+    restored = ledger / "s-restored"
+    restored.write_text(f"{D} 5.00 0\n")
+    os.utime(restored, (old_ts, old_ts))
+    bt = _load_bt(ROOT / "bin" / "budget-tally.py", ledger, monkeypatch)
+    assert bt.read_ledger_today() == {"s-new": pytest.approx(9.48)}
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    shutil.copy(ROOT / "bin" / "budget-tally.py", bindir / "budget-tally.py")
+    bt2 = _load_bt(bindir / "budget-tally.py", ledger, monkeypatch)
+    assert bt2.read_ledger_today() == {"s-new": pytest.approx(9.48)}
+    assert bt2._LEDGER_TODAY_SOURCE == "ledger-file"

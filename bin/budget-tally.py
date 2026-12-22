@@ -978,7 +978,10 @@ def _find_continued_in_pairs(candidate_sids=None):
     python (5.7 s cold / 3.4 s warm of compute() at load ~12 — today's transcripts are the
     big ones). The probe is now ONE `grep -l` at C speed; only matching files are parsed.
     grep rc 1 means no marker anywhere; rc 2 (a real error) or an unspawnable grep falls
-    back to the original python walk."""
+    back to the original python walk.
+    shortcut: grep matches BYTES, so a UTF-16 transcript (NULs between the letters) is missed
+    where the old errors="ignore" text read would match; Claude Code transcripts are UTF-8 JSONL,
+    so upgrade only if a real UTF-16 transcript ever shows up."""
     wanted = set(candidate_sids) if candidate_sids is not None else None
     paths = []
     for root, _dirs, files in os.walk(PROJECTS_DIR):
@@ -1001,7 +1004,11 @@ def _find_continued_in_pairs(candidate_sids=None):
                                     *paths[i:i + 400]],
                                    capture_output=True, timeout=60)
                 if r.returncode == 0:
-                    found.extend(r.stdout.decode("utf-8", "replace").splitlines())
+                    # NOT str.splitlines(): it also splits on U+2028/2029/0085 and VT/FF/RS, which grep
+                    # prints raw inside a path; fsdecode keeps non-UTF-8 name bytes openable.
+                    # shortcut: a path holding a literal "\n" still splits (inherent to `grep -l`
+                    # line output; `-Z` would fix it) - upgrade only if a real transcript path has one.
+                    found.extend(os.fsdecode(p) for p in r.stdout.split(b"\n") if p)
                 elif r.returncode != 1:
                     failed = True
                     break
