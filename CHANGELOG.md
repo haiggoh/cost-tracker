@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.39.7] — 2026-12-22 — transcript listing: one scandir pass by default (glob is opt-in via --glob-paths); 1.9x fewer directory reads
+
+- Perf (SessionStart hook): `transcript_paths()` listed `~/.claude/projects` with `glob(**/*.jsonl,
+  recursive=True)`, which scans directories more than once. A cProfile of the hook's slow mode (about 19 s,
+  seen in 2 of 8 runs, when the filesystem's directory metadata is cold) put 10.5 s of it in that listing.
+  The default is now ONE `os.scandir` pass per directory (`_walk_jsonl`). On the real tree it returns the
+  identical set of 1,227 files (no path in either direction) with 1,602 scandir calls instead of 3,071
+  (1.9x fewer). Semantics are pinned to `glob.glob` as the oracle: dot-directories and dot-files are
+  skipped, symlinked directories are followed, a symlink cycle is not.
+- The recursive glob stays as an opt-in alternative: `budget-tally.py --glob-paths`,
+  `transcript_paths(mode="glob")`, or `BUDGET_TALLY_TRANSCRIPT_WALK=glob`. An invalid env value raises,
+  naming the variable; the two modes have separate per-process memos.
+- Measured, and NOT measured: in a warm interleaved A/B (8 runs each) the two modes are the same speed
+  (median 4.4 s vs 4.5 s), so no warm-cache gain is claimed. The cold-cache saving is inferred, not
+  observed: roughly half of the 10.5 s, which would leave the slow mode near 14 s, still over the hook's
+  10 s cap. This release halves the directory reads; it does not by itself make the hook fit the cap.
+- Cowork trees are still listed with glob in both modes (their two-`**` pattern is not worth re-implementing
+  and that root is absent on most machines).
+- Tests (9, `tests/test_budget_tally_transcript_walk.py`): exact set equality with glob on a tree with
+  dot-dirs, dot-files, a symlinked directory and `audit.jsonl`; the default never globs the projects tree
+  and the opt-in does; the walk scans each directory at most once while glob scans more; separate memos;
+  env selection and loud failure; a symlink cycle terminates and lists the file once; a missing tree is
+  empty; and the `--glob-paths` flag, run through the real CLI path, actually switches the listing. Eight
+  guard mutants were each planted alone and went RED.
+
 ## [0.39.6] — 2026-12-22 — the continued-in grep probe no longer loses a transcript path holding U+2028/NEL; its chunking, rc and timeout contract is pinned
 
 - Fixed (found by an out-of-family retro-QC of 0.39.4): the grep probe that finds `continued-in`
