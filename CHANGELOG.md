@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.39.6] — 2026-12-22 — the continued-in grep probe no longer loses a transcript path holding U+2028/NEL; its chunking, rc and timeout contract is pinned
+
+- Fixed (found by an out-of-family retro-QC of 0.39.4): the grep probe that finds `continued-in`
+  transcripts parsed grep's stdout with `str.splitlines()`, which also splits on U+2028, U+2029, U+0085
+  and VT/FF/RS. A transcript path holding one of those characters came back in pieces, the pair was
+  silently lost, and the rewind dedupe then double-counted that session, where the old python walk
+  found it. The output is now split on `\n` bytes only and decoded with `os.fsdecode`. Found by a
+  failing test first (`[]` instead of the pair), the same bug class as the resume-interrupted 0.10.8
+  `_last_uuid` fix.
+- Tests (7 new): zero candidates never spawn grep; the exact argv (`grep -l -- continuedInSessionId`),
+  `timeout=60` and captured output; the 401st candidate lands in the second 400-path chunk; a later
+  chunk failing after an earlier one matched falls back to the FULL python walk, never to a partial
+  answer; a grep timeout falls back to the python walk; a path with U+2028 survives; and a
+  characterization pinning that a ledger file restored with a pre-midnight mtime is never read (the
+  0.39.1/0.39.4 floor, by design). Nine guard mutants were each planted alone and went RED.
+- Accepted, now documented in the code: grep matches bytes, so a UTF-16 transcript would be missed
+  where the old `errors="ignore"` text read matched; Claude Code transcripts are UTF-8.
+- One retro-QC hypothesis was a false alarm and is NOT a defect: "an empty candidate list makes grep
+  read stdin" cannot happen, because the chunk loop is empty for zero paths.
+
 ## [0.39.5] — 2026-12-21 — malformed refusal times no longer crash premature detection
 
 ### Fixed — malformed refusal times no longer crash premature detection
