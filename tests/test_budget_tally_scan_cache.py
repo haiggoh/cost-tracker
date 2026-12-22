@@ -150,6 +150,10 @@ def test_warm_run_opens_no_unchanged_file_and_lists_no_unchanged_dir(tmp_path, m
     _figures(mod)
     monkeypatch.undo()
     assert [x for x in opened if x.endswith(".jsonl")] == [str(p / "other" / "s2.jsonl")]
+    # every line is complete, so the resume point is the file's end: a mis-advanced offset would
+    # still give the right totals (the tail check forces a full re-read) but re-read every run
+    s2 = str(p / "other" / "s2.jsonl")
+    assert mod._SCAN_CACHE["files"][s2]["off"] == os.path.getsize(s2)
     # an appended file changes no directory's mtime (the Cowork root is glob-listed, uncached)
     assert [d for d in listed if d.startswith(str(p))] == []
 

@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.40.0] — 2026-12-22 — SessionStart tally: a persistent scan cache reads only what changed (median 33.8 s -> 1.96 s under load)
+
+### Changed — the SessionStart tally reads only what changed since the last run
+
+- Perf (SessionStart and Stop hooks): a cProfile under load 20+ showed the hook's time went to
+  SYSCALLS, not parsing — 3,114 directory listings 62 s (~20 ms each), 1,257 file opens 32 s,
+  every `json.loads` together ~4 s, while one `stat` of all 1,493 transcript directories took
+  0.01 s. The hook now keeps a persistent scan cache (`<config dir>/budget-tally-scan-cache.json`):
+  - each directory's listing, re-listed only when its mtime changes (an entry added, removed or
+    renamed). Both walks share it — the rewind-dedupe probe no longer walks the tree a second
+    time — and the Cowork tree, still glob-listed outside the hook, goes through it too;
+  - per transcript, everything the tally derives (usage rows, auto-mode classifier counts, the
+    surface, the first prompt, the continued-in marker) up to a byte offset, keyed by inode, size
+    and mtime. An unchanged file is never opened; a grown one is read from its offset in ONE pass
+    instead of four; if the 64 bytes before the offset changed (rewritten, not appended) or the
+    file shrank, it is re-read whole. The rewind probe's `grep -l` is not spawned on hook runs.
+  - Classifier counts are stored per model and price-filtered at read time, so a later price
+    sync is never baked into cached data. Any edit to the script (an upgrade) drops the cache.
+- `key_identity`: the live-process registry (`~/.claude/sessions/*.json`) was read three times
+  per tally (8.5 s under load); each file is now re-read only when its size or mtime changes.
+- `read_reconstructed_today` skips files last written before UTC midnight (the ledger reader's
+  floor), and the cache is written with the C JSON encoder.
+- Measured on this machine, interleaved, N=6 per arm, load 19–39: 0.39.8 median 33.8 s
+  (15.3–78.2); 0.40.0 warm median 1.96 s (1.13–10.2); the first (cold) run 20.5 s. Same line.
+- `BUDGET_TALLY_SCAN_CACHE=<path>|off` moves or disables it (a path in a missing directory is
+  an error). Only the hook entry points use it: library callers and the test suite take the
+  plain reads, which `tests/test_budget_tally_scan_cache.py` holds the cached figures equal to
+  (cold, appends, a completed partial line, an in-place rewrite, a truncation, the CLI run);
+  four mutants (no rewrite check, listing ignores mtime, offset mis-advanced, registry ignores
+  stat) each turn it red.
 ## [0.39.8] — 2026-12-22 — the statusline brand comes from the credential agent, not from this repo
 
 ### Changed — the cloud banner's brand word is read, not hardcoded

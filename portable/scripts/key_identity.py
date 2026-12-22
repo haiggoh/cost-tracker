@@ -312,20 +312,42 @@ def _sessions_dir(env):
     return (pathlib.Path(base).expanduser() if base else pathlib.Path.home() / ".claude") / "sessions"
 
 
+# {path: [mtime_ns, size, row-or-None]}: a registry file is re-read only when it changed. One tally
+# called this three times, each opening ~90 files at ~30 ms apiece under the endpoint scanner (8.5 s,
+# 2026-12-22). budget-tally swaps in a dict it persists across runs; entries for gone files are dropped.
+REGISTRY_MEMO = {}
+
+
 def _live_process_starts(env):
     """[(start_epoch_s, session_id, entrypoint)] of every live registry entry. Read only."""
     reg = _sessions_dir(env)
     out = []
+    seen = set()
     for f in sorted(reg.glob("*.json")) if reg.is_dir() else []:
+        key = str(f)
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        seen.add(key)
+        hit = REGISTRY_MEMO.get(key)
+        if hit is not None and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+            if hit[2] is not None:
+                out.append(tuple(hit[2]))
+            continue
+        row = None
         try:
             d = json.loads(f.read_text())
         except (OSError, ValueError):
             continue
-        if not isinstance(d, dict):
-            continue
-        sid, ms, ep = d.get("sessionId"), d.get("startedAt"), d.get("entrypoint")
-        if isinstance(sid, str) and sid and isinstance(ms, (int, float)) and ms > 0:
-            out.append((ms / 1000.0, sid, ep if isinstance(ep, str) else ""))
+        if isinstance(d, dict):
+            sid, ms, ep = d.get("sessionId"), d.get("startedAt"), d.get("entrypoint")
+            if isinstance(sid, str) and sid and isinstance(ms, (int, float)) and ms > 0:
+                row = (ms / 1000.0, sid, ep if isinstance(ep, str) else "")
+                out.append(row)
+        REGISTRY_MEMO[key] = [st.st_mtime_ns, st.st_size, row]
+    for key in [k for k in REGISTRY_MEMO if k not in seen and os.path.dirname(k) == str(reg)]:
+        del REGISTRY_MEMO[key]
     return out
 
 
