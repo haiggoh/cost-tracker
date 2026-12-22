@@ -1036,22 +1036,90 @@ def current_session_path():
     return candidate if os.path.isfile(candidate) else None
 
 
-def transcript_paths():
+TRANSCRIPT_WALK_MODES = ("walk", "glob")
+_GLOB_PATHS_FLAG = False   # set by the --glob-paths CLI flag
+
+
+def _transcript_mode(mode):
+    """The listing strategy: an explicit `mode` argument, else --glob-paths, else the
+    BUDGET_TALLY_TRANSCRIPT_WALK env var, else "walk". A value that is SET but invalid raises, naming it:
+    an explicit override never silently falls through to the default."""
+    if mode is not None:
+        if mode not in TRANSCRIPT_WALK_MODES:
+            raise ValueError("transcript_paths mode must be one of %s, got %r" % (TRANSCRIPT_WALK_MODES, mode))
+        return mode
+    if _GLOB_PATHS_FLAG:
+        return "glob"
+    env = os.environ.get("BUDGET_TALLY_TRANSCRIPT_WALK")
+    if env is None or env == "":
+        return "walk"
+    if env not in TRANSCRIPT_WALK_MODES:
+        raise ValueError("BUDGET_TALLY_TRANSCRIPT_WALK must be one of %s, got %r" % (TRANSCRIPT_WALK_MODES, env))
+    return env
+
+
+def _walk_jsonl(root):
+    """Every *.jsonl under `root` in ONE os.scandir pass per directory, with glob's `**/*.jsonl`
+    semantics (the test oracle is glob.glob itself): dot-directories and dot-files are skipped and a
+    symlinked directory is followed. The glob scans each directory about three times, which on a machine
+    whose directory metadata is cold cost 10.5 s of a 19.3 s SessionStart run (2026-12-22 profile).
+    A symlink that points at an ancestor or at itself would loop forever, so it is skipped.
+    shortcut: a DIRECTORY named like x.jsonl is descended, not listed (glob would list it); none exists."""
+    out = []
+    followed = set()
+    stack = [root]
+    while stack:
+        d = stack.pop()
+        try:
+            it = os.scandir(d)
+        except OSError:
+            continue
+        with it:
+            for e in it:
+                if e.name.startswith("."):
+                    continue
+                try:
+                    is_dir = e.is_dir()
+                except OSError:
+                    continue
+                if is_dir:
+                    if e.is_symlink():
+                        real = os.path.realpath(e.path)
+                        here = os.path.realpath(d)
+                        if real in followed or here == real or here.startswith(real + os.sep):
+                            continue
+                        followed.add(real)
+                    stack.append(e.path)
+                elif e.name.endswith(".jsonl"):
+                    out.append(e.path)
+    return out
+
+
+def transcript_paths(mode=None):
     """Every transcript this machine holds: ~/.claude/projects (terminal + desktop Code tab)
     plus the Cowork host trees. A missing Cowork root adds nothing; COST_TRACKER_COWORK_DIR set
     to something that is not a directory raises, naming it (an explicit override never falls
-    through to the default)."""
+    through to the default).
+
+    `mode` picks how ~/.claude/projects is listed: "walk" (default: one scandir pass) or "glob" (the
+    original recursive glob, kept as an opt-in alternative: `--glob-paths`, or BUDGET_TALLY_TRANSCRIPT_WALK=glob).
+    shortcut: the Cowork trees are always listed with glob (their two-`**` pattern is not worth
+    re-implementing, and that root is absent on most machines)."""
+    mode = _transcript_mode(mode)
     override = os.environ.get("COST_TRACKER_COWORK_DIR")
     if override and not os.path.isdir(override):
         raise ValueError("COST_TRACKER_COWORK_DIR is not a directory: " + override)
     cowork = override or COWORK_DIR
     # One walk per process: paths_for_day() asks once per DAY, and the walk was 35 of 64 s of a
     # 7-day report (2026-12-15). Keyed on the roots, which cost-tracker and tests rebind.
-    key = (PROJECTS_DIR, cowork)
+    key = (PROJECTS_DIR, cowork, mode)
     hit = _PATHS_MEMO.get(key)
     if hit is not None:
         return list(hit)
-    out = glob.glob(os.path.join(PROJECTS_DIR, "**", "*.jsonl"), recursive=True)
+    if mode == "walk":
+        out = _walk_jsonl(PROJECTS_DIR)
+    else:
+        out = glob.glob(os.path.join(PROJECTS_DIR, "**", "*.jsonl"), recursive=True)
     if os.path.isdir(cowork):
         out += [p for p in glob.glob(os.path.join(cowork, "**", ".claude", "projects", "**",
                                                   "*.jsonl"), recursive=True)
@@ -2293,6 +2361,10 @@ Usage:
                              any unknown claude-* id it meets. With no MODEL, prints the saved
                              table. Until a lookup lands, an unknown id is priced as the newest
                              known version of its family (opus/sonnet/haiku/fable).
+  budget-tally.py --glob-paths [--check]
+                             List the transcript tree with the original recursive glob instead of
+                             the default single-pass scandir walk (same files, 2-3x the directory
+                             reads: slower when the filesystem cache is cold). Escape hatch only.
   budget-tally.py --help     This text.
 
 Every figure printed is on the GATEWAY axis — the markup is applied, so the total and the
@@ -2303,6 +2375,8 @@ Environment:
   COST_TRACKER_CAP_USD / BUDGET_TALLY_CAP_USD   override the daily cap (USD)
   COST_TRACKER_FEE (alias COST_TRACKER_MARKUP)  override the gateway FEE factor
   COST_TRACKER_APPLY_GAP=0                      do not project the measured gap in warnings
+  BUDGET_TALLY_TRANSCRIPT_WALK=walk|glob        how the transcript tree is listed (default walk;
+                                                glob = --glob-paths); any other value is an error
   COST_TRACKER_LEDGER_DIR                       ledger directory (default ~/.claude/cost-ledger)
   COST_TRACKER_CONFIG_DIR                       config dir holding the learned cap and markup
   COST_TRACKER_HISTORY                          history log path
@@ -2341,11 +2415,13 @@ if __name__ == "__main__":
     if "--help" in args or "-h" in args:
         main_help()
         sys.exit(0)
-    unknown = [a for a in args if a.startswith("-") and a not in ("--check", "--sync-prices")]
+    unknown = [a for a in args if a.startswith("-") and a not in ("--check", "--sync-prices", "--glob-paths")]
     if unknown:
         print("budget-tally.py: unrecognised option: %s" % " ".join(unknown), file=sys.stderr)
         print("Try 'budget-tally.py --help'.", file=sys.stderr)
         sys.exit(2)
+    if "--glob-paths" in args:
+        _GLOB_PATHS_FLAG = True
     if "--sync-prices" in args:
         models = [a for a in args if not a.startswith("-")]
         if models:
