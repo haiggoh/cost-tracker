@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.39.8] — 2026-12-22 — the statusline brand comes from the credential agent, not from this repo
+
+### Changed — the cloud banner's brand word is read, not hardcoded
+
+- The statusline's cloud banner no longer hardcodes the JoyIA mark. It reads the brand word
+  from the credential agent's own installed statusline — `COST_TRACKER_BRAND_FROM`, default
+  `~/.claude/joyia-statusline.sh`, the artifact `joyia agent --setup` writes — and renders
+  nothing when that file is absent or its `BRAND=` line is unparseable. On an install whose
+  agent carries a different name, that name flows through instead: the brand is the setup's,
+  never this repo's.
+- The banner's look on a joyia install is unchanged (the stylized mark still comes from
+  joyia's own file), and a missing agent degrades to the plain model line rather than a
+  broken render.
+
+### Removed — the last informational gateway-brand mentions in the public repo
+
+- The `budget-tally` docstring, a `cost-ledger-capture.sh` comment, and the README's
+  `--map-host` example no longer name the private gateway host. The two functional host
+  matchers (`"llmgw" in url` and the statusline's `*llmgw*)` case) stay: removing them would
+  break the gateway classification they exist for. Key-label mentions in older CHANGELOG
+  entries remain in the tagged releases; scrubbing those is a history rewrite, which is a
+  separate decision (`cost-tracker-public-repo`).
+
 ## [0.39.7] — 2026-12-22 — transcript listing: one scandir pass by default (glob is opt-in via --glob-paths); 1.9x fewer directory reads
 
 - Perf (SessionStart hook): `transcript_paths()` listed `~/.claude/projects` with `glob(**/*.jsonl,

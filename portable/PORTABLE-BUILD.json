@@ -136,7 +136,7 @@
     }
   ],
   "files": {
-    ".claude-plugin/plugin.json": "b6b9bd3bb2491203ca21b8ef10f2992cff9eef499b11d2c64aa47666f3d7b3ba",
+    ".claude-plugin/plugin.json": "583e328fb5fea4a364d77d4da44a044d782000ab9691d9a79a918c54dc00d2ec",
     "commands/cost-today.md": "36018b49f7f931f95f830e42cf7ee5088db379ea6b9e0f61d2a3cb1ff5f9d211",
     "docs/history-and-incidents.md": "e7624dbf940eec702e8d46aa9b38c6eb2d6bf31de4fd55f382dbf542b742319a",
     "hooks/cost-panel-register.tsx": "d1b894c83496d27a812ada77717427a8c784c6bce308597b4e4a4ad1910d14bf",
@@ -154,9 +154,9 @@
     "scripts/_vendor/tomli/tomli/_re.py": "a12359fe294523a72112e434d58452a14c9d050affa2417f9927474e4166bfdd",
     "scripts/_vendor/tomli/tomli/_types.py": "f864c6d9552a929c7032ace654ee05ef26ca75d21b027b801d77e65907138b74",
     "scripts/_vendor/tomli/tomli/py.typed": "f0f8f2675695a10a5156fb7bd66bafbaae6a13e8d315990af862c792175e6e67",
-    "scripts/budget-tally.py": "41eecb152786b9fc835726b33d1b897ca9956424708b173a9041e6a484804c0c",
+    "scripts/budget-tally.py": "da445d875da091ad93d00b0fdb105db49e0d106d32d7239774775eed8a0e61fc",
     "scripts/cost-tracker": "072bb23528e71f221680754dd6e3c845a9750449f9329a481a2e1c7fd5c3cbd5",
-    "scripts/cost-tracker.py": "39a131e24134ac9df93349bd7de2d766a727945b401bb1aa94ec714ecdd2b93e",
+    "scripts/cost-tracker.py": "41f265e0338d0817e17a32cda831f29cefa170dce5019deb80c8e534ac1b4461",
     "scripts/cost_connection.py": "d702a0c4b4a47811746a7b007789aadebd69d9a2cfb939289d7bf1016fc31361",
     "scripts/cost_tracker_menu.py": "a5d1ceb6b08d3dde9e7fa896995acfe33b1f15f3005614d20e89cf2e78ea3352",
     "scripts/ct-door": "f38af23feb03304d9ce9166f5b9a5b4b6329b177cbafe500bedc4addf1d46ec1",
@@ -170,7 +170,7 @@
     "types/index.d.ts": "af31f5fd2c4a3d63eb2bb216166e22636e56aecd31a3337ec3ab1ad00c78a97f"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "caf79381ac09f5873cca59738642709352cf6052",
+  "source_commit": "73fe042bc4afbe80e3861fa78e5f811394f699f3",
   "source_repo": "haiggoh/cost-tracker",
   "transform_version": "1"
 }
