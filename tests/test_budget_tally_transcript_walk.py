@@ -173,5 +173,10 @@ def test_cli_flag_really_switches_the_listing_to_glob(tmp_path, monkeypatch):
         except SystemExit:
             pass
         return any(x.startswith(root) and "**" in x for x in seen)
-    assert used_glob(["--check"]) is False                    # default: the single-pass walk
-    assert used_glob(["--glob-paths", "--check"]) is True     # the flag: the original glob
+    # The Stop-hook --check path prices the ledger and the current session only — it NEVER
+    # lists the transcript tree (measured 2026-12-22: neither glob nor scandir touches the
+    # projects root under --check, either flag state), so the listing mode is observable only
+    # on the SessionStart path. Asserting the flag through --check asserted a vacuous False.
+    assert used_glob([]) is False                             # default: the single-pass walk
+    assert used_glob(["--glob-paths"]) is True                # the flag: the original glob
+    assert used_glob(["--check"]) is False                    # the stop hook prices the ledger, never lists
