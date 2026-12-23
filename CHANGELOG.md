@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.40.1] — 2026-12-24 — phantom counter-restart no longer books phantom as cloud spend
+
+### Fixed — a local counter restart no longer books phantom as cloud spend
+
+- When a session goes **cloud → local → cloud** and the local counter **restarts**
+  (phantom < frozen_cloud AND cost < frozen_cloud), the old baseline formula
+  (`phantom - frozen_cloud + old_base`) goes negative, clamps to 0, and books the
+  entire phantom — free compute valued at cloud prices — as real gateway spend.
+- The local→cloud guard now detects the counter restart (phantom < frozen_cloud AND
+  cost < frozen_cloud) and sets baseline = **phantom** (the local-only cumulative),
+  giving `day_usd = cost - phantom` = new cloud spend only — both the prior cloud
+  stretch and the phantom are correctly excluded.
+- Field 6 = **frozen_cloud** (the cloud cumulative frozen at cloud→local) is now
+  written on local render ledger lines — the "6th anchored field" for single-read
+  recovery of the frozen cloud cumulative on cloud resume. `cost-tracker.py` accepts
+  6-field records (was 5).
+- Two new tests (A12b counter-restarted) verified **RED** without the fix and **GREEN**
+  with it (mutation-checked: reverting the counter-restarted condition makes both
+  tests fail). Fixture matrix updated: too-many-fields now tests 7 fields (6 are
+  legal with option B).
+
 ## [0.40.0] — 2026-12-22 — SessionStart tally: a persistent scan cache reads only what changed (median 33.8 s -> 1.96 s under load)
 
 ### Changed — the SessionStart tally reads only what changed since the last run
