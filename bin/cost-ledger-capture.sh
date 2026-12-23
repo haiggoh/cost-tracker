@@ -19,16 +19,20 @@
 # are still read (baseline defaults to 0) and self-heal the first time the day rolls
 # over under this code.
 #
-# LOCAL records grow two more fields (0.14.0): "<date> <cum> <base> <phantom> <phantom_base>"
+# LOCAL records grow three more fields (0.14.0 + option B): "<date> <cum> <base> <phantom> <phantom_base> <frozen_cloud>"
 # — field 4 is the suppressed phantom cumulative (see below), field 5 the phantom CARRIED
 # INTO <utc_date>, mirroring field 3. A multi-day free session's phantom attributable to
 # today is (field 4 - field 5), so it no longer re-donates its earlier days to "today
 # saved" (measured 2026-10-13: c441f503 carried ~$73.77 of pre-midnight phantom inside a
 # "~$427 saved today" statusline). Legacy 4-field lines have no field 5 and self-heal at
 # the next UTC midnight, like the 2-field legacy rule above.
+# Field 6 (option B) = frozen_cloud: the cloud cumulative frozen at the cloud→local
+# transition. On cloud resume it lets the local→cloud guard detect a counter restart
+# (phantom < frozen_cloud) in a single read and set baseline = phantom (local-only),
+# instead of the old formula that double-booked prior cloud spend when old_base was 0.
 #
-# A gateway render appends one more token, `k=<last4>` (field 6 on the session line,
-# field 7 on the history row): the last-4 hint of the key that paid at this render,
+# A gateway render appends one more token, `k=<last4>` (field 7 on the session line,
+# field 8 on the history row): the last-4 hint of the key that paid at this render,
 # probed read-only from this process's env via bin/key_identity.py next to this script.
 # Old readers ignore trailing tokens (budget-tally reads fields 1-3; cost-tracker's
 # parser peels a trailing k= token), so the format stays append-only. Local renders
@@ -226,7 +230,15 @@ if command -v jq >/dev/null 2>&1; then
         log_transition "local->cloud-restored prior_phantom=$PRIOR_PHANTOM prior_cum=$PRIOR_CUM kept_base=$BASE"
       elif LC_ALL=C awk -v p="$PRIOR_PHANTOM" -v c="$COST" \
            'BEGIN{ exit !(p+0 > 0 && c+0 > 0) }' 2>/dev/null; then
-        if LC_ALL=C awk -v f="$PRIOR_CUM" 'BEGIN{ exit !(f+0 > 0) }' 2>/dev/null; then
+        if LC_ALL=C awk -v p="$PRIOR_PHANTOM" -v f="$PRIOR_CUM" -v c="$COST" \
+             'BEGIN{ exit !(p+0 > 0 && p+0 < f+0 && c+0 < f+0) }' 2>/dev/null; then
+          # COUNTER RESTARTED (option B): phantom < frozen_cloud AND cost < frozen_cloud.
+          # The local counter restarted, so phantom does NOT include frozen_cloud. The old
+          # formula (phantom - frozen_cloud + old_base) goes negative, clamps to 0, and
+          # books the entire phantom as cloud spend. Baseline = phantom (the local-only
+          # cumulative) gives day_usd = cost - phantom = new cloud spend only.
+          BASE="$PRIOR_PHANTOM"
+        elif LC_ALL=C awk -v f="$PRIOR_CUM" 'BEGIN{ exit !(f+0 > 0) }' 2>/dev/null; then
           BASE=$(LC_ALL=C awk -v p="$PRIOR_PHANTOM" -v f="$PRIOR_CUM" -v b="$BASE" \
             'BEGIN{ n = p - f + b; if (n < 0) n = 0; printf "%.15g\n", n }' 2>/dev/null) \
             || BASE="$PRIOR_PHANTOM"
@@ -382,7 +394,7 @@ if command -v jq >/dev/null 2>&1; then
       log_transition "local->cloud-zero carried_phantom=$PRIOR_PHANTOM frozen_cum=$PRIOR_CUM"
     fi
     if [ "$IS_LOCAL" = "1" ] || [ -n "$CARRY" ]; then
-      printf '%s %s %s %s %s%s\n' "$TODAY_UTC" "$COST" "$BASE" "${CARRY:-$RAW_COST}" "$PHBASE" "$HINT_TOK" > "$DEST.tmp" 2>/dev/null \
+      printf '%s %s %s %s %s %s%s\n' "$TODAY_UTC" "$COST" "$BASE" "${CARRY:-$RAW_COST}" "$PHBASE" "$PRIOR_CUM" "$HINT_TOK" > "$DEST.tmp" 2>/dev/null \
         && mv "$DEST.tmp" "$DEST" 2>/dev/null || true
     else
       printf '%s %s %s%s\n' "$TODAY_UTC" "$COST" "$BASE" "$HINT_TOK" > "$DEST.tmp" 2>/dev/null \

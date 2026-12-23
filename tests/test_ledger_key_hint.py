@@ -59,7 +59,7 @@ def test_bad_hint_is_quarantined_not_silently_dropped(tmp_path):
 def test_too_many_fields_still_quarantined_with_hint(tmp_path):
     ct, _ = load_ct(tmp_path)
     rec = ct.parse_ledger_fields(
-        "sid4", "2026-09-03 7.5 2.5 1 1 2 k=abcd".split(), "raw")
+        "sid4", "2026-09-03 7.5 2.5 1 1 2 3 k=abcd".split(), "raw")
     assert not rec.valid
     assert rec.reason == "too-many-fields"
 

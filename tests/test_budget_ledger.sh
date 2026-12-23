@@ -215,6 +215,23 @@ set -- $(cat "$L7")
 is "legacy same-day line gets phantom baseline 0 (old behaviour)" "${5:-MISSING}" "0"
 is "legacy same-day line still tracks the anchor" "$4" "13.0"
 
+# --- A12b: COUNTER RESTART (option B). A local session whose counter restarted (phantom
+# < frozen_cloud) resuming on cloud with cost < frozen_cloud must set baseline = phantom
+# (local-only), NOT the old formula which goes negative → 0 → books the entire phantom
+# as cloud spend. The local counter restarted, so phantom does NOT include the frozen
+# cloud stretch — phantom and frozen_cloud are independent cumulative counters.
+SID7b="77777777-0000-0000-0000-0000000000aa"
+L7b="$TMP/.claude/cost-ledger/$SID7b"
+render7b() { printf '{"session_id":"%s","cost":{"total_cost_usd":%s}}' "$SID7b" "$1" \
+  | HOME="$TMP" ANTHROPIC_BASE_URL="${2:-}" sh "$WRAPPER" > /dev/null; }
+render7b 30.0 https://llmgw.example.io     # cloud: cum=30 (frozen_cloud=30)
+render7b 5.0 http://127.0.0.1:4000        # local: counter restarted, phantom=5 (< 30)
+render7b 8.0 https://llmgw.example.io     # cloud resume: cost=8 (< 30, still restarted)
+set -- $(cat "$L7b")
+is "counter-restarted: baseline = phantom (5.0), not 0" "$3" "5.0"
+delta="$(awk -v c="$2" -v b="$3" 'BEGIN{printf "%.2f", c-b}')"
+is "counter-restarted: day_usd = new cloud spend only (3.00)" "$delta" "3.00"
+
 # --- A13: TRANSITION LOG (0.14.0). Lane changes re-anchor state silently; each LANE
 # CHANGE (never each render) appends one line so a wrong re-anchor is diagnosable after
 # the fact — the same rationale as the history log (2026-08-08).
@@ -537,7 +554,7 @@ SIDK3="14141414-1414-1414-1414-141414141414"
 renderk "$SIDK3" 8.0 "http://127.0.0.1:4000" "sk-fake-00000000wxyz" > /dev/null
 # shellcheck disable=SC2046  # word splitting IS the record parser (as in A1)
 set -- $(cat "$TMP/.claude/cost-ledger/$SIDK3")
-is "D3: local render keeps the 5-field shape, no hint" "$#" "5"
+is "D3: local render keeps the 6-field shape (option B adds frozen_cloud), no hint" "$#" "6"
 
 # --- D4: known gateway but no token -> no hint.
 SIDK4="15151515-1515-1515-1515-151515151515"

@@ -16,7 +16,7 @@ membership from session age instead of stating what it summed. So:
 Reads (never writes) two stores produced by the statusline capture wrapper:
 
   ~/.claude/cost-ledger/<session_id>   one line, latest render wins
-        "<utc_date> <cum> [<baseline>] [<local_phantom_cum> [<phantom_baseline>]]"
+        "<utc_date> <cum> [<baseline>] [<local_phantom_cum> [<phantom_baseline> [<frozen_cloud>]]]"
   ~/.claude/cost-ledger-history.log    append-only, one line per render
         "<iso_ts> <session_id> <utc_date> <cum> <baseline> [<raw_cost>]"
 
@@ -1164,7 +1164,7 @@ def parse_ledger_fields(session_id, fields, raw):
             return Record(session_id, raw, False, "bad-key-hint")
     if len(fields) < 2:
         return Record(session_id, raw, False, "too-few-fields")
-    if len(fields) > 5:
+    if len(fields) > 6:
         return Record(session_id, raw, False, "too-many-fields")
     if not _valid_date(fields[0]):
         # A history line starts with an ISO timestamp and lands here — which is
