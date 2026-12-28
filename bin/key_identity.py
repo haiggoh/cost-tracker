@@ -177,7 +177,7 @@ def _proxy_probe(url, env, app, keyswitch_dir=None):
         return True, None
     cred = desc.get("credential") if isinstance(desc.get("credential"), dict) else {}
     profile = cred.get("profile")
-    if cred.get("kind") == "keyswitch" and isinstance(profile, str) and _PROFILE_RE.match(profile):
+    if cred.get("kind") == "keyswitch" and isinstance(profile, str) and _PROFILE_RE.fullmatch(profile):
         hint = _keyswitch_hint(profile, env, keyswitch_dir)
         if not hint:
             return True, None

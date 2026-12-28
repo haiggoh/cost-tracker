@@ -647,6 +647,31 @@ render_lp "$SIDLP3" 4.5
 # shellcheck disable=SC2046
 set -- $(cat "$TMP/.claude/cost-ledger/$SIDLP3")
 is "no descriptor keeps the local gate (\$0)" "$2" "0"
+# M2 QC: the DEFAULT dir (what real users hit), a query in the URL, and a bad override.
+sleep 300 & LPPID=$!
+LPSTART="$(LC_ALL=C ps -o lstart= -p "$LPPID" | tr -s ' \t' '__' | sed 's/^_//; s/_$//')"
+mkdir -p "$TMP/xdg/llm-proxies"
+LPDIR="$TMP/xdg/llm-proxies"; write_lp "$LPPID"
+render_xdg() { printf '{"session_id":"%s","cost":{"total_cost_usd":%s}}' "$1" "$2" \
+  | HOME="$TMP" XDG_STATE_HOME="$TMP/xdg" ANTHROPIC_BASE_URL="$3" sh "$WRAPPER" > /dev/null 2>"$TMP/lp.err"; }
+SIDLP4="cccccccc-0000-0000-0000-000000000004"
+render_xdg "$SIDLP4" 6.5 "http://127.0.0.1:4135"
+# shellcheck disable=SC2046
+set -- $(cat "$TMP/.claude/cost-ledger/$SIDLP4")
+is "the default XDG_STATE_HOME/llm-proxies descriptor books the real cost" "$2" "6.5"
+SIDLP5="cccccccc-0000-0000-0000-000000000005"
+render_xdg "$SIDLP5" 2.5 "http://127.0.0.1:4135?x=1#f"
+# shellcheck disable=SC2046
+set -- $(cat "$TMP/.claude/cost-ledger/$SIDLP5")
+is "a path or query after the port still finds the descriptor" "$2" "2.5"
+SIDLP6="cccccccc-0000-0000-0000-000000000006"
+printf '{"session_id":"%s","cost":{"total_cost_usd":3.0}}' "$SIDLP6" \
+  | HOME="$TMP" COST_TRACKER_PROXY_DIR="$TMP/nope" ANTHROPIC_BASE_URL="http://127.0.0.1:4135" sh "$WRAPPER" > /dev/null 2>"$TMP/lp.err"
+# shellcheck disable=SC2046
+set -- $(cat "$TMP/.claude/cost-ledger/$SIDLP6")
+is "a set-but-invalid override reads like every Python site: the local gate (\$0)" "$2" "0"
+is "…and the bad override is named on stderr" "$(grep -c COST_TRACKER_PROXY_DIR "$TMP/lp.err")" "1"
+kill "$LPPID" 2>/dev/null; wait "$LPPID" 2>/dev/null
 
 echo
 printf 'passed %s, failed %s\n' "$PASS" "$FAIL"

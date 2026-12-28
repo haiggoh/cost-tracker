@@ -116,9 +116,13 @@ if command -v jq >/dev/null 2>&1; then
       # A loopback PROXY to a paid gateway (a broker) publishes llm-proxies/<port>.json; while
       # the proxy that wrote it is alive (bin/local_proxy.py checks pid + start time) its turns
       # are REAL spend. Cheap pre-check first, so a plain free lane never spawns Python here.
-      LP_PORT="${ANTHROPIC_BASE_URL#*://}"; LP_PORT="${LP_PORT%%/*}"; LP_PORT="${LP_PORT##*:}"
+      LP_PORT="${ANTHROPIC_BASE_URL#*://}"; LP_PORT="${LP_PORT%%/*}"; LP_PORT="${LP_PORT%%\?*}"
+      LP_PORT="${LP_PORT%%#*}"; LP_PORT="${LP_PORT##*:}"   # the authority's port, as urlparse reads it
       LP_DIR="${COST_TRACKER_PROXY_DIR-${XDG_STATE_HOME:-$HOME/.local/state}/llm-proxies}"
-      if [ -n "${COST_TRACKER_PROXY_DIR+set}" ] || [ -f "$LP_DIR/$LP_PORT.json" ]; then
+      if [ -n "${COST_TRACKER_PROXY_DIR+set}" ] && { [ -z "$COST_TRACKER_PROXY_DIR" ] || [ ! -d "$COST_TRACKER_PROXY_DIR" ]; }; then
+        # same reading as every Python site (local_proxy raises, they keep the old local gate): named, not guessed
+        echo "cost-ledger-capture: COST_TRACKER_PROXY_DIR=$COST_TRACKER_PROXY_DIR is not a directory; local-proxy check skipped" >&2
+      elif case "$LP_PORT" in ''|*[!0-9]*) false ;; esac && [ -f "$LP_DIR/$LP_PORT.json" ]; then
         LPSELF="$0"; HOPS=0
         while [ -L "$LPSELF" ] && [ "$HOPS" -lt 10 ]; do
           LINK="$(readlink "$LPSELF")"
@@ -127,9 +131,10 @@ if command -v jq >/dev/null 2>&1; then
         done
         LP_PY="$(command -v python3 || true)"
         if [ -n "$LP_PY" ] && [ -f "$(dirname "$LPSELF")/local_proxy.py" ]; then
-          "$LP_PY" "$(dirname "$LPSELF")/local_proxy.py" "$ANTHROPIC_BASE_URL" > /dev/null 2>&1
-          # 0 = live proxy; 2 = a set-but-invalid COST_TRACKER_PROXY_DIR: fail SAFE, book real cost
-          case $? in 0|2) COST="$RAW_COST"; IS_LOCAL=0 ;; esac
+          # 0 = a live proxy to a paid gateway; 1 = none (dead, stale, malformed): the local gate stands
+          if "$LP_PY" "$(dirname "$LPSELF")/local_proxy.py" "$ANTHROPIC_BASE_URL" > /dev/null; then
+            COST="$RAW_COST"; IS_LOCAL=0
+          fi
         fi
       fi ;;
   esac

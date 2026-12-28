@@ -3,6 +3,8 @@ has a LIVE descriptor is a proxy to a paid gateway (key known, real spend, not a
 one, every site keeps its old local behaviour. One test per site and direction."""
 import json
 
+import pytest
+
 from conftest import load_ct
 from test_free_lane_tally import _load as load_bt
 from test_key_identity import GW, K1, _env, load_ki
@@ -136,3 +138,23 @@ def test_a_missing_reader_falls_back_to_the_old_behaviour_never_a_crash(tmp_path
     cc = _cc(tmp_path, monkeypatch)
     monkeypatch.setattr(cc.os.path, "realpath", lambda p: str(tmp_path / "nowhere" / "x.py"))
     assert cc._local_proxy_upstream(URL, {}) is None
+
+
+@pytest.mark.parametrize("profile", ["../../etc/x", "a/b", "desktop\n", "-rf", ""])
+def test_a_hostile_profile_never_reaches_a_path(tmp_path, profile):
+    ki = load_ki()
+    ki.joyia_labels = lambda **_: LABELS  # the existing API's own name
+    seen = []
+    ki._keyswitch_hint = lambda p, *a, **k: seen.append(p) or "6fWQ"
+    env = _env(tmp_path, ANTHROPIC_BASE_URL=URL, ANTHROPIC_AUTH_TOKEN=K1,
+               COST_TRACKER_PROXY_DIR=_proxy(tmp_path, credential={"kind": "keyswitch", "profile": profile}))
+    assert ki.probe_claude_cli(env) is None and seen == []
+
+
+def test_an_invalid_override_reads_the_same_at_every_python_site(tmp_path, monkeypatch, capsys):
+    bad = str(tmp_path / "missing")
+    ct, _ = load_ct(tmp_path)
+    assert ct.session_kind("http://127.0.0.1:4142", {"COST_TRACKER_PROXY_DIR": bad}) == "free_api"
+    cc = _cc(tmp_path, monkeypatch)
+    assert cc.resolve_connection({"ANTHROPIC_BASE_URL": URL, "COST_TRACKER_PROXY_DIR": bad})["kind"] == "local"
+    assert "COST_TRACKER_PROXY_DIR" in capsys.readouterr().err, "the bad override is named"

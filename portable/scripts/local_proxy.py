@@ -33,13 +33,16 @@ def _dir(env):
 
 
 def _proc_start(pid):
-    """`LC_ALL=C ps -o lstart=` with whitespace runs as "_" — the writer's recipe, byte for byte."""
+    """`LC_ALL=C ps -o lstart=` with whitespace runs as "_" — the writer's recipe, byte for byte.
+    None for a zombie: it answers kill(0) and keeps its start time, but forwards nothing."""
     try:
-        out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True,
-                             timeout=5, env={**os.environ, "LC_ALL": "C"}).stdout
+        out = subprocess.run(["ps", "-o", "stat=,lstart=", "-p", str(pid)], capture_output=True, text=True,
+                             timeout=5, env={**os.environ, "LC_ALL": "C"}).stdout.split()
     except (OSError, subprocess.SubprocessError):
         return None
-    return "_".join(out.split()) or None
+    if len(out) < 2 or out[0].startswith("Z"):
+        return None
+    return "_".join(out[1:])
 
 
 def _alive(pid):
@@ -82,10 +85,13 @@ def resolve(base_url, env=None):
 
 
 def upstream_host(desc):
+    """The paid upstream's host; "" unless it is an http(s) URL to a NON-loopback host."""
     try:
-        return (urlparse(str(desc["upstream"].get("base_url") or "")).hostname or "").lower()
+        u = urlparse(str(desc["upstream"].get("base_url") or ""))
+        host = (u.hostname or "").lower()
     except (ValueError, AttributeError, KeyError, TypeError):
         return ""
+    return host if u.scheme in ("http", "https") and host and host not in LOOPBACK else ""
 
 
 def is_free_model(desc, model):

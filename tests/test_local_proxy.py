@@ -90,3 +90,40 @@ def test_default_dir_is_xdg_state(tmp_path):
     (tmp_path / "llm-proxies").mkdir()
     write_desc(tmp_path / "llm-proxies")
     assert load_lp().resolve("http://127.0.0.1:4135", {"XDG_STATE_HOME": str(tmp_path)}) is not None
+
+
+# --- M2 QC (out-of-family review, 2026-12-28) -----------------------------------------------------
+
+@pytest.mark.parametrize("up", ["http://127.0.0.1:9", "http://localhost:8000/v1", "file:///etc/passwd", "gw.example.invalid"])
+def test_a_loopback_or_non_http_upstream_is_rejected(tmp_path, env, up):
+    write_desc(tmp_path, upstream={"base_url": up})
+    assert load_lp().resolve("http://127.0.0.1:4135", env) is None
+
+
+def test_a_zombie_proxy_is_not_alive(tmp_path, env, monkeypatch):
+    lp = load_lp()
+    write_desc(tmp_path)
+    real = lp.subprocess.run
+
+    def fake(argv, **kw):
+        r = real(argv, **kw)
+        if "stat=" in " ".join(argv):
+            r.stdout = "Z" + r.stdout.lstrip()[1:] if r.stdout.strip() else r.stdout
+        return r
+    monkeypatch.setattr(lp.subprocess, "run", fake)
+    assert lp.resolve("http://127.0.0.1:4135", env) is None
+
+
+def test_another_users_live_proxy_counts_as_alive(tmp_path, env, monkeypatch):
+    lp = load_lp()
+    write_desc(tmp_path)
+
+    def eperm(pid, sig):
+        raise PermissionError
+    monkeypatch.setattr(lp.os, "kill", eperm)
+    assert lp.resolve("http://127.0.0.1:4135", env) is not None
+
+
+def test_a_query_or_fragment_does_not_change_the_port(tmp_path, env):
+    write_desc(tmp_path)
+    assert load_lp().resolve("http://127.0.0.1:4135/v1?x=1#f", env) is not None

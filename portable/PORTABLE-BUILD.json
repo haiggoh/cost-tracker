@@ -161,9 +161,9 @@
     "scripts/cost_tracker_menu.py": "a5d1ceb6b08d3dde9e7fa896995acfe33b1f15f3005614d20e89cf2e78ea3352",
     "scripts/ct-door": "f38af23feb03304d9ce9166f5b9a5b4b6329b177cbafe500bedc4addf1d46ec1",
     "scripts/gateway_spend.py": "1812b404a2ec8f264014fdd49899434de9076ec4adfbbca3e532056c8af6fe68",
-    "scripts/key_identity.py": "b9275eb515a04bfe599512a07c7046eb405aa1f5a6fc9ad09b7fc65bf5b2b039",
+    "scripts/key_identity.py": "a75ec4023a6e94456fb476e1307fd5191119a1a84084ae947fad8c2aaca9f88c",
     "scripts/key_reconstruct.py": "30af962214bce0337c1dbfd29a49b7eb12cbdd2186fe0abf0108c627ba989f45",
-    "scripts/local_proxy.py": "76c3d7d8a91838cb238ed0b2a0cd3b66b2aec9a9d868fca26eaad4fc6ffd66af",
+    "scripts/local_proxy.py": "9128879b7c12d471d79eca06174d5940836d82585330589740676cddb1fa5288",
     "scripts/proxy_prices.py": "0feba1ff110474915dd462817e6537e781f901d0f25bf34fc87c0c5ff33f877c",
     "scripts/shared_costs.py": "f6ce3b44a5f266ad32161c3be3d8416faa57f8d48d99b7f943d94addc464a790",
     "scripts/toml_compat.py": "7f9208dc661aac52fe214bd5c036e6379c981b723f926329232160257170618a",
@@ -171,7 +171,7 @@
     "types/index.d.ts": "af31f5fd2c4a3d63eb2bb216166e22636e56aecd31a3337ec3ab1ad00c78a97f"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "72d26ea96746e981507b58e03fe3b4cdf8c260ce",
+  "source_commit": "c521b5ba69e87a0398f9c2482050e764a26c3dc2",
   "source_repo": "haiggoh/cost-tracker",
   "transform_version": "1"
 }
