@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.41.0] — 2026-12-28 — A local proxy to a paid gateway is read from its descriptor
+
+### Fixed — a session through a local proxy to a paid gateway is no longer read as a free lane
+
+A session whose `ANTHROPIC_BASE_URL` is a loopback **proxy** that forwards paid traffic (a broker)
+looked like a local or free-API lane everywhere:
+
+- the ledger booked its turns at **$0** (`cost-ledger-capture.sh` zeroed every loopback URL);
+- `budget-tally` said "free lane — this session costs $0";
+- the panel said **key unknown**, because a loopback host is never a known gateway.
+
+Such a proxy can now publish `${XDG_STATE_HOME:-~/.local/state}/llm-proxies/<port>.json`
+(schema 1: port, pid, start time, upstream base URL, credential kind, free model names; never a
+key value). The new `bin/local_proxy.py` reads it only while the process that wrote it is still
+running with the same start time (a dead, reused or zombie pid does not count), and only for an
+http(s) upstream that is not itself loopback.
+
+Every loopback decision now goes through it: the ledger capture (real cost; no Python start on a
+plain free lane), key identity (the credential profile's key, never the proxy's own token; the
+profile name is checked before it reaches a path), the connection resolver (kind, host, fee and
+cap follow the upstream gateway), `budget-tally`'s free-session check, and the panel's session
+kind. **Without a descriptor nothing changes.** A set-but-invalid `COST_TRACKER_PROXY_DIR` is
+named on stderr and reads the same way at every site. `local_proxy.py <base_url>` prints the live
+descriptor for a URL (`--help` for details). The portable package ships the reader, and a new
+test catches any sibling a script loads by file name that the package lacks.
+
 ## [0.40.1] — 2026-12-24 — phantom counter-restart no longer books phantom as cloud spend
 
 ### Fixed — a local counter restart no longer books phantom as cloud spend
