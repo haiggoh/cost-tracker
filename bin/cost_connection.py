@@ -226,6 +226,28 @@ def _active_provider(env):
     return None, None
 
 
+def _local_proxy_upstream(url, env):
+    """The upstream base URL of a live local proxy at this loopback URL, else None."""
+    if _host(url) not in LOCAL_HOSTS:
+        return None   # the common case never loads the reader
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "local_proxy_for_connection", os.path.join(os.path.dirname(os.path.realpath(__file__)), "local_proxy.py"))
+    if spec is None or spec.loader is None:
+        return None
+    lp = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(lp)
+    except (ImportError, OSError):   # reader not installed beside us: the pre-descriptor behaviour
+        return None
+    try:
+        desc = lp.resolve(url, env)
+    except ValueError as exc:   # a set-but-invalid COST_TRACKER_PROXY_DIR: named, then the old local reading
+        print(f"cost_connection: {exc}", file=sys.stderr)
+        return None
+    return str(desc["upstream"]["base_url"]) if desc else None
+
+
 def _effective_env(env):
     """The env as the ENDPOINT sees it. With a provider flag ON, Claude Code sends to that
     provider's own base URL, not ANTHROPIC_BASE_URL — so the provider URL takes that slot
@@ -234,6 +256,14 @@ def _effective_env(env):
     from a vestige (user question, 2026-11-27)."""
     _flag, url_var = _active_provider(env)
     if url_var is None:
+        # A loopback base URL served by a LIVE local proxy (llm-proxies/<port>.json, see
+        # bin/local_proxy.py) is that proxy's paid upstream as far as cost goes: kind, host,
+        # fee and cap all follow the gateway it forwards to. No descriptor: unchanged (local).
+        up = _local_proxy_upstream(env.get("ANTHROPIC_BASE_URL", ""), env)
+        if up:
+            out = dict(env)
+            out["ANTHROPIC_BASE_URL"] = up
+            return out
         return env
     out = dict(env)
     out.pop("ANTHROPIC_BASE_URL", None)

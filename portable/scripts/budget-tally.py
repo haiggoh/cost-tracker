@@ -2344,8 +2344,11 @@ def is_free_session():
     own turns cost $0, so a "% of daily cap used" alarm here reads as "this session is burning
     budget" when it isn't; the tally stays informative, only the warning is dropped."""
     url = os.environ.get("ANTHROPIC_BASE_URL", "")
-    return url.startswith(("http://localhost", "http://127.0.0.1",
-                           "https://localhost", "https://127.0.0.1"))
+    if not url.startswith(("http://localhost", "http://127.0.0.1",
+                           "https://localhost", "https://127.0.0.1")):
+        return False
+    # a loopback PROXY to a paid gateway (live llm-proxies/<port>.json) is real spend, not a free lane
+    return not _load_connection()._local_proxy_upstream(url, os.environ)
 
 
 def _basis_wording(ledger_total, recon_total, recon_lines):

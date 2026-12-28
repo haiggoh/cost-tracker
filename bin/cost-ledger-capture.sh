@@ -112,7 +112,26 @@ if command -v jq >/dev/null 2>&1; then
   IS_LOCAL=0
   case "$ANTHROPIC_BASE_URL" in
     http://localhost*|http://127.0.0.1*|https://localhost*|https://127.0.0.1*)
-      COST="0"; IS_LOCAL=1 ;;
+      COST="0"; IS_LOCAL=1
+      # A loopback PROXY to a paid gateway (a broker) publishes llm-proxies/<port>.json; while
+      # the proxy that wrote it is alive (bin/local_proxy.py checks pid + start time) its turns
+      # are REAL spend. Cheap pre-check first, so a plain free lane never spawns Python here.
+      LP_PORT="${ANTHROPIC_BASE_URL#*://}"; LP_PORT="${LP_PORT%%/*}"; LP_PORT="${LP_PORT##*:}"
+      LP_DIR="${COST_TRACKER_PROXY_DIR-${XDG_STATE_HOME:-$HOME/.local/state}/llm-proxies}"
+      if [ -n "${COST_TRACKER_PROXY_DIR+set}" ] || [ -f "$LP_DIR/$LP_PORT.json" ]; then
+        LPSELF="$0"; HOPS=0
+        while [ -L "$LPSELF" ] && [ "$HOPS" -lt 10 ]; do
+          LINK="$(readlink "$LPSELF")"
+          case "$LINK" in /*) LPSELF="$LINK" ;; *) LPSELF="$(dirname "$LPSELF")/$LINK" ;; esac
+          HOPS=$(( HOPS + 1 ))
+        done
+        LP_PY="$(command -v python3 || true)"
+        if [ -n "$LP_PY" ] && [ -f "$(dirname "$LPSELF")/local_proxy.py" ]; then
+          "$LP_PY" "$(dirname "$LPSELF")/local_proxy.py" "$ANTHROPIC_BASE_URL" > /dev/null 2>&1
+          # 0 = live proxy; 2 = a set-but-invalid COST_TRACKER_PROXY_DIR: fail SAFE, book real cost
+          case $? in 0|2) COST="$RAW_COST"; IS_LOCAL=0 ;; esac
+        fi
+      fi ;;
   esac
   # The UTC day, retried once: an empty $(date) (see NOW_TS below) would otherwise write a
   # dateless ledger record. Still empty -> skip this render's ledger write entirely; the

@@ -20,6 +20,7 @@ import argparse
 import json
 import os
 import pathlib
+import re
 import sqlite3
 import sys
 from datetime import datetime, timezone
@@ -137,9 +138,64 @@ def is_gateway_host(host, known=None, env=None):
     return host in known
 
 
+_LP = None
+
+
+def _lp():
+    """bin/local_proxy.py loaded once by path (the same loader shape as _cc)."""
+    global _LP
+    if _LP is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("local_proxy_for_key_identity",
+                                                      os.path.join(HERE, "local_proxy.py"))
+        if spec is None or spec.loader is None:
+            raise ImportError("cannot load local_proxy.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _LP = mod
+    return _LP
+
+
+_PROFILE_RE = re.compile(r"^[A-Za-z][\w-]{0,63}$")   # becomes part of a path: state-<profile>
+
+
+def _proxy_probe(url, env, app, keyswitch_dir=None):
+    """(handled, probe) for a loopback base URL served by a LIVE local proxy (llm-proxies/<port>.json).
+    handled=True means the descriptor decides: the token env then holds the PROXY's own key, never the
+    paying one, so it is not consulted. handled=False: no proxy here, the caller's old path runs."""
+    try:
+        desc = _lp().resolve(url, env)
+    except ValueError as exc:   # a set-but-invalid COST_TRACKER_PROXY_DIR: say so, never guess a key
+        print(f"key_identity: {exc}", file=sys.stderr)
+        return True, None
+    except (ImportError, OSError):   # reader not installed beside us: the pre-descriptor behaviour
+        return False, None
+    if desc is None:
+        return False, None
+    host = _lp().upstream_host(desc)
+    if not is_gateway_host(host, env=env):
+        return True, None
+    cred = desc.get("credential") if isinstance(desc.get("credential"), dict) else {}
+    profile = cred.get("profile")
+    if cred.get("kind") == "keyswitch" and isinstance(profile, str) and _PROFILE_RE.match(profile):
+        hint = _keyswitch_hint(profile, env, keyswitch_dir)
+        if not hint:
+            return True, None
+        return True, {"app": app, "host": host, "hint": hint, "basis": "local-proxy:keyswitch",
+                      "periods": keyswitch_periods(profile, env, keyswitch_dir)}
+    if cred.get("kind") == "hint":
+        hint = str(cred.get("hint") or "")[-4:]
+        if HINT_RE.match(hint):
+            return True, {"app": app, "host": host, "hint": hint, "basis": "local-proxy:hint"}
+    return True, None
+
+
 def probe_claude_cli(env):
     """The statusline/capture process is a child of the claude process, so the
     launch env is the probe: token env + ANTHROPIC_BASE_URL."""
+    handled, probe = _proxy_probe(env.get("ANTHROPIC_BASE_URL", ""), env, "claude-code")
+    if handled:
+        return probe
     host = _host(env.get("ANTHROPIC_BASE_URL", ""))
     if not is_gateway_host(host, env=env):
         return None
@@ -400,6 +456,9 @@ def desktop_app_starts(config_dir, env=None):
 
 def _desktop_entry_probe(doc, env, keyswitch_dir):
     """One configLibrary entry -> probe dict, or None."""
+    handled, probe = _proxy_probe(doc.get("inferenceGatewayBaseUrl") or "", env, "desktop", keyswitch_dir)
+    if handled:
+        return probe
     host = _host(doc.get("inferenceGatewayBaseUrl") or "")
     if not is_gateway_host(host, env=env):
         return None

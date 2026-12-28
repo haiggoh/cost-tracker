@@ -4086,6 +4086,8 @@ def session_kind(base_url, env=os.environ):
         return "unknown"
     host, _, port = rest.split("/", 1)[0].split("?", 1)[0].partition(":")
     if host in _LOOPBACK_HOSTS and port.isascii() and port.isdigit():
+        if _connection()._local_proxy_upstream(url, env):
+            return "cloud"   # a live local proxy to a paid gateway (llm-proxies/<port>.json): the paid view
         lo = _band_bound(env, "LA_REMOTE_PROXY_PORT_MIN", _PROXY_BAND_DEFAULT[0])
         hi = _band_bound(env, "LA_REMOTE_PROXY_PORT_MAX", _PROXY_BAND_DEFAULT[1])
         if scheme == "http" and int(port) in _LOCAL_PORTS:

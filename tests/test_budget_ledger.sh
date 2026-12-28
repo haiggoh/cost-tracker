@@ -614,6 +614,40 @@ is "second render rewrote the session ledger line with the new cum" \
   "$(tail -1 "$LEDGER" 2>/dev/null | awk '{print $2}')" "12.5"
 is "second render appended exactly one history row" "$((H2 - H1))" "1"
 
+# --- LP: a loopback URL whose port has a LIVE local-proxy descriptor (llm-proxies/<port>.json)
+# is a proxy to a paid gateway, not a free lane: book the REAL cost. Without one (or with a dead
+# one) the old local gate stands.
+echo "LP. cost-ledger-capture.sh — a local proxy to a paid gateway books real cost"
+cp "$SCRIPTS_DIR/local_proxy.py" "$TMP/bin/"
+LPDIR="$TMP/llm-proxies"; mkdir -p "$LPDIR"
+sleep 300 & LPPID=$!
+LPSTART="$(LC_ALL=C ps -o lstart= -p "$LPPID" | tr -s ' \t' '__' | sed 's/^_//; s/_$//')"
+write_lp() {  # $1 = pid
+  printf '{"schema":1,"name":"t","port":4135,"pid":%s,"proc_start":"%s","upstream":{"base_url":"https://gw.example.test"},"credential":{"kind":"unknown"},"free_models":[]}' \
+    "$1" "$LPSTART" > "$LPDIR/4135.json"
+}
+render_lp() { printf '{"session_id":"%s","cost":{"total_cost_usd":%s}}' "$1" "$2" \
+  | HOME="$TMP" COST_TRACKER_PROXY_DIR="$LPDIR" ANTHROPIC_BASE_URL="http://127.0.0.1:4135" sh "$WRAPPER" > /dev/null; }
+SIDLP="cccccccc-0000-0000-0000-000000000001"
+render_lp "$SIDLP" 0
+write_lp "$LPPID"
+render_lp "$SIDLP" 7.25
+# shellcheck disable=SC2046  # word splitting IS the record parser (as in A1)
+set -- $(cat "$TMP/.claude/cost-ledger/$SIDLP")
+is "a live local-proxy descriptor books the real cost" "$2" "7.25"
+SIDLP2="cccccccc-0000-0000-0000-000000000002"
+kill "$LPPID" 2>/dev/null; wait "$LPPID" 2>/dev/null
+render_lp "$SIDLP2" 4.5
+# shellcheck disable=SC2046
+set -- $(cat "$TMP/.claude/cost-ledger/$SIDLP2")
+is "a DEAD proxy's descriptor keeps the local gate (\$0)" "$2" "0"
+rm -f "$LPDIR/4135.json"
+SIDLP3="cccccccc-0000-0000-0000-000000000003"
+render_lp "$SIDLP3" 4.5
+# shellcheck disable=SC2046
+set -- $(cat "$TMP/.claude/cost-ledger/$SIDLP3")
+is "no descriptor keeps the local gate (\$0)" "$2" "0"
+
 echo
 printf 'passed %s, failed %s\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

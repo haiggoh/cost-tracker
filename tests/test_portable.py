@@ -59,7 +59,7 @@ def test_host_to_portable_file_set_is_pinned():
     skill/command/hook/manifest verbatim (skill/command get the command-reference rewrite)."""
     for rel in ("cost-tracker", "cost_connection.py", "budget-tally.py", "proxy_prices.py",
                 "cost_tracker_menu.py", "key_identity.py", "key_reconstruct.py",
-                "toml_compat.py"):
+                "toml_compat.py", "local_proxy.py"):
         assert (PORTABLE / "scripts" / rel).is_file(), rel
         assert (PORTABLE / "scripts" / rel).read_bytes() == (ROOT / "bin" / rel).read_bytes(), rel
     for rel in ("skills/cost-tracker/SKILL.md", "commands/cost-today.md",
@@ -182,3 +182,14 @@ def test_portable_cli_runs_from_portable_root():
                             "COST_TRACKER_LEDGER_DIR": "/nonexistent", "COST_TRACKER_NO_MENU": "1"})
     assert r.returncode == 0, r.stderr
     assert "usage: cost-tracker" in r.stdout and "calibrate" in r.stdout, r.stdout[:200]
+
+
+def test_every_sibling_a_portable_script_loads_by_name_is_shipped():
+    """A script loads its siblings by FILE NAME (SourceFileLoader / spec_from_file_location over
+    os.path.join(HERE, "x.py")) — no ${CLAUDE_PLUGIN_ROOT} reference, so the closure check above
+    cannot see them. 0.41.0: key_identity.py/cost_connection.py gained local_proxy.py and a
+    portable install would have crashed on its first loopback session."""
+    for p in sorted((PORTABLE / "scripts").glob("*.py")):
+        for name in sorted(set(re.findall(r"[\"']([A-Za-z_][\w-]*\.py)[\"']", p.read_text(encoding="utf-8")))):
+            if (ROOT / "bin" / name).is_file():
+                assert (PORTABLE / "scripts" / name).is_file(), f"{p.name} loads {name}, missing in portable/scripts/"
