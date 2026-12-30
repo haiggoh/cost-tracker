@@ -3,6 +3,42 @@
   "builder_version": "1.0.0",
   "components": [
     {
+      "adaptation_class": "native-unchanged",
+      "evidence_level": "fixture-tested",
+      "kind": "script",
+      "notes": "on-demand loopback browser adapter; stock Node with type stripping; no MCP",
+      "path": "scripts/cost-panel.mjs",
+      "surfaces": {
+        "chat": false,
+        "code": true,
+        "cowork": false
+      }
+    },
+    {
+      "adaptation_class": "native-unchanged",
+      "evidence_level": "fixture-tested",
+      "kind": "data",
+      "notes": "local browser presentation; no remote resources",
+      "path": "hooks/cost-panel.html",
+      "surfaces": {
+        "chat": false,
+        "code": true,
+        "cowork": false
+      }
+    },
+    {
+      "adaptation_class": "native-unchanged",
+      "evidence_level": "fixture-tested",
+      "kind": "skill",
+      "notes": "Codex native browser-panel launch workflow; Claude mod command unchanged",
+      "path": "skills/cost-panel/SKILL.md",
+      "surfaces": {
+        "chat": false,
+        "code": true,
+        "cowork": false
+      }
+    },
+    {
       "adaptation_class": "mechanical",
       "evidence_level": "source-inspected",
       "kind": "manifest",
@@ -141,6 +177,7 @@
     "docs/history-and-incidents.md": "e7624dbf940eec702e8d46aa9b38c6eb2d6bf31de4fd55f382dbf542b742319a",
     "hooks/cost-panel-register.tsx": "d1b894c83496d27a812ada77717427a8c784c6bce308597b4e4a4ad1910d14bf",
     "hooks/cost-panel-view.ts": "ade04c8879071d70c44b6cf4f916b26eea50121d07063bc2618cfd04e09ab5db",
+    "hooks/cost-panel.html": "4ce99034127b5dd3058aa6847120d338e4627e19bbe26bcd188a36d1a0962a32",
     "hooks/hooks.json": "24fb673ea740fc30095e44f5beaacfe44f7ab084f235d3ced058c0503075903c",
     "hooks/session-end-reconcile.py": "91835e3a623f3be564786528a5c038e6c1abd9598fd0d1a116812ed74de3e174",
     "lib/door/door-kit.json": "67b231cde9e59d1f5219b0bc2b3ace1dc0ec6d63da8a98b1dda3db528537d42a",
@@ -155,6 +192,7 @@
     "scripts/_vendor/tomli/tomli/_types.py": "f864c6d9552a929c7032ace654ee05ef26ca75d21b027b801d77e65907138b74",
     "scripts/_vendor/tomli/tomli/py.typed": "f0f8f2675695a10a5156fb7bd66bafbaae6a13e8d315990af862c792175e6e67",
     "scripts/budget-tally.py": "735ceee1491fcc5afe17c280d75793f31329d67589ab2285edc9fc53f653c288",
+    "scripts/cost-panel.mjs": "22d369a4be38c54bbe2a567d469c623b7eacf1c6989ebd3e03e5db745279a6e1",
     "scripts/cost-tracker": "072bb23528e71f221680754dd6e3c845a9750449f9329a481a2e1c7fd5c3cbd5",
     "scripts/cost-tracker.py": "1fa5cfaec7c54e898eea41034efd9d540210231cc7113dee4180c76dfba9e13c",
     "scripts/cost_connection.py": "ed559f99228d1e91fb37f79cc4af221153c31de541bddcf987aff1720aa98fb0",
@@ -167,11 +205,12 @@
     "scripts/proxy_prices.py": "0feba1ff110474915dd462817e6537e781f901d0f25bf34fc87c0c5ff33f877c",
     "scripts/shared_costs.py": "f6ce3b44a5f266ad32161c3be3d8416faa57f8d48d99b7f943d94addc464a790",
     "scripts/toml_compat.py": "7f9208dc661aac52fe214bd5c036e6379c981b723f926329232160257170618a",
+    "skills/cost-panel/SKILL.md": "35ad44534b8d456bf42fe8ac8c0614861a8730460b44fa7fa8795c6e7812b6f3",
     "skills/cost-tracker/SKILL.md": "9b15ef9f2198ec1618995a832031af390d32062d51ba432ce9469aa0db09f133",
     "types/index.d.ts": "af31f5fd2c4a3d63eb2bb216166e22636e56aecd31a3337ec3ab1ad00c78a97f"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "51e0feabe8c2723ff2e9e9e09d556ed84edd78ac",
+  "source_commit": "18c30aa6d326c97223e0a6b4b93761eff3fd1e5a",
   "source_repo": "haiggoh/cost-tracker",
   "transform_version": "1"
 }

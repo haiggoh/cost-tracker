@@ -52,6 +52,9 @@ COPY_FILES = [
     "hooks/session-end-reconcile.py",
     "hooks/cost-panel-register.tsx",
     "hooks/cost-panel-view.ts",
+    "hooks/cost-panel.html",
+    "scripts/cost-panel.mjs",
+    "skills/cost-panel/SKILL.md",
     "types/index.d.ts",
     "scripts/budget-tally.py",
     "scripts/cost-tracker",
@@ -76,7 +79,7 @@ COPY_FILES = [
 HOST_TO_PORTABLE = {f"scripts/{n}": f"bin/{n}" for n in
                      ("cost-tracker", "cost-tracker.py", "ct-door", "cost_connection.py", "budget-tally.py",
                       "proxy_prices.py", "gateway_spend.py", "cost_tracker_menu.py", "shared_costs.py",
-                      "key_identity.py", "key_reconstruct.py", "toml_compat.py", "local_proxy.py")}
+                      "key_identity.py", "key_reconstruct.py", "toml_compat.py", "local_proxy.py", "cost-panel.mjs")}
 # (old, new) literal pairs; "fence:" prefix = apply only inside ``` fenced blocks;
 # "re:" prefix (after optional "fence:") = regex with a replacement CALLABLE
 TRANSFORMS = {
@@ -97,6 +100,15 @@ TRANSFORMS = {
 }
 
 COMPONENTS = [
+    {"path": "scripts/cost-panel.mjs", "kind": "script", "adaptation_class": "native-unchanged",
+     "evidence_level": "fixture-tested", "surfaces": {"chat": False, "cowork": False, "code": True},
+     "notes": "on-demand loopback browser adapter; stock Node with type stripping; no MCP"},
+    {"path": "hooks/cost-panel.html", "kind": "data", "adaptation_class": "native-unchanged",
+     "evidence_level": "fixture-tested", "surfaces": {"chat": False, "cowork": False, "code": True},
+     "notes": "local browser presentation; no remote resources"},
+    {"path": "skills/cost-panel/SKILL.md", "kind": "skill", "adaptation_class": "native-unchanged",
+     "evidence_level": "fixture-tested", "surfaces": {"chat": False, "cowork": False, "code": True},
+     "notes": "Codex native browser-panel launch workflow; Claude mod command unchanged"},
     {"path": ".claude-plugin/plugin.json", "kind": "manifest",
      "adaptation_class": "mechanical", "evidence_level": "source-inspected",
      "surfaces": {"chat": True, "cowork": True, "code": True},

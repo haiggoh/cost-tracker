@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cost Tracker</title>
+<style>
+  :root {color-scheme:light dark; font:15px/1.5 system-ui,sans-serif}
+  body {margin:0; padding:24px; max-width:800px}
+  h1 {font-size:22px; margin:0 0 18px}
+  nav {display:flex; gap:8px; flex-wrap:wrap; margin-bottom:20px}
+  button {font:inherit; padding:7px 12px; border:1px solid #888; border-radius:7px; cursor:pointer}
+  button[aria-pressed=true] {outline:2px solid #6385de}
+  #rows p {white-space:pre-wrap; overflow-wrap:anywhere; padding:12px 0; margin:0; border-bottom:1px solid #8885; font-variant-numeric:tabular-nums}
+  small {display:block; opacity:.75; margin-top:16px}
+  #error {color:light-dark(#a22,#ffaaaa)}
+</style>
+<h1>💸 Cost Tracker</h1>
+<nav aria-label="Cost period">
+  <button data-window="today" aria-pressed="true">Today</button>
+  <button data-window="7" aria-pressed="false">7 days</button>
+  <button data-window="30" aria-pressed="false">30 days</button>
+  <button id="refresh">Refresh</button>
+</nav>
+<h2 id="heading">Loading…</h2>
+<p id="error" role="alert"></p>
+<div id="rows" aria-live="polite" aria-busy="true"></div>
+<small id="note"></small>
+<small id="updated"></small>
+<script>
+  let period = 'today', busy = false;
+  const rows = document.getElementById('rows');
+  const error = document.getElementById('error');
+  async function refresh() {
+    if (busy || document.hidden) return;
+    busy = true;
+    rows.setAttribute('aria-busy', 'true');
+    try {
+      const response = await fetch('snapshot?window=' + period);
+      if (!response.ok) throw new Error('Cost panel request failed (' + response.status + ').');
+      const data = await response.json();
+      if (data.error) throw new Error(data.error);
+      rows.replaceChildren();
+      for (const row of data.rows) {
+        const line = document.createElement('p');
+        line.textContent = row.text;
+        if (row.bold) line.style.fontWeight = '650';
+        rows.append(line);
+      }
+      document.getElementById('heading').textContent = data.heading;
+      document.getElementById('note').textContent = data.note || '';
+      document.getElementById('updated').textContent = 'Read at ' + new Date().toISOString() + ' · refreshes every 30 seconds while visible';
+      error.textContent = '';
+    } catch (e) {
+      rows.replaceChildren();
+      document.getElementById('heading').textContent = 'Snapshot unavailable';
+      document.getElementById('note').textContent = '';
+      document.getElementById('updated').textContent = '';
+      error.textContent = e.message + ' Reopen the cost-panel skill if this local view has expired.';
+    } finally {busy = false; rows.setAttribute('aria-busy', 'false');}
+  }
+  document.querySelectorAll('[data-window]').forEach(button => button.onclick = () => {
+    if (busy) return;
+    period = button.dataset.window;
+    document.querySelectorAll('[data-window]').forEach(b => b.setAttribute('aria-pressed', String(b === button)));
+    refresh();
+  });
+  document.getElementById('refresh').onclick = refresh;
+  document.addEventListener('visibilitychange', refresh);
+  setInterval(refresh, 30000);
+  refresh();
+</script>
+</html>

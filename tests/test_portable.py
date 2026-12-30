@@ -29,6 +29,7 @@ ADAPTATION_CLASSES = {"native-unchanged", "mechanical", "qualified-adapter",
                       "reduced-useful", "unsupported", "unknown"}
 EVIDENCE_LEVELS = {"source-inspected", "fixture-tested", "runtime-qualified"}
 KINDS = {"manifest", "skill", "command", "hooks", "hook-script", "script", "data", "library"}
+
 REF_RE = re.compile(r"\$\{(CLAUDE_PLUGIN_ROOT|CLAUDE_SKILL_DIR)\}(?:/([^\s\"'\\]+))?")
 
 
@@ -193,3 +194,13 @@ def test_every_sibling_a_portable_script_loads_by_name_is_shipped():
         for name in sorted(set(re.findall(r"[\"']([A-Za-z_][\w-]*\.py)[\"']", p.read_text(encoding="utf-8")))):
             if (ROOT / "bin" / name).is_file():
                 assert (PORTABLE / "scripts" / name).is_file(), f"{p.name} loads {name}, missing in portable/scripts/"
+
+
+def test_codex_panel_bundle_closure_and_source_parity():
+    for rel in ("hooks/cost-panel.html", "hooks/cost-panel-view.ts", "skills/cost-panel/SKILL.md"):
+        assert (PORTABLE / rel).read_bytes() == (ROOT / rel).read_bytes()
+    assert (PORTABLE / "scripts/cost-panel.mjs").read_bytes() == (ROOT / "bin/cost-panel.mjs").read_bytes()
+    r = subprocess.run(["node", "--experimental-strip-types", str(PORTABLE / "scripts/cost-panel.mjs"), "--help"], capture_output=True, text=True, timeout=10)
+    assert r.returncode == 0, r.stderr
+    assert "on-demand cost panel" in r.stdout
+    assert "http://" not in r.stdout

@@ -50,11 +50,31 @@ are not added again. To refresh prices, run `cost-tracker report --combined --re
 The credential comes from the Codex provider's `env_key` (normally
 `OPENAI_API_KEY`) or an explicit `COST_TRACKER_CODEX_TOKEN`. No inference is sent.
 
-### Dedicated cost panel (pane mod, no MCP server)
+### Cost panel in Codex desktop (built-in browser, no MCP server)
+
+Select the **cost-panel** skill (mention `$cost-panel` where the skill picker supports
+that syntax), or ask Codex to **open the cost panel**. It starts an on-demand local
+helper and opens the URL in the app's right-hand browser panel through `open_in_codex`.
+Claude's `/cost-panel` command belongs to the Claude mod engine; it does not register
+an equivalent Codex slash command.
+
+**Today**, **7 days**, **30 days** and **Refresh** reuse the existing CLI and pure view.
+The page refreshes every 30 seconds while visible; the helper exits after 120 seconds
+without requests. Reopen the skill if the view expires. No new MCP server, persistent
+daemon, ledger or pricing calculation is installed. Node >=22.6 with
+`--experimental-strip-types` is required. From a source checkout, run
+`node --experimental-strip-types bin/cost-panel.mjs` and use the printed JSON URL.
+The portable helper lives at `scripts/cost-panel.mjs`.
+
+Codex's session model/context/free-session rows are not yet supplied by this adapter;
+its session key is explicitly unknown. Gateway figures keep their timestamp, and cached
+range windows keep their actual dates. The panel does not certify current budget headroom.
+
+### Dedicated Claude cost panel (pane mod, no MCP server)
 
 `/cost-panel` toggles a **Cost Tracker** pane wherever the surface seats it — Claude Code
-terminal, the Claude desktop app's Code tab, and ChatGPT desktop's Codex mode where
-mods run. The pane reads `cost-tracker statusline --fast --json`, the same per-key
+terminal and the Claude desktop app's Code tab. Codex uses the browser workflow above.
+The Claude pane reads `cost-tracker statusline --fast --json`, the same per-key
 producer the status line reads — no MCP server, no shared-scope snapshot. Rows: today's
 date (UTC), the all-keys total in gateway $ (never divided by one key's cap), then one
 row per key with its gateway $ ((ledger slice + desktop-transcript estimate) × markup),
@@ -85,7 +105,7 @@ paid panel exactly as before. Verified against transcripts and the status line's
 yet run inside the 3P desktop app**, where it is unknown whether the app passes the variable.
 
 The mod is seat-aware (the engine's `session.start` event carries `surface`): in the
-**desktop apps** (Claude desktop Code tab, ChatGPT desktop Codex mode where mods run)
+**Claude desktop Code tab**
 the pane opens **on by default** at launch — a widget seat renders a one-line glance
 instead of the full pane. In the **terminal TUI** the pane stays **optional** and opens
 only via `/cost-panel`.
