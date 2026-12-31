@@ -107,7 +107,7 @@ COMPONENTS = [
      "evidence_level": "fixture-tested", "surfaces": {"chat": False, "cowork": False, "code": True},
      "notes": "local browser presentation; no remote resources"},
     {"path": "skills/cost-panel/SKILL.md", "kind": "skill", "adaptation_class": "native-unchanged",
-     "evidence_level": "fixture-tested", "surfaces": {"chat": False, "cowork": False, "code": True},
+     "evidence_level": "source-inspected", "surfaces": {"chat": False, "cowork": False, "code": True},
      "notes": "Codex native browser-panel launch workflow; Claude mod command unchanged"},
     {"path": ".claude-plugin/plugin.json", "kind": "manifest",
      "adaptation_class": "mechanical", "evidence_level": "source-inspected",

@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.41.1] — 2026-12-31 — Cost panel in Codex built-in browser
+
+### Added
+
+- A `cost-panel` skill opens Cost Tracker in Codex desktop’s built-in browser panel. Today, 7-day and 30-day views reuse the existing CLI and pure view functions, with no new MCP server, ledger or pricing rules.
+- The on-demand helper binds loopback with a token-scoped URL, rejects cross-site requests, refreshes while visible and stops after 120 seconds idle. Cached billing and range timestamps remain visible; Codex session-key attribution is explicitly unknown.
+
+### Fixed
+
+- Opening the HTML design file directly now gives live-panel launch guidance instead of trying to fetch a nonexistent file endpoint. The skill verifies the selected browser tab’s localhost URL and actual rendered data.
+- Overlapping requests for different periods return the requested window; hidden-tab controls cannot relabel stale rows.
+- The release gate runs the browser adapter regression suite alongside the shared view tests. Source and generated portable bundles include the same helper, HTML and skill.
+
+### Compatibility
+
+- Claude’s existing `/cost-panel` mod, hook registration and shared view contract are unchanged. The Codex browser adapter is an additional renderer over the same backend.
+
 ## [0.41.0] — 2026-12-28 — A local proxy to a paid gateway is read from its descriptor
 
 ### Fixed — a session through a local proxy to a paid gateway is no longer read as a free lane

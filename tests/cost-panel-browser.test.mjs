@@ -179,3 +179,32 @@ for (const protocol of ['file:', 'http:']) test('HTML refresh distinguishes desi
     assert.equal(calls,2);assert.equal(element('heading').textContent,'fixture UTC');
   }
 });
+
+test('overlapping different windows keep each response in its requested period', async t => {
+  const f=await fixture(t);
+  const range=n=>JSON.stringify({contract:1,n,generated_at:1,days:[{day:'2026-12-30',usd:n,source:'estimate'}],total_usd:n,avg_usd:n,peak_day:'2026-12-30',cap_usd:null});
+  await writeFile(join(f.dir,'cost-tracker'), 'sleep 0.1\ncase "$1:$3" in\nstatusline:--json) printf \'%s\' \''+JSON.stringify(data)+"';;\nrange:7) printf '%s' '"+range(7)+"';;\nrange:30) printf '%s' '"+range(30)+"';;\nesac\n");
+  const replies=await Promise.all(['today','7','30'].map(async w=>(await fetch(f.url+'snapshot?window='+w)).json()));
+  assert.deepEqual(replies.map(r=>r.heading),['2026-12-30 UTC','Last 7 days (UTC)','Last 30 days (UTC)']);
+});
+
+test('hidden panel does not fetch or change periods; showing it loads data', async () => {
+  const html=await readFile(new URL('../hooks/cost-panel.html',import.meta.url),'utf8');
+  const script=html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const elements=new Map(),listeners={},timers=[],urls=[];
+  const element=id=>{if(!elements.has(id))elements.set(id,{textContent:'',setAttribute(){},replaceChildren(){},append(){}});return elements.get(id)};
+  const button={dataset:{window:'7'},pressed:'false',setAttribute(k,v){this.pressed=v}};
+  const document={hidden:true,getElementById:element,querySelectorAll:()=>[button],addEventListener:(name,fn)=>listeners[name]=fn,createElement:()=>({style:{}})};
+  const context=createContext({location:{protocol:'http:'},document,setInterval:fn=>timers.push(fn),fetch:async url=>{urls.push(url);return{ok:true,json:async()=>({heading:'fixture UTC',rows:[{text:'fixture data'}]})}}});
+  runInContext(script,context);
+  await element('refresh').onclick(); timers[0]();
+  assert.deepEqual(urls,[]);
+  button.onclick();
+  assert.equal(button.pressed,'false','hidden button must not relabel stale rows');
+  document.hidden=false; listeners.visibilitychange();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(urls,['snapshot?window=today']);
+  assert.equal(element('heading').textContent,'fixture UTC');
+  document.hidden=true; timers[0](); await element('refresh').onclick();
+  assert.equal(urls.length,1,'hidden refresh must not keep the server alive');
+});

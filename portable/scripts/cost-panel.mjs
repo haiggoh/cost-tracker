@@ -85,7 +85,7 @@ export async function startPanel({cli = resolveCli(), idleMs = 120_000} = {}) {
     const window = url.searchParams.get('window');
     if (!['today', '7', '30'].includes(window)) return send(400, 'Unknown window');
     touched = Date.now();
-    if (active && active.window !== window) await active.promise;
+    while (active && active.window !== window) await active.promise;
     if (!active) {
       const task = {window, promise: snapshot(cli, window)};
       active = task;

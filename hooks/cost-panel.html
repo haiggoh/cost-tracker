@@ -65,7 +65,7 @@
     } finally {busy = false; rows.setAttribute('aria-busy', 'false');}
   }
   document.querySelectorAll('[data-window]').forEach(button => button.onclick = () => {
-    if (busy) return;
+    if (busy || document.hidden) return;
     period = button.dataset.window;
     document.querySelectorAll('[data-window]').forEach(b => b.setAttribute('aria-pressed', String(b === button)));
     refresh();
