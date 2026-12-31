@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { request } from 'node:http';
+import { createContext, runInContext } from 'node:vm';
 const httpStatus = (url, headers) => new Promise((yes, no) => {
   const r = request(url, {headers}, reply => { reply.resume(); yes(reply.statusCode); });
   r.on('error', no); r.end();
@@ -149,4 +150,32 @@ test('importing from stdin does not launch or fail entry-point detection', () =>
   const r=spawnSync(process.execPath,['--experimental-strip-types','--input-type=module','-'],{encoding:'utf8',input:"import './bin/cost-panel.mjs'; console.log('import-only');"});
   assert.equal(r.status,0,r.stderr);
   assert.equal(r.stdout.trim(),'import-only');
+});
+
+for (const protocol of ['file:', 'http:']) test('HTML refresh distinguishes design preview from live data: ' + protocol, async () => {
+  const html=await readFile(new URL('../hooks/cost-panel.html',import.meta.url),'utf8');
+  const script=html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const elements=new Map();
+  const element=id=>{if(!elements.has(id))elements.set(id,{textContent:'',setAttribute(){},replaceChildren(){},append(){}});return elements.get(id)};
+  let calls=0;
+  const context=createContext({location:{protocol},document:{hidden:false,getElementById:element,querySelectorAll:()=>[],addEventListener(){},createElement:()=>({style:{}})},setInterval(){},fetch:async()=>{calls++;return{ok:true,json:async()=>({heading:'fixture UTC',rows:[{text:'fixture data'}]})}}});
+  runInContext(script,context);
+  await new Promise(resolve=>setImmediate(resolve));
+  if(protocol==='file:') {
+    assert.equal(calls,0,'design preview must not fetch a nonexistent local file endpoint');
+    assert.match(element('heading').textContent,/live cost panel/i);
+    assert.match(element('error').textContent,/localhost|127\.0\.0\.1/);
+    element('heading').textContent='';
+    element('error').textContent='';
+    assert.equal(typeof element('refresh').onclick,'function');
+    await element('refresh').onclick();
+    assert.equal(calls,0,'manual Refresh must use the same preview guard');
+    assert.match(element('heading').textContent,/live cost panel/i);
+    assert.match(element('error').textContent,/localhost|127\.0\.0\.1/);
+  } else {
+    assert.equal(calls,1);assert.equal(element('heading').textContent,'fixture UTC');
+    element('heading').textContent='';
+    await element('refresh').onclick();
+    assert.equal(calls,2);assert.equal(element('heading').textContent,'fixture UTC');
+  }
 });

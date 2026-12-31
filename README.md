@@ -64,7 +64,8 @@ without requests. Reopen the skill if the view expires. No new MCP server, persi
 daemon, ledger or pricing calculation is installed. Node >=22.6 with
 `--experimental-strip-types` is required. From a source checkout, run
 `node --experimental-strip-types bin/cost-panel.mjs` and use the printed JSON URL.
-The portable helper lives at `scripts/cost-panel.mjs`.
+The portable helper lives at `scripts/cost-panel.mjs`. Open its returned localhost URL;
+opening `hooks/cost-panel.html` directly shows only a design preview and cannot fetch data.
 
 Codex's session model/context/free-session rows are not yet supplied by this adapter;
 its session key is explicitly unknown. Gateway figures keep their timestamp, and cached

@@ -31,6 +31,12 @@
   const rows = document.getElementById('rows');
   const error = document.getElementById('error');
   async function refresh() {
+    if (location.protocol === 'file:') {
+      document.getElementById('heading').textContent = 'Open the live cost panel';
+      error.textContent = 'This is the HTML design preview. Ask Codex to open the cost panel using the helper’s http://127.0.0.1 URL.';
+      rows.setAttribute('aria-busy', 'false');
+      return;
+    }
     if (busy || document.hidden) return;
     busy = true;
     rows.setAttribute('aria-busy', 'true');

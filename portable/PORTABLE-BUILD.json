@@ -177,7 +177,7 @@
     "docs/history-and-incidents.md": "e7624dbf940eec702e8d46aa9b38c6eb2d6bf31de4fd55f382dbf542b742319a",
     "hooks/cost-panel-register.tsx": "d1b894c83496d27a812ada77717427a8c784c6bce308597b4e4a4ad1910d14bf",
     "hooks/cost-panel-view.ts": "ade04c8879071d70c44b6cf4f916b26eea50121d07063bc2618cfd04e09ab5db",
-    "hooks/cost-panel.html": "4ce99034127b5dd3058aa6847120d338e4627e19bbe26bcd188a36d1a0962a32",
+    "hooks/cost-panel.html": "dabac14db65d4dcf5b66db04ed0e11b4555740af066d889fa2d76f9462bc84fd",
     "hooks/hooks.json": "24fb673ea740fc30095e44f5beaacfe44f7ab084f235d3ced058c0503075903c",
     "hooks/session-end-reconcile.py": "91835e3a623f3be564786528a5c038e6c1abd9598fd0d1a116812ed74de3e174",
     "lib/door/door-kit.json": "67b231cde9e59d1f5219b0bc2b3ace1dc0ec6d63da8a98b1dda3db528537d42a",
@@ -205,12 +205,12 @@
     "scripts/proxy_prices.py": "0feba1ff110474915dd462817e6537e781f901d0f25bf34fc87c0c5ff33f877c",
     "scripts/shared_costs.py": "f6ce3b44a5f266ad32161c3be3d8416faa57f8d48d99b7f943d94addc464a790",
     "scripts/toml_compat.py": "7f9208dc661aac52fe214bd5c036e6379c981b723f926329232160257170618a",
-    "skills/cost-panel/SKILL.md": "35ad44534b8d456bf42fe8ac8c0614861a8730460b44fa7fa8795c6e7812b6f3",
+    "skills/cost-panel/SKILL.md": "b2b65888615641fead801121e218b033023998f7f91b5ce3420c4880001d4864",
     "skills/cost-tracker/SKILL.md": "9b15ef9f2198ec1618995a832031af390d32062d51ba432ce9469aa0db09f133",
     "types/index.d.ts": "af31f5fd2c4a3d63eb2bb216166e22636e56aecd31a3337ec3ab1ad00c78a97f"
   },
   "schema": "haiggoh-portable-build/1",
-  "source_commit": "18c30aa6d326c97223e0a6b4b93761eff3fd1e5a",
+  "source_commit": "a5650348d2083ca861690fdb887ceb0a494f3f25",
   "source_repo": "haiggoh/cost-tracker",
   "transform_version": "1"
 }
